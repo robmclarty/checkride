@@ -477,10 +477,4 @@ run exactly as before; you have merely dropped the orchestrator.
 
 ## Not yet
 
-- **A release with binaries.** The release workflow builds, tests, attests
-  and attaches them on the next tag, after the npm publish and the release
-  themselves. Until that tag exists, everything under
-  [The standalone binary](#the-standalone-binary) describes what it will
-  carry, and building from a clone is the one way to get a binary.
-- **A Homebrew tap.** It would come after the first binary release, as a
-  convenience and never a pin.
+- **A Homebrew tap.** It would be a convenience and never a pin.

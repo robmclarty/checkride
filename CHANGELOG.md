@@ -15,6 +15,16 @@ the lockfile takes the release. In a `mise.toml`, change the version on the
 `mise install`. A repo on an older 0.x release reads the entries between its
 version and this one first, since a 0.x minor could break.
 
+### Internal
+
+- The dev tools move to their current releases: vitest and its coverage
+  provider to 5.1.2, oxlint to 1.96.0 with oxlint-tsgolint 7.0.2009, fallow to
+  3.54.0, cspell to 10.7.0 and markdownlint-cli2 to 0.24.2. None of them ships.
+- The docs drop the last of the exact-pin install wording: `docs/polyglot.md`
+  and the existing-repo example install without `-E`, `docs/why.md` says the
+  lockfile or `mise.toml` holds the exact version, and `docs/distribution.md`
+  no longer lists a release with binaries as not yet shipped.
+
 ## [0.25.0] - 2026-11-21
 
 ### Changed

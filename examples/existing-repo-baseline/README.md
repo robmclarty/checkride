@@ -127,7 +127,7 @@ their tool has a fingerprint extractor — currently `lint` (oxlint), `struct`
 On a real repo, let `init` do it in one step:
 
 ```bash
-pnpm add -D -E checkride
+pnpm add -D checkride
 pnpm exec checkride init --baseline
 ```
 

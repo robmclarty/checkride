@@ -243,7 +243,8 @@ section of [Reliability](./reliability.md). Three things bound the risk.
 First, the exposure is thin: checkride is a dev-only dependency with no
 runtime dependency on any tool; it can't break your build in production
 because it isn't in production. Second, the pin policy means nothing changes
-under you — you sit on an exact version until you choose to move, and the
+under you — the lockfile, or the `mise.toml`, holds one exact version until
+you choose to move, and the
 promised surfaces are locked by a contract test suite, not by the maintainer's
 memory. Third, the exit price (above) is near zero: if the project were
 abandoned tomorrow, every adopting repo keeps working on its pinned version

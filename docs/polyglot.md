@@ -35,7 +35,7 @@ with Node adds it to the root `package.json`, the workspace root most
 JavaScript monorepos already have:
 
 ```bash
-pnpm add -D -E -w checkride   # -w puts it in the workspace root
+pnpm add -D -w checkride   # -w puts it in the workspace root
 ```
 
 A repo with no Node, say one holding only the API, the infrastructure and the
