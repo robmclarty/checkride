@@ -68,7 +68,7 @@ describeWithToolchain('go')('the go pack spawn environment (R6.4)', () => {
     const env = { ...process.env, GOMODCACHE: cache, GOPROXY: 'https://proxy.golang.org', GOTOOLCHAIN: 'auto', GOFLAGS: '' };
     const start = Date.now();
     const { code, stderr } = await new Promise<{ code: number; stderr: string }>((resolve) => {
-      execFile('node', [CLI, '--only', 'api:types'], { cwd: dir, env }, (error, _stdout, err) => {
+      execFile(process.execPath, [CLI, '--only', 'api:types'], { cwd: dir, env }, (error, _stdout, err) => {
         resolve({ code: error === null ? 0 : typeof error.code === 'number' ? error.code : -1, stderr: err });
       });
     });

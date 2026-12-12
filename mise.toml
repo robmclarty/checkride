@@ -4,9 +4,14 @@
 # so a pack whose tools are missing fails there instead of skipping
 # (test/helpers/toolchains.ts holds the list each pack needs).
 #
-# Node stays out: engines.node and CI's matrix own it. vale and ast-grep match
-# the npm copies package.json pins, so both chains run the same version.
+# Node is the development Node, not a toolchain under test: the release
+# build/sea/.node-version names, which the standalone binary embeds, and a
+# test holds the two equal. The range checkride supports is engines.node, and
+# CI proves it across a matrix of Nodes, so its mise step leaves this pin out
+# (MISE_DISABLE_TOOLS in ci.yml and publish.yaml). vale and ast-grep match the
+# npm copies package.json pins, so both chains run the same version.
 [tools]
+node = "26.13.0"
 go = "1.27.2"
 rust = { version = "1.99.0", profile = "minimal", components = "clippy,rustfmt" }
 "github:bnjbvr/cargo-machete" = "0.9.2"

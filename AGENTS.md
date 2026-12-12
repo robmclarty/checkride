@@ -58,6 +58,7 @@ Full `pnpm check` is for the final verification.
 - **No logic in barrels.** `index.ts` only re-exports (`export { x } from './x.js'`); functions, classes and values live in named files. Enforced by `rules/no-logic-in-barrel.yml`.
 - **A single file does not need a folder.** Each module is a named file (`src/atomic.ts`), not a one-file folder.
 - **Tests:** colocated with the module they cover, always inside a `__tests__/` folder — `src/__tests__/foo.test.ts` for a root module, `src/<module>/__tests__/bar.test.ts` for a file inside a folder module. Never beside the source file. Enforced by `rules/colocate-unit-tests.yml` and `test/integration/conventions.test.ts`.
+- **Tests spawn the running Node.** `process.execPath`, never `'node'` from `PATH`, which a version manager can make a shim. Enforced by `rules/tests-spawn-running-node.yml`.
 - **Tests outside `src/`** go in `test/integration/` when they span modules, `test/contract/` when they lock a surface consumers rely on (`docs/contract.md`), or `test/e2e/` for the slow suite. Shared test code goes in `test/helpers/` and test data in `test/fixtures/`. One suffix, `.test.ts`. Enforced by `rules/test-dir-layout.yml`, `rules/tests-dir-is-src-only.yml` and `rules/no-spec-suffix.yml`; `rules/src-never-imports-test.yml` keeps shipped code from importing any of it.
 
 ## Repository layout

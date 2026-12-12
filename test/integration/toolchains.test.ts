@@ -1,9 +1,12 @@
 /**
  * Guards on the dev `mise.toml` and the e2e toolchain gate that reads it.
  *
- * CI installs exactly what `mise.toml` pins and then requires every pack's
- * tools, so the two lists must agree: a tool the gate probes but nobody pins
- * fails CI, and a pin no gate probes is a toolchain no case proves. The gate's
+ * CI installs what `mise.toml` pins and then requires every pack's tools, so
+ * the two lists must agree: a tool the gate probes but nobody pins fails CI,
+ * and a pin no gate probes is a toolchain no case proves. Node is the one pin
+ * that isn't a toolchain: it is the development Node, held to the release the
+ * standalone binary embeds, and CI's mise step skips it, since each job's
+ * matrix chose its Node. The gate's
  * three outcomes are pinned here with a fake probe, since which tools this
  * machine has decides nothing. The default probe's cases spawn only Node and
  * a binary nobody has, for the same reason.
@@ -37,9 +40,21 @@ const every = () => true;
 const none = () => false;
 
 describe('the dev mise.toml', () => {
-  test('pins exactly the tools the e2e toolchain gate probes', () => {
-    const gated = new Set(Object.values(TOOLCHAINS).flat().map((tool) => tool.mise));
+  test('pins exactly the tools the e2e toolchain gate probes, and the development Node', () => {
+    const gated = new Set([...Object.values(TOOLCHAINS).flat().map((tool) => tool.mise), 'node']);
     expect([...misePins().keys()].toSorted()).toEqual([...gated].toSorted());
+  });
+
+  test('pins the Node the standalone binary embeds, so a checkout holds one Node version', () => {
+    const embedded = readFileSync(join(ROOT, 'build', 'sea', '.node-version'), 'utf8').trim();
+    expect(misePins().get('node')).toBe(embedded);
+  });
+
+  test.each(['ci.yml', 'publish.yaml'])('%s leaves the Node pin out of every mise install, so the job’s own Node runs the e2e suite', (workflow) => {
+    const steps = readFileSync(join(ROOT, '.github', 'workflows', workflow), 'utf8').split(/^ {6}- /m);
+    const installs = steps.filter((step) => step.includes('uses: jdx/mise-action@'));
+    expect(installs.length).toBeGreaterThan(0);
+    for (const step of installs) expect(step).toMatch(/^ {8}env:\n {10}MISE_DISABLE_TOOLS: node$/m);
   });
 
   test('pins every tool to an exact version: x.y.z, or one of Odin’s dated releases', () => {

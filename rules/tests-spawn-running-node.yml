@@ -1,0 +1,31 @@
+id: tests-spawn-running-node
+message: |
+  A test spawns Node as `process.execPath`, the Node the suite runs on, never
+  as `'node'` looked up on `PATH`.
+note: |
+  Under a version manager, `node` on `PATH` can be a shim. mise's picks its
+  environment from the child's working directory, and an e2e case runs in a
+  temp directory no `mise.toml` covers: the shim there drops every pinned
+  tool's directory from `PATH`, so the pack under test finds mise's other
+  shims, or the machine's own tools, in place of the pinned ones. A config a
+  case writes may still name `node` as a check's command, since that is what
+  a repo's own config says.
+severity: error
+language: typescript
+files:
+  - '**/test/**/*.ts'
+  - '**/src/**/__tests__/**/*.ts'
+ignores:
+  - '**/test/fixtures/**'
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        regex: "^(execFile|execFileSync|spawn|spawnSync|fork)$"
+    - has:
+        field: arguments
+        has:
+          nthChild: 1
+          kind: string
+          regex: "^['\"]node['\"]$"

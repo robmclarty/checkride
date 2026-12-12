@@ -51,7 +51,7 @@ describeWithToolchain('rust')('the rust pack spawn environment (R6.4)', () => {
     // An outer shell's toolchain, as mise exports for its own Rust, which would otherwise override the file.
     const env = { ...process.env, RUSTUP_TOOLCHAIN: 'stable', RUSTUP_AUTO_INSTALL: '1' };
     const { code, stderr } = await new Promise<{ code: number; stderr: string }>((resolve) => {
-      execFile('node', [CLI, '--only', 'core:types'], { cwd: dir, env }, (error, _stdout, err) => {
+      execFile(process.execPath, [CLI, '--only', 'core:types'], { cwd: dir, env }, (error, _stdout, err) => {
         resolve({ code: error === null ? 0 : typeof error.code === 'number' ? error.code : -1, stderr: err });
       });
     });
@@ -65,7 +65,7 @@ describeWithToolchain('rust')('the rust pack spawn environment (R6.4)', () => {
 
   test('an installed toolchain checks the crate', async () => {
     const { code } = await new Promise<{ code: number }>((resolve) => {
-      execFile('node', [CLI, '--only', 'core:types'], { cwd: dir }, (error) => {
+      execFile(process.execPath, [CLI, '--only', 'core:types'], { cwd: dir }, (error) => {
         resolve({ code: error === null ? 0 : typeof error.code === 'number' ? error.code : -1 });
       });
     });

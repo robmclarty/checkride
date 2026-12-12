@@ -54,9 +54,12 @@ Mutation is deliberately not in the default gate: a cold run has no warm
 Each language pack's e2e cases run that pack's real tools, pinned in the root
 [`mise.toml`](./mise.toml): Go, Rust, Python and uv, shellcheck, shfmt,
 golangci-lint, typos, rumdl, vale, ast-grep, OpenTofu, tflint, trivy and
-Odin. Node
-isn't among them; `engines.node` and CI's matrix own it. Fetch the pins once
-(this needs the network), then run the suite with them on `PATH`:
+Odin. It pins Node too, as the development Node rather than a toolchain under
+test: the release [`build/sea/.node-version`](./build/sea/.node-version)
+names, which a test holds it equal to. The range checkride supports is
+`engines.node`, which CI proves across its matrix, so CI's mise step skips
+the Node pin and each job keeps the Node its matrix chose. Fetch the pins
+once (this needs the network), then run the suite with them on `PATH`:
 
 ```bash
 mise install
@@ -69,6 +72,12 @@ every pin with `jdx/mise-action` and sets `CHECKRIDE_REQUIRE_TOOLCHAINS=1`,
 which turns that skip into a failure; set it locally to prove a full install.
 [`test/helpers/toolchains.ts`](./test/helpers/toolchains.ts) lists what each
 pack needs, and a test holds that list equal to `mise.toml`'s pins.
+
+The suite also runs from a shell where `mise activate` is on, with or without
+`mise exec`. A test spawns the CLI on `process.execPath`, never on a `node`
+looked up on `PATH`, which under mise can be a shim that changes `PATH` for
+the temp directory a case runs in; `rules/tests-spawn-running-node.yml` holds
+that.
 
 Without rustup, mise installs one for the Rust pin into `~/.cargo` and
 `~/.rustup`, and its `cargo` then shadows any other on a `PATH` that lists

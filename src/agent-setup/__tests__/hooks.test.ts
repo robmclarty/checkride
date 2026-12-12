@@ -1540,7 +1540,7 @@ describe('protect script behavior (live)', () => {
     const script = join(dir, '.cursor/hooks/checkride-protect.cjs');
     const env = { ...process.env, CLAUDE_PROJECT_DIR: dir, CURSOR_PROJECT_DIR: dir };
     try {
-      const stdout = execFileSync('node', [script], { input: stdin, env, stdio: ['pipe', 'pipe', 'pipe'] });
+      const stdout = execFileSync(process.execPath, [script], { input: stdin, env, stdio: ['pipe', 'pipe', 'pipe'] });
       return { code: 0, stdout: stdout.toString() };
     } catch (err) {
       return { code: (err as { status?: number }).status ?? -1, stdout: '' };
@@ -1692,7 +1692,7 @@ describe('protect script behavior (live)', () => {
     const script = join(dir, '.cursor/hooks/checkride-protect.cjs');
     // `dir` is under /var on macOS; process.cwd() would report /private/var.
     const env = { ...process.env, CURSOR_PROJECT_DIR: dir, CLAUDE_PROJECT_DIR: '' };
-    const stdout = execFileSync('node', [script], {
+    const stdout = execFileSync(process.execPath, [script], {
       input: call({ file_path: join(dir, 'checkride.baseline.json') }),
       env,
       cwd: dir,

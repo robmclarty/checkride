@@ -52,7 +52,7 @@ describe('interrupted run', () => {
   /** Start the CLI, wait for the marker the slow check writes, SIGKILL it. */
   async function runAndKill(): Promise<void> {
     const marker = join(dir, '.started');
-    const proc = spawn('node', [CLI], { cwd: dir, stdio: 'ignore' });
+    const proc = spawn(process.execPath, [CLI], { cwd: dir, stdio: 'ignore' });
     const exited = new Promise<void>((resolve) => { proc.on('close', () => { resolve(); }); });
     const deadline = Date.now() + 15_000;
     while (!existsSync(marker) && Date.now() < deadline) {
@@ -73,7 +73,7 @@ describe('interrupted run', () => {
 
     // Run 1: the custom check exits 0 — a complete green run.
     await writeFile(join(dir, 'checkride.config.json'), config('process.exit(0)'));
-    const first = spawn('node', [CLI], { cwd: dir, stdio: 'ignore' });
+    const first = spawn(process.execPath, [CLI], { cwd: dir, stdio: 'ignore' });
     await new Promise<void>((resolve) => { first.on('close', () => { resolve(); }); });
     const summaryPath = join(dir, '.check', 'summary.json');
     const before = await readFile(summaryPath, 'utf8');
@@ -131,7 +131,7 @@ describe('signal forwarding (SIGINT, SIGTERM, SIGHUP, SIGQUIT)', () => {
         checks: { links: false, slow: { command: 'node', args: [join(dir, 'wrap.js')] } },
       }));
 
-      const proc = spawn('node', [CLI], { cwd: dir, stdio: 'ignore' });
+      const proc = spawn(process.execPath, [CLI], { cwd: dir, stdio: 'ignore' });
       const exited = new Promise<{ code: number | null; sig: string | null }>((resolve) => {
         proc.on('close', (code, sig) => { resolve({ code, sig }); });
       });
@@ -196,7 +196,7 @@ describe('a reader that stops reading', () => {
         slow: { command: 'node', args: ['-e', `setTimeout(() => { require('node:fs').writeFileSync(${JSON.stringify(done)}, '1'); }, 600)`], order: 2 },
       },
     }));
-    const proc = spawn('node', [CLI], { cwd: dir, stdio: ['ignore', 'ignore', 'pipe'] });
+    const proc = spawn(process.execPath, [CLI], { cwd: dir, stdio: ['ignore', 'ignore', 'pipe'] });
     const exited = new Promise<number | null>((resolve) => { proc.on('close', (code) => { resolve(code); }); });
     proc.stderr.once('data', () => { proc.stderr.destroy(); });
     expect(await exited).toBe(0);
@@ -212,7 +212,7 @@ describe('a reader that stops reading', () => {
     for (let i = 0; i < 400; i++) checks[`c${i}`] = { command: 'node', args: ['-e', ''], description: `trivial check number ${i}, padded so each row is a few hundred bytes of summary`, order: 'first' };
     await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'victim' }));
     await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({ checks, concurrency: 8 }));
-    const proc = spawn('node', [CLI, '--json'], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'] });
+    const proc = spawn(process.execPath, [CLI, '--json'], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'] });
     const chunks: Buffer[] = [];
     proc.stdout.pause();
     proc.stdout.on('data', (chunk: Buffer) => { chunks.push(chunk); });
@@ -244,7 +244,7 @@ describe('a signal to a command that starts a run of its own', () => {
       await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({
         checks: { links: false, slow: { command: 'node', args: [join(dir, 'slow.js')] } },
       }));
-      const proc = spawn('node', [CLI, command], { cwd: dir, stdio: 'ignore' });
+      const proc = spawn(process.execPath, [CLI, command], { cwd: dir, stdio: 'ignore' });
       const exited = new Promise<{ code: number | null; sig: string | null }>((resolve) => { proc.on('close', (code, sig) => { resolve({ code, sig }); }); });
       const slowPid = await pidIn(pidFile);
 

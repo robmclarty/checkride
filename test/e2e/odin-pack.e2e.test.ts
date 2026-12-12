@@ -79,7 +79,7 @@ describeWithToolchain('odin')('the odin pack', () => {
 
   async function run(...args: string[]): Promise<{ code: number; stderr: string; summary: Summary; checks: Map<string, Check> }> {
     const { code, stderr } = await new Promise<{ code: number; stderr: string }>((resolve) => {
-      execFile('node', [CLI, ...args], { cwd: dir, maxBuffer: 32 * 1024 * 1024 }, (error, _stdout, err) => {
+      execFile(process.execPath, [CLI, ...args], { cwd: dir, maxBuffer: 32 * 1024 * 1024 }, (error, _stdout, err) => {
         resolve({ code: error === null ? 0 : typeof error.code === 'number' ? error.code : -1, stderr: err });
       });
     });
