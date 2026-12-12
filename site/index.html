@@ -36,6 +36,31 @@
   .cr-btn:active{transform:translate(0,0); box-shadow:inset 1px 1px 0 #14231B,inset 2px 2px 0 #14231B,inset 3px 3px 0 #14231B,inset 4px 4px 0 #14231B,inset 5px 5px 0 #14231B,inset 6px 6px 0 #14231B;}
   .cr-btn-label{display:inline-block; transition:transform .09s ease;}
   .cr-btn:active .cr-btn-label{transform:translate(8px,8px);}
+  /* The terminal demo: a red run, then the green run after the fix, on a loop.
+     With no animation (reduced motion, or animations switched off) only the
+     green run shows, every line of it. */
+  .cr-demo{display:grid;}
+  .cr-demo-run{grid-area:1 / 1;}
+  .cr-demo-red{display:none;}
+  @media (prefers-reduced-motion: no-preference){
+    .cr-demo-red{display:block; opacity:0; visibility:hidden; animation:cr-demo-red 14s linear infinite;}
+    .cr-demo-green{animation:cr-demo-green 14s linear infinite;}
+    .cr-demo-line{animation:cr-demo-line 14s linear infinite backwards;}
+  }
+  @keyframes cr-demo-red{
+    0%,46%{opacity:1; visibility:visible;}
+    49%,100%{opacity:0; visibility:hidden;}
+  }
+  @keyframes cr-demo-green{
+    0%,49%{opacity:0; visibility:hidden;}
+    50%,97%{opacity:1; visibility:visible;}
+    100%{opacity:0; visibility:hidden;}
+  }
+  @keyframes cr-demo-line{
+    0%{opacity:0;}
+    0.4%,55%{opacity:1;}
+    55.4%,100%{opacity:0;}
+  }
 </style>
 </helmet>
 
@@ -75,7 +100,7 @@
           <a href="#why" style="background:#E9F0EA; color:#14231B; font-weight:700; font-size:15px; padding:15px 28px; border:3px solid #14231B;" class="cr-btn"><span class="cr-btn-label">Why checkride</span></a>
         </div>
 
-        <div onClick="{{ copy }}" data-copy="pnpm add -D -E checkride" style="display:inline-flex; align-items:center; gap:14px; margin-top:34px; cursor:pointer; font-family:'JetBrains Mono',monospace; font-size:16px; background:#DBE6DD; border:2px dashed #52675B; padding:7px 20px;"><span style="color:#1E7A4A;">$</span> pnpm add -D -E checkride <span data-icon="" style="margin-left:18px; color:#52675B; font-size:40px; line-height:1; position:relative; top:-4px;">⎘</span></div>
+        <div onClick="{{ copy }}" data-copy="pnpm add -D checkride" style="display:inline-flex; align-items:center; gap:14px; margin-top:34px; cursor:pointer; font-family:'JetBrains Mono',monospace; font-size:16px; background:#DBE6DD; border:2px dashed #52675B; padding:7px 20px;"><span style="color:#1E7A4A;">$</span> pnpm add -D checkride <span data-icon="" style="margin-left:18px; color:#52675B; font-size:40px; line-height:1; position:relative; top:-4px;">⎘</span></div>
       </div>
 
       <!-- interactive terminal card -->
@@ -88,17 +113,35 @@
             <div style="margin-left:10px; font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">{{ fileName }}</div>
           </div>
           <div style="padding:22px; font-family:'JetBrains Mono',monospace; font-size:13.5px; line-height:1.85; color:#DCE9DF; overflow-x:auto; min-height:300px;">
-            <sc-for list="{{ termLines }}" as="ln" hint-placeholder-count="13">
-              <div style="white-space:pre; min-height:1.85em;"><sc-for list="{{ ln.tokens }}" as="tk" hint-placeholder-count="4"><span style="color:{{ tk.color }};">{{ tk.t }}</span></sc-for></div>
-            </sc-for>
+            <sc-if value="{{ isDemo }}" hint-placeholder-val="{{ true }}">
+              <div class="cr-demo">
+                <div class="cr-demo-run cr-demo-red">
+                  <sc-for list="{{ redLines }}" as="ln" hint-placeholder-count="15">
+                    <div class="cr-demo-line" style="white-space:pre; min-height:1.85em; animation-delay:{{ ln.delay }};"><sc-for list="{{ ln.tokens }}" as="tk" hint-placeholder-count="4"><span style="color:{{ tk.color }};">{{ tk.t }}</span></sc-for></div>
+                  </sc-for>
+                </div>
+                <div class="cr-demo-run cr-demo-green">
+                  <sc-for list="{{ greenLines }}" as="ln" hint-placeholder-count="13">
+                    <div class="cr-demo-line" style="white-space:pre; min-height:1.85em; animation-delay:{{ ln.delay }};"><sc-for list="{{ ln.tokens }}" as="tk" hint-placeholder-count="4"><span style="color:{{ tk.color }};">{{ tk.t }}</span></sc-for></div>
+                  </sc-for>
+                </div>
+              </div>
+            </sc-if>
+            <sc-if value="{{ isEntry }}">
+              <div>
+                <sc-for list="{{ termLines }}" as="ln" hint-placeholder-count="13">
+                  <div style="white-space:pre; min-height:1.85em;"><sc-for list="{{ ln.tokens }}" as="tk" hint-placeholder-count="4"><span style="color:{{ tk.color }};">{{ tk.t }}</span></sc-for></div>
+                </sc-for>
+              </div>
+            </sc-if>
           </div>
         </div>
         <div id="slots" style="margin-top:40px;">
           <div style="margin-bottom:12px;">
-            <div style="font-family:'JetBrains Mono',monospace; font-size:12px; letter-spacing:2px; color:#52675B;">21 SLOTS · ONE COMMAND · ONE EXIT CODE</div>
+            <div style="font-family:'JetBrains Mono',monospace; font-size:12px; letter-spacing:2px; color:#52675B;">22 SLOTS · ONE COMMAND · ONE EXIT CODE</div>
           </div>
           <div style="display:flex; flex-wrap:wrap; gap:8px; font-family:'JetBrains Mono',monospace; font-size:13px;">
-            <sc-for list="{{ slotChips }}" as="s" hint-placeholder-count="21">
+            <sc-for list="{{ slotChips }}" as="s" hint-placeholder-count="22">
               <div onClick="{{ s.select }}" style="cursor:pointer; padding:7px 12px; border:2px solid #14231B; background:{{ s.bg }}; color:{{ s.fg }}; transition:transform .06s;">{{ s.name }}</div>
             </sc-for>
           </div>
@@ -252,9 +295,9 @@
   <!-- ===================== PIPELINE ===================== -->
   <div id="pipeline" style="position:relative; padding:96px 40px; max-width:1320px; margin:0 auto;">
     <div style="font-family:'JetBrains Mono',monospace; font-size:13px; letter-spacing:3px; color:#1E7A4A; margin-bottom:18px;">05 · THE PIPELINE</div>
-    <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:54px; line-height:1; margin:0;">Twenty-one <span style="font-style:italic; color:#2456A6;">slots</span>, filled by the tools you already have.</h2>
+    <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:54px; line-height:1; margin:0;">Twenty-two <span style="font-style:italic; color:#2456A6;">slots</span>, filled by the tools you already have.</h2>
     <p style="font-size:18px; line-height:1.6; color:#2A3A31; max-width:680px; margin:18px 0 24px;">A <strong>slot</strong> is a role in the pipeline; an <strong>adapter</strong> is the concrete tool that fills it. Zero-config: checkride runs the first adapter whose config file exists and skips slots with no detected tool. The core has <strong>no runtime dependency</strong> on any checked tool — your repo owns the pinned versions. The table shows the TypeScript and repo-wide tools; <a href="#packs" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">the other packs</a> fill the same slots with their own.</p>
-    <p style="font-size:16px; line-height:1.6; color:#48594F; max-width:680px; margin:0 0 40px;">Opt-in slots stay out of the default run, so adopting checkride — or bumping its version — never turns a repo red on a check it didn't ask for. The six from <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">build</span> to <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">snippets</span> are the <strong>publish-ready bundle</strong>: they gate the artifact a consumer actually installs. <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">unclaimed</span> joins the default run once the config declares targets.</p>
+    <p style="font-size:16px; line-height:1.6; color:#48594F; max-width:680px; margin:0 0 40px;">Opt-in slots stay out of the default run, so adopting checkride — or bumping its version — never turns a repo red on a check it didn't ask for. The six from <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">build</span> to <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">snippets</span> are the <strong>publish-ready bundle</strong>: they gate the artifact a consumer actually installs. <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">unclaimed</span> joins the default run once the config declares targets, and <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">schema</span> once it holds a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">schemas</span> rule.</p>
 
     <div style="border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B, 6px 6px 0 #14231B, 7px 7px 0 #14231B, 8px 8px 0 #14231B; overflow:hidden;">
       <table style="width:100%; border-collapse:collapse; font-family:'JetBrains Mono',monospace; font-size:13.5px;">
@@ -267,7 +310,7 @@
           </tr>
         </thead>
         <tbody>
-          <sc-for list="{{ pipelineRows }}" as="row" hint-placeholder-count="21">
+          <sc-for list="{{ pipelineRows }}" as="row" hint-placeholder-count="22">
             <tr style="border-top:2px solid #14231B; background:{{ row.bg }};">
               <td style="text-align:left; padding:12px 18px; font-weight:700; color:{{ row.accent }};">{{ row.name }}</td>
               <td style="text-align:left; padding:12px 12px; font-family:'Space Grotesk',sans-serif; font-size:14px; color:#2A3A31;">{{ row.role }}</td>
@@ -278,7 +321,7 @@
         </tbody>
       </table>
     </div>
-    <div style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#52675B; margin-top:14px;">✅ default run · ○ opt-in — enable with --include &lt;slot&gt;, --all, or by naming it in checkride.config.json · with targets — runs once the config declares targets · full catalogue in the <a href="api.html" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">API reference</a></div>
+    <div style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#52675B; margin-top:14px;">✅ default run · ○ opt-in — enable with --include &lt;slot&gt;, --all, or by naming it in checkride.config.json · with targets — runs once the config declares targets · with schemas — runs once the config holds a <a href="docs.html#tools" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">schemas</a> rule · full catalogue in the <a href="api.html" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">API reference</a></div>
   </div>
 
   <!-- ===================== PACKS & TARGETS ===================== -->
@@ -288,8 +331,8 @@
       <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:54px; line-height:1; margin:0;">TypeScript-first, <span style="font-style:italic; color:#2456A6;">not TypeScript-only.</span></h2>
       <p style="font-size:18px; line-height:1.6; color:#2A3A31; max-width:720px; margin:18px 0 44px;">A <strong>pack</strong> fills the slots with one language's tools, and runs each from the copy the repo pins — its lockfile, <span style="font-family:'JetBrains Mono',monospace; font-size:15px;">go.mod</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:15px;">rust-toolchain.toml</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:15px;">uv.lock</span> or <span style="font-family:'JetBrains Mono',monospace; font-size:15px;">.terraform-version</span>, then a <span style="font-family:'JetBrains Mono',monospace; font-size:15px;">mise.toml</span>, then <span style="font-family:'JetBrains Mono',monospace; font-size:15px;">PATH</span>. A monorepo names its parts as <strong>targets</strong>, and each part is checked by its pack from its own root.</p>
 
-      <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:18px;">
-        <sc-for list="{{ packCards }}" as="pk" hint-placeholder-count="7">
+      <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:18px;">
+        <sc-for list="{{ packCards }}" as="pk" hint-placeholder-count="8">
           <div style="background:#E9F0EA; border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B; padding:20px 22px;">
             <div style="font-family:'JetBrains Mono',monospace; font-weight:700; font-size:19px; color:{{ pk.accent }};">{{ pk.name }}</div>
             <div style="font-size:14.5px; color:#2A3A31; margin-top:4px;">{{ pk.what }}</div>
@@ -355,6 +398,7 @@
             <a href="docs.html#baseline">The baseline</a>
             <a href="docs.html#ci">Running in CI</a>
             <a href="languages.html">Packs &amp; targets</a>
+            <a href="https://github.com/robmclarty/checkride/blob/main/docs/team.md">Team guide</a>
             <a href="api.html">API reference</a>
           </div>
         </div>
@@ -382,6 +426,7 @@
             <a href="https://github.com/robmclarty/checkride">GitHub</a>
             <a href="https://github.com/robmclarty/checkride/blob/main/LICENSE">License</a>
             <a href="https://github.com/robmclarty/checkride/blob/main/CHANGELOG.md">Changelog</a>
+            <a href="https://github.com/robmclarty/checkride/blob/main/SECURITY.md">Security</a>
           </div>
         </div>
       </div>
@@ -466,6 +511,7 @@ class Component extends DCLogic {
       ['rust',      'Cargo packages and workspaces', 'cargo check · clippy · cargo-machete · nextest · cargo-mutants', 'rust-toolchain.toml → mise.toml → PATH'],
       ['python',    'Python projects',             'ruff · mypy · pytest',                                           'uv.lock → mise.toml → PATH'],
       ['terraform', 'Terraform and OpenTofu',      'terraform validate · tflint · trivy',                            '.terraform-version → mise.toml → PATH'],
+      ['odin',      'Odin packages',               'odin check · odin check -vet · odin test',                       'mise.toml → PATH'],
       ['bash',      'Shell scripts',               'shellcheck · shfmt',                                             'mise.toml → PATH'],
       ['repo',      'The repo as a whole',         'ast-grep · markdownlint-cli2 · cspell · vale · links · unclaimed · schema', 'the lockfile → mise.toml → PATH'],
     ];
@@ -474,29 +520,48 @@ class Component extends DCLogic {
     const line = (parts) => ({ tokens: parts.map(([t, color]) => ({ t, color })) });
     const blank = () => line([[' ', INK]]);
 
-    let termLines, fileName;
+    // The demo the terminal plays with no slot selected: a red run, then the
+    // green run after the fix. Each line ends with why the check runs: [config]
+    // for a slot the config names, as a new project's config names every one.
+    // A red check lists its findings beneath it, then the file that holds them all.
+    const row = (name, ms, adapter, ok = true) => line([
+      ok ? ['✔ ', GRN] : ['✘ ', RED], [name.padEnd(7), INK], [(ms + 'ms').padStart(7), DIM], ['  ' + adapter, DIM], ['  [config]', DIM],
+    ]);
+    const passing = [
+      row('lint', 412, 'oxlint'),
+      row('struct', 803, 'ast-grep'),
+      row('dead', 1911, 'fallow'),
+      row('test', 6342, 'vitest'),
+      row('docs', 517, 'markdownlint-cli2'),
+      row('links', 112, 'links'),
+      row('spell', 1208, 'cspell'),
+      blank(),
+    ];
+    // The lines of one run appear in turn; the CSS in the page's style block
+    // holds the rest of the timing, and `startAt` is where the run's half of the loop begins.
+    const staged = (lines, startAt) => lines.map((ln, i) => ({ ...ln, delay: (startAt + i * 0.18).toFixed(2) + 's' }));
+    const redLines = staged([
+      line([['$ ', GRN], ['pnpm check', INK]]),
+      blank(),
+      row('types', 2104, 'tsc', false),
+      line([["   src/cart.ts:19:33  Cannot find name 'tax'.  [TS2304]", INK]]),
+      line([['   full output: .check/types.stdout.txt', DIM]]),
+      ...passing,
+      line([['✘ one or more checks failed in 7480ms', RED]]),
+      line([['report: .check/summary.json', DIM]]),
+    ], 0);
+    const greenLines = staged([
+      line([['$ ', GRN], ['pnpm check', INK], ['   # after the fix', DIM]]),
+      blank(),
+      row('types', 2104, 'tsc'),
+      ...passing,
+      line([['✔ all checks passed in 7480ms', GRN]]),
+      line([['report: .check/summary.json', DIM]]),
+    ], 7);
+
+    let termLines = [], fileName;
     if (!sel) {
       fileName = 'pnpm check';
-      // Each line ends with why the check runs: [config] for a slot the config
-      // names, as a new project's config names every one.
-      const row = (name, ms, adapter) => line([
-        ['✔ ', GRN], [name.padEnd(7), INK], [(ms + 'ms').padStart(7), DIM], ['  ' + adapter, DIM], ['  [config]', DIM],
-      ]);
-      termLines = [
-        line([['$ ', GRN], ['pnpm check', INK]]),
-        blank(),
-        row('types', 2104, 'tsc'),
-        row('lint', 412, 'oxlint'),
-        row('struct', 803, 'ast-grep'),
-        row('dead', 1911, 'fallow'),
-        row('test', 6342, 'vitest'),
-        row('docs', 517, 'markdownlint-cli2'),
-        row('links', 112, 'links'),
-        row('spell', 1208, 'cspell'),
-        blank(),
-        line([['✔ all checks passed in 7480ms', GRN]]),
-        line([['report: .check/summary.json', DIM]]),
-      ];
     } else {
       const [name, role, , adapter, out, mode, note] = SLOTS.find(x => x[0] === sel);
       fileName = '.check/summary.json → checks[]';
@@ -537,7 +602,7 @@ class Component extends DCLogic {
 
     const selectionNote = sel
       ? 'Showing the summary entry for ' + sel + '. Tap the chip again to see the full run.'
-      : 'A green run. Click a slot to see its entry in .check/summary.json — the aggregate report every run writes.';
+      : 'A red run, then the green run after the fix. Click a slot to see its entry in .check/summary.json — the aggregate report every run writes.';
 
     // pipeline table
     const accents = ['#1E7A4A', '#2456A6', '#C0392B', '#52675B'];
@@ -551,7 +616,7 @@ class Component extends DCLogic {
     const packAccents = ['#1E7A4A', '#2456A6', '#C0392B', '#52675B'];
     const packCards = PACKS.map(([name, what, tools, pins], i) => ({ name, what, tools, pins, accent: packAccents[i % 4] }));
 
-    return { termLines, fileName, slotChips, selectionNote, pipelineRows, packCards, copy: (e) => this.copy(e) };
+    return { termLines, redLines, greenLines, isDemo: !sel, isEntry: !!sel, fileName, slotChips, selectionNote, pipelineRows, packCards, copy: (e) => this.copy(e) };
   }
 }
 </script>

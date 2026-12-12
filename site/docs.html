@@ -99,13 +99,14 @@
 
           <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">An existing repository</h2>
           <div style="border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B;">
-            <div style="display:flex; align-items:center; justify-content:space-between; padding:11px 16px; background:#1A2B22; border-bottom:1px solid #3A4C41;"><span style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">shell</span><button onClick="{{ copy }}" data-orig="COPY" data-copy="pnpm add -D -E checkride
+            <div style="display:flex; align-items:center; justify-content:space-between; padding:11px 16px; background:#1A2B22; border-bottom:1px solid #3A4C41;"><span style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">shell</span><button onClick="{{ copy }}" data-orig="COPY" data-copy="pnpm add -D checkride
 pnpm exec checkride init" style="background:transparent; color:#7E9187; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:1px; border:1px solid #3A4C41; padding:4px 11px; cursor:pointer;">COPY</button></div>
-            <div style="white-space:pre; overflow-x:auto; background:#14231B; color:#DCE9DF; padding:18px 20px; font-family:'JetBrains Mono',monospace; font-size:14.5px;"><span style="color:#1E7A4A;">$</span> pnpm add -D -E checkride<br><span style="color:#1E7A4A;">$</span> pnpm exec checkride init</div>
+            <div style="white-space:pre; overflow-x:auto; background:#14231B; color:#DCE9DF; padding:18px 20px; font-family:'JetBrains Mono',monospace; font-size:14.5px;"><span style="color:#1E7A4A;">$</span> pnpm add -D checkride<br><span style="color:#1E7A4A;">$</span> pnpm exec checkride init</div>
           </div>
           <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:18px;"><span style="font-family:'JetBrains Mono',monospace; font-size:14px; color:#1E7A4A;">init</span> is additive: it inventories the tools you already have, writes only what is missing (a config, a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">check</span> script alias, the AGENTS.md stanza, the agent hooks), gitignores <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">.check/</span>, and never overwrites an existing tool config. For a repo with real existing findings, prefer <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">init --baseline</span> — see <span onClick="{{ goBaseline }}" style="cursor:pointer; color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">the baseline</span>. To scaffold a tool you don't have yet, name its slot: <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">init --add struct,dead</span>, then <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">pnpm add -D @ast-grep/cli fallow</span>.</p>
-          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:14px;">A root without a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">package.json</span> is existing too when it marks another pack — a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">go.mod</span> or <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">go.work</span>, a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">Cargo.toml</span>, a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">pyproject.toml</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">setup.cfg</span> or <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">setup.py</span>, or a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">.terraform.lock.hcl</span> or <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">.tf</span> file — and <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">init</span> adopts it through that pack. In a repo of several parts it also <strong>proposes the targets</strong> the files suggest: a ts target at the root when it holds a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">package.json</span> or <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">pnpm-workspace.yaml</span>, one go, rust, python or terraform target per root, and a bash target for shell scripts no other target holds. It prints them as a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">targets</span> block and writes them as <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">target add</span> would (<span style="font-family:'JetBrains Mono',monospace; font-size:14px;">--dry-run</span> prints and writes nothing); a config that already declares <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">targets</span> is left alone. Each target then checks its part from its own root, its checks named <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">&lt;target&gt;:&lt;slot&gt;</span>, such as <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">web:lint</span>.</p>
-          <p style="font-size:15px; line-height:1.6; color:#48594F; margin-top:14px;">Under another package manager the two steps are the same shape — <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">npm install -D -E checkride &amp;&amp; npx checkride init</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">yarn add -D -E checkride &amp;&amp; yarn checkride init</span>, or <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">bun add -d -E checkride &amp;&amp; bunx checkride init</span>. <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">init</span> detects the manager and spells the alias, stanza, and hooks for it.</p>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:14px;">A root without a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">package.json</span> is existing too when it marks another pack — a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">go.mod</span> or <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">go.work</span>, a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">Cargo.toml</span>, a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">pyproject.toml</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">setup.cfg</span> or <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">setup.py</span>, a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">.terraform.lock.hcl</span> or <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">.tf</span> file, or an <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">.odin</span> file — and <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">init</span> adopts it through that pack. In a repo of several parts it also <strong>proposes the targets</strong> the files suggest: a ts target at the root when it holds a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">package.json</span> or <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">pnpm-workspace.yaml</span>, one go, rust, python or terraform target per root, one odin target per directory of <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">.odin</span> files, and a bash target for shell scripts no other target holds. It prints them as a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">targets</span> block and writes them as <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">target add</span> would (<span style="font-family:'JetBrains Mono',monospace; font-size:14px;">--dry-run</span> prints and writes nothing); a config that already declares <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">targets</span> is left alone. Each target then checks its part from its own root, its checks named <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">&lt;target&gt;:&lt;slot&gt;</span>, such as <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">web:lint</span>.</p>
+          <p style="font-size:15px; line-height:1.6; color:#48594F; margin-top:14px;">Under another package manager the two steps are the same shape — <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">npm install -D checkride &amp;&amp; npx checkride init</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">yarn add -D checkride &amp;&amp; yarn checkride init</span>, or <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">bun add -d checkride &amp;&amp; bunx checkride init</span>. <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">init</span> detects the manager and spells the alias, stanza, and hooks for it.</p>
+          <p style="font-size:15px; line-height:1.6; color:#48594F; margin-top:14px;">The install writes a caret range, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">"checkride": "^1.0.0"</span>, and the lockfile holds the copy that runs. A 1.x minor adds a field, a flag, an adapter or a pack, and never turns a green repo red with the same tools and config. A <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">mise.toml</span> keeps no lockfile, so it pins an exact version. <a href="https://github.com/robmclarty/checkride/blob/main/docs/contract.md#versioning-and-pin-policy" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">The pin policy</a> has the rest.</p>
 
           <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">A new project</h2>
           <div style="border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B;">
@@ -211,6 +212,13 @@ pnpm check --changed         # affected-only mode" style="background:transparent
             </div>
           </div>
 
+          <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">What a red run prints</h2>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-bottom:18px;">Start from the run's own lines. Beneath each red check's status line the run lists what it found, each finding with its file, line, message and rule, then a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">full output:</span> line naming the file that holds the rest. This is a real run of a repo with one unused variable and one call to a function that was never written:</p>
+          <div style="border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B;">
+            <div style="display:flex; align-items:center; justify-content:space-between; padding:11px 16px; background:#1A2B22; border-bottom:1px solid #3A4C41;"><span style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">pnpm check</span></div>
+            <div style="white-space:pre; overflow-x:auto; background:#14231B; color:#DCE9DF; padding:18px 20px; font-family:'JetBrains Mono',monospace; font-size:12.5px; line-height:1.75;">{{ redRun }}</div>
+          </div>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:18px;">It exits 1, and fixing one of the two leaves it at 1, since the exit code judges the whole run. A <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">lint</span> line reads "Oxlint, without type-aware rules" in a repo that has no <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">oxlint-tsgolint</span>, and "Oxlint, type-aware with oxlint-tsgolint" in one that does. A parsed tool shows up to five findings, a failing test run shows its failing tests, and any other check shows the last lines it printed. <a href="https://github.com/robmclarty/checkride/blob/main/docs/contract.md#reading-a-red-run" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">Reading a red run</a> has the rules.</p>
           <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">Big red repo? Use the digest</h2>
           <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-bottom:18px;"><span style="font-family:'JetBrains Mono',monospace; font-size:14px;">--digest</span> writes <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">.check/digest.md</span> — a <strong>token-bounded</strong> Markdown excerpt of the failing slots (ten findings per slot, 8 kB overall, roughly two thousand tokens), each section linking the authoritative raw file. It truncates, never normalizes; a green run leaves no digest, so its presence always means "this run failed". A red run also prints it on stderr, below the report, so an agent sees what failed in the run's own output.</p>
           <div style="border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B;">
@@ -277,7 +285,7 @@ pnpm check --changed         # affected-only mode" style="background:transparent
             <div style="display:flex; align-items:center; justify-content:space-between; padding:11px 16px; background:#1A2B22; border-bottom:1px solid #3A4C41;"><span style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">shell</span><button onClick="{{ copy }}" data-orig="COPY" data-copy="pnpm exec checkride baseline" style="background:transparent; color:#7E9187; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:1px; border:1px solid #3A4C41; padding:4px 11px; cursor:pointer;">COPY</button></div>
             <div style="white-space:pre; overflow-x:auto; background:#14231B; color:#DCE9DF; padding:18px 20px; font-family:'JetBrains Mono',monospace; font-size:14.5px;"><span style="color:#1E7A4A;">$</span> pnpm exec checkride baseline   <span style="color:#5F7367;"># record current diagnostics into checkride.baseline.json</span></div>
           </div>
-          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:18px;"><span style="font-family:'JetBrains Mono',monospace; font-size:14px;">checkride.baseline.json</span> lives at the repo root and <strong>is committed</strong>. It records per-slot <em>fingerprints</em> — a stable <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">file:rule:message</span> key that survives line moves — not raw output. Adopting from scratch? <span style="font-family:'JetBrains Mono',monospace; font-size:14px; color:#1E7A4A;">checkride init --baseline</span> does this as part of setup instead of disabling failing slots.</p>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:18px;"><span style="font-family:'JetBrains Mono',monospace; font-size:14px;">checkride.baseline.json</span> lives at the repo root and <strong>is committed</strong>; a <span onClick="{{ goTeams }}" style="cursor:pointer; color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">local target</span> keeps its own keys in a file of the same name at its root, as <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">web/checkride.baseline.json</span>, and a named suite in <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">checkride.&lt;name&gt;.baseline.json</span>. It records per-slot <em>fingerprints</em> — a stable <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">file:rule:message</span> key that survives line moves — not raw output. Adopting from scratch? <span style="font-family:'JetBrains Mono',monospace; font-size:14px; color:#1E7A4A;">checkride init --baseline</span> does this as part of setup instead of disabling failing slots.</p>
 
           <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">How the ratchet works</h2>
           <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:14px;">
@@ -354,6 +362,20 @@ jobs:
             <div style="display:flex; gap:10px;"><span style="color:#1E7A4A; font-weight:700;">+</span><span>Nothing here is GitHub-specific. On GitLab, CircleCI, Buildkite, Jenkins, or a bare shell: check out, install from the lockfile, run <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">checkride --strict</span>, gate on the exit code, and archive <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">.check/</span> on failure.</span></div>
           </div>
 
+          <h2 id="annotate" style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px; scroll-margin-top:84px;">Findings on the pull request</h2>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-bottom:18px;">Two flags put the verdict where a reviewer reads. <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">--annotate github</span> writes each finding of a red check as a GitHub Actions annotation, so it shows on the line of the diff it is about; a run writes ten at most, then a notice that counts the rest. <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">--summary github</span> appends the verdict as a table to the job's step summary, on the run's page: each check, its status and time, its new findings, and the baseline keys added and removed against the base.</p>
+          <div style="border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B;">
+            <div style="display:flex; align-items:center; justify-content:space-between; padding:11px 16px; background:#1A2B22; border-bottom:1px solid #3A4C41;"><span style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">.github/workflows/check.yaml (steps)</span><button onClick="{{ copy }}" data-orig="COPY" data-copy="{{ annotateCi }}" style="background:transparent; color:#7E9187; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:1px; border:1px solid #3A4C41; padding:4px 11px; cursor:pointer;">COPY</button></div>
+            <div style="white-space:pre; overflow-x:auto; background:#14231B; color:#DCE9DF; padding:18px 20px; font-family:'JetBrains Mono',monospace; font-size:13.5px; line-height:1.75;">{{ annotateCi }}</div>
+          </div>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:18px;">Neither is on by default, and neither changes the exit code. Where the job runs a package script, set <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">CHECKRIDE_ANNOTATE=github</span> and <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">CHECKRIDE_SUMMARY=github</span> on the step instead. The summary's base is the one <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">--changed</span> reads, so the checkout needs its history (<span style="font-family:'JetBrains Mono',monospace; font-size:14px;">fetch-depth: 0</span>), and a base it can't reach drops the two key columns and says why.</p>
+          <h2 id="baseline-guard" style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px; scroll-margin-top:84px;">Guard the baseline</h2>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-bottom:18px;">A pull request that adds keys to <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">checkride.baseline.json</span> grandfathers its own findings, and the check stays green. <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">baseline diff --fail-on-added</span> catches it: exit 1 when the working tree grandfathers more than the ref, exit 0 when it holds the same keys or fewer. Run it as a job of its own, against the merge base:</p>
+          <div style="border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B;">
+            <div style="display:flex; align-items:center; justify-content:space-between; padding:11px 16px; background:#1A2B22; border-bottom:1px solid #3A4C41;"><span style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">.github/workflows/check.yaml (a second job)</span><button onClick="{{ copy }}" data-orig="COPY" data-copy="{{ guardCi }}" style="background:transparent; color:#7E9187; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:1px; border:1px solid #3A4C41; padding:4px 11px; cursor:pointer;">COPY</button></div>
+            <div style="white-space:pre; overflow-x:auto; background:#14231B; color:#DCE9DF; padding:18px 20px; font-family:'JetBrains Mono',monospace; font-size:13.5px; line-height:1.75;">{{ guardCi }}</div>
+          </div>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:18px;">Leave the job out of the required checks. Some changes grow the baseline on purpose, such as the pull request that adopts checkride, and the flag has no override, so a code owner of the file reads the red job and merges over it. <a href="https://github.com/robmclarty/checkride/blob/main/docs/ci.md" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">Running checkride in CI</a> has both in full, and <a href="https://github.com/robmclarty/checkride/blob/main/docs/team.md" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">checkride on a team</a> puts them in one workflow with a merge queue.</p>
           <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">Other package managers</h2>
           <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-bottom:18px;">Replace the pnpm steps; the checkride invocation is identical.</p>
           <div style="border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B;">
@@ -367,6 +389,62 @@ jobs:
             <div style="white-space:pre; overflow-x:auto; background:#14231B; color:#DCE9DF; padding:18px 20px; font-family:'JetBrains Mono',monospace; font-size:13.5px; line-height:1.85;"><span style="color:#5F7367;"># a repo without Node: mise installs checkride and the pinned tools</span><br><span style="color:#D9A13B;">env</span>:<br>  <span style="color:#D9A13B;">MISE_TRUSTED_CONFIG_PATHS</span>: {{ ghWorkspace }}<br><span style="color:#D9A13B;">steps</span>:<br>  - <span style="color:#D9A13B;">uses</span>: actions/checkout@v7<br>  - <span style="color:#D9A13B;">uses</span>: jdx/mise-action@v5<br>  - <span style="color:#D9A13B;">run</span>: go mod download <span style="color:#5F7367;"># cargo fetch, uv sync, terraform init -backend=false</span><br>  - <span style="color:#D9A13B;">run</span>: <span style="color:#3FA26F;">mise exec -- checkride --strict</span></div>
           </div>
           <p style="font-size:14px; line-height:1.6; color:#48594F; margin-top:16px;">The <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">security</span> slot (<span style="font-family:'JetBrains Mono',monospace; font-size:13px;">pnpm audit</span>) is pnpm-specific and reports itself unavailable under the other package managers; a go, rust or terraform target fills it with govulncheck, cargo-deny or trivy instead.</p>
+        </div>
+      </sc-if>
+
+      <!-- ============ SUITES ============ -->
+      <sc-if value="{{ isSuites }}">
+        <div>
+          <div style="font-family:'JetBrains Mono',monospace; font-size:12px; letter-spacing:3px; color:#1E7A4A; margin-bottom:14px;">ADOPTION</div>
+          <h1 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:60px; line-height:1; margin:0 0 20px;">Suites</h1>
+          <p style="font-size:18px; line-height:1.6; color:#2A3A31; max-width:660px;">A repo can keep more than one set of checks. The <strong>default suite</strong> is the one every repo has. A <strong>named suite</strong> sits beside it with its own config, its own baseline and its own output directory, and runs by name.</p>
+          <div style="margin-top:32px; border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B;">
+            <div style="display:flex; align-items:center; justify-content:space-between; padding:11px 16px; background:#1A2B22; border-bottom:1px solid #3A4C41;"><span style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">shell</span><button onClick="{{ copy }}" data-orig="COPY" data-copy="{{ suiteCmds }}" style="background:transparent; color:#7E9187; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:1px; border:1px solid #3A4C41; padding:4px 11px; cursor:pointer;">COPY</button></div>
+            <div style="white-space:pre; overflow-x:auto; background:#14231B; color:#DCE9DF; padding:18px 20px; font-family:'JetBrains Mono',monospace; font-size:13.5px; line-height:1.75;">{{ suiteCmds }}</div>
+          </div>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:18px;">The name fixes the three paths, each at the repo root:</p>
+          <div style="border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B;">
+            <div style="display:flex; align-items:center; justify-content:space-between; padding:11px 16px; background:#1A2B22; border-bottom:1px solid #3A4C41;"><span style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">the suite named evals</span></div>
+            <div style="white-space:pre; overflow-x:auto; background:#14231B; color:#DCE9DF; padding:18px 20px; font-family:'JetBrains Mono',monospace; font-size:13.5px; line-height:1.75;">{{ suitePaths }}</div>
+          </div>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:18px;">Commit the config and the baseline; the output directory sits under <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">.check/</span>, which git already ignores. <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">CHECKRIDE_SUITE=evals</span> does what the flag does, and the flag wins.</p>
+          <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">When a suite is worth having</h2>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-bottom:18px;">The default suite gates the code. A suite is for a second kind of check that reads something else and shouldn't ride along with every code change, such as checks over the saved records of an application's eval runs. They get a summary, <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">triage</span> and a baseline of their own, and the code gate never turns red for a reason no code edit clears.</p>
+          <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">What changes under a suite</h2>
+          <div style="display:flex; flex-direction:column; gap:12px; font-size:15.5px; line-height:1.6; color:#2A3A31;">
+            <div style="display:flex; gap:10px;"><span style="color:#1E7A4A; font-weight:700;">+</span><span><strong>A suite runs exactly the checks its config declares.</strong> Nothing is detected, so <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">--config</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">--defaults</span> and <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">--discover</span> are refused beside <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">--suite</span> (exit 2), and so is a name with no config file.</span></div>
+            <div style="display:flex; gap:10px;"><span style="color:#1E7A4A; font-weight:700;">+</span><span><strong>The commands that take it:</strong> the run, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">fix</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">doctor</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">baseline</span> and <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">baseline diff</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">recover</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">gate</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">triage</span> and <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">qa</span>. <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">init</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">agent-setup</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">hooks</span> and <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">target add</span> work on the default suite only.</span></div>
+            <div style="display:flex; gap:10px;"><span style="color:#1E7A4A; font-weight:700;">+</span><span><strong>Each suite keeps its own baseline.</strong> A full run of a suite prunes its own file and no other, and the <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">protect</span> guard denies an agent's edits to every <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">checkride.&lt;name&gt;.baseline.json</span>.</span></div>
+            <div style="display:flex; gap:10px;"><span style="color:#1E7A4A; font-weight:700;">+</span><span><strong>The stop gate stays on the default suite.</strong> The generated hooks never pass <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">--suite</span>; a script that wants a suite's verdict runs <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">checkride gate --suite evals</span> itself.</span></div>
+          </div>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:24px;"><a href="https://github.com/robmclarty/checkride/blob/main/docs/suites.md" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">Suites</a> walks an evals suite from its config to its baseline.</p>
+        </div>
+      </sc-if>
+
+      <!-- ============ TEAMS AND LOCAL TARGETS ============ -->
+      <sc-if value="{{ isTeams }}">
+        <div>
+          <div style="font-family:'JetBrains Mono',monospace; font-size:12px; letter-spacing:3px; color:#1E7A4A; margin-bottom:14px;">ADOPTION</div>
+          <h1 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:60px; line-height:1; margin:0 0 20px;">Teams and local targets</h1>
+          <p style="font-size:18px; line-height:1.6; color:#2A3A31; max-width:660px;">In a repo several teams share, a target can hand its checks to a file its own team edits. The repo's config names the roots, each team changes its own checks, and it is still one run with one summary and one exit code.</p>
+          <div style="margin-top:32px; border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B;">
+            <div style="display:flex; align-items:center; justify-content:space-between; padding:11px 16px; background:#1A2B22; border-bottom:1px solid #3A4C41;"><span style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">checkride.config.json</span><button onClick="{{ copy }}" data-orig="COPY" data-copy="{{ localRoot }}" style="background:transparent; color:#7E9187; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:1px; border:1px solid #3A4C41; padding:4px 11px; cursor:pointer;">COPY</button></div>
+            <div style="white-space:pre; overflow-x:auto; background:#14231B; color:#DCE9DF; padding:18px 20px; font-family:'JetBrains Mono',monospace; font-size:13.5px; line-height:1.75;">{{ localRoot }}</div>
+          </div>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:18px;"><span style="font-family:'JetBrains Mono',monospace; font-size:14px;">"local": true</span> hands the rest of the target to the <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">checkride.config.json</span> at its root, which holds its <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">lang</span> and its <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">checks</span>:</p>
+          <div style="border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B;">
+            <div style="display:flex; align-items:center; justify-content:space-between; padding:11px 16px; background:#1A2B22; border-bottom:1px solid #3A4C41;"><span style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">web/checkride.config.json</span><button onClick="{{ copy }}" data-orig="COPY" data-copy="{{ localFile }}" style="background:transparent; color:#7E9187; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:1px; border:1px solid #3A4C41; padding:4px 11px; cursor:pointer;">COPY</button></div>
+            <div style="white-space:pre; overflow-x:auto; background:#14231B; color:#DCE9DF; padding:18px 20px; font-family:'JetBrains Mono',monospace; font-size:13.5px; line-height:1.75;">{{ localFile }}</div>
+          </div>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:18px;">The run reads <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">web</span> as it would a target whose entry held those keys: its checks are still <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">web:lint</span> and <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">web:e2e</span>. A local file can't hold what belongs to the whole repo, such as <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">targets</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">packs</span> or <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">gate</span>; each is exit 2, naming the file.</p>
+          <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">What a team owns</h2>
+          <div style="display:flex; flex-direction:column; gap:12px; font-size:15.5px; line-height:1.6; color:#2A3A31;">
+            <div style="display:flex; gap:10px;"><span style="color:#1E7A4A; font-weight:700;">+</span><span><strong>Its own baseline.</strong> A local target's keys live beside its config, in <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">web/checkride.baseline.json</span>, and the root file holds the repo-wide checks and every target that isn't local. A fix in <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">web/</span> changes that file and no other, and <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">baseline</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">baseline diff</span> and <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">recover</span> cover them all.</span></div>
+            <div style="display:flex; gap:10px;"><span style="color:#1E7A4A; font-weight:700;">+</span><span><strong>Its own reviewers.</strong> A <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">CODEOWNERS</span> line for <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">/web/checkride*.json</span> asks the web team about a change to its checks or to what it grandfathers.</span></div>
+            <div style="display:flex; gap:10px;"><span style="color:#1E7A4A; font-weight:700;">+</span><span><strong>Its own directory to run from.</strong> <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">checkride</span> typed inside <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">web/</span> finds the config that claims the directory and runs as <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">--only web</span> from the root, saying so on stderr. That run is partial, so it never ratchets the baseline; the full run from the root is still the one whose exit 0 means done.</span></div>
+            <div style="display:flex; gap:10px;"><span style="color:#1E7A4A; font-weight:700;">+</span><span><strong><span style="font-family:'JetBrains Mono',monospace; font-size:13px;">include</span> splits the target list.</strong> <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">"include": ["services"]</span> in the root config reads <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">services/checkride.config.json</span>, which declares targets of its own with roots relative to itself. Names stay flat: <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">--only api</span> and <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">.check/api/</span> are what they would be if the root file declared the target.</span></div>
+          </div>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:24px;"><a href="https://github.com/robmclarty/checkride/blob/main/docs/targets.md#local-targets" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">Targets</a> has every rule for local files, included files and running from inside a target. <a href="https://github.com/robmclarty/checkride/blob/main/docs/team.md" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">checkride on a team</a> walks one repo from those files to the workflow that gates its merge queue: one required check, <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">--changed</span> on each push, the full set in the queue, and the baseline guard beside it.</p>
         </div>
       </sc-if>
 
@@ -425,7 +503,7 @@ jobs:
           <div style="font-family:'JetBrains Mono',monospace; font-size:12px; letter-spacing:3px; color:#1E7A4A; margin-bottom:14px;">ADOPTION</div>
           <h1 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:60px; line-height:1; margin:0 0 20px;">Tools &amp; installation</h1>
           <p style="font-size:18px; line-height:1.6; color:#2A3A31; max-width:660px;">checkride has <strong>no runtime dependency on any tool it runs</strong>. For a TypeScript slot it spawns <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">&lt;pm&gt; exec &lt;tool&gt;</span>, so the tools are ordinary project devDependencies, pinned and owned by your repository, and "installing a missing tool" means adding an npm package.</p>
-          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:18px;">The table below is the ts and repo packs' tools. The <strong>bash, go, rust, python and terraform packs</strong> fill the same slots with their own — golangci-lint, clippy, ruff, tflint, shellcheck and the rest — each resolved through its pack's pin chain: a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">go.mod</span> <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">tool</span> directive, <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">rust-toolchain.toml</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">uv.lock</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">.terraform-version</span>, then a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">mise.toml</span>, then <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">PATH</span>. <a href="https://github.com/robmclarty/checkride/blob/main/docs/packs.md" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">Packs and pins</a> lists every pack's slots, tools and pin sources, and <a href="languages.html" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">Languages</a> sums them up.</p>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:18px;">The table below is the ts and repo packs' tools. The <strong>bash, go, rust, python, terraform and odin packs</strong> fill the same slots with their own — golangci-lint, clippy, ruff, tflint, shellcheck, the Odin compiler and the rest — each resolved through its pack's pin chain: a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">go.mod</span> <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">tool</span> directive, <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">rust-toolchain.toml</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">uv.lock</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">.terraform-version</span>, then a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">mise.toml</span>, then <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">PATH</span>. <a href="https://github.com/robmclarty/checkride/blob/main/docs/packs.md" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">Packs and pins</a> lists every pack's slots, tools and pin sources, and <a href="languages.html" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">Languages</a> sums them up.</p>
 
           <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:44px 0 16px;">Slot tools</h2>
           <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-bottom:18px;">A slot runs only when its detect file is present, or, for some tools, when <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">package.json</span> lists the package or a script (built-in checks always run), or when the config names its tool. Note the npm package names that differ from the binaries: <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">ast-grep</span> ships in <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">@ast-grep/cli</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">stryker</span> in <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">@stryker-mutator/core</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">attw</span> in <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">@arethetypeswrong/cli</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">vale</span> in <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">@vvago/vale</span>.</p>
@@ -440,7 +518,7 @@ jobs:
                 </tr>
               </thead>
               <tbody>
-                <sc-for list="{{ toolRows }}" as="r" hint-placeholder-count="21">
+                <sc-for list="{{ toolRows }}" as="r" hint-placeholder-count="22">
                   <tr style="border-top:2px solid #14231B; background:{{ r.bg }};">
                     <td style="padding:10px 14px; font-weight:700; color:{{ r.accent }};">{{ r.slot }}</td>
                     <td style="padding:10px 10px; color:#2A3A31;">{{ r.tool }}</td>
@@ -452,12 +530,26 @@ jobs:
             </table>
           </div>
 
+          <h2 id="schema" style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px; scroll-margin-top:84px;">The schema slot</h2>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-bottom:18px;">The <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">schema</span> slot validates data files against JSON Schemas: a skill's frontmatter, a service's config, a workflow file. It is built in, it checks the repo as a whole, and it runs once the config holds a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">schemas</span> rule; a repo with none has no <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">schema</span> check in any run, <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">--all</span> included.</p>
+          <div style="border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B;">
+            <div style="display:flex; align-items:center; justify-content:space-between; padding:11px 16px; background:#1A2B22; border-bottom:1px solid #3A4C41;"><span style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">checkride.config.json</span><button onClick="{{ copy }}" data-orig="COPY" data-copy="{{ schemaSample }}" style="background:transparent; color:#7E9187; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:1px; border:1px solid #3A4C41; padding:4px 11px; cursor:pointer;">COPY</button></div>
+            <div style="white-space:pre; overflow-x:auto; background:#14231B; color:#DCE9DF; padding:18px 20px; font-family:'JetBrains Mono',monospace; font-size:13.5px; line-height:1.75;">{{ schemaSample }}</div>
+          </div>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:18px;">A rule reads JSON, JSONC, YAML or Markdown frontmatter. Its <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">schema</span> is a bundled one, such as <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">checkride:agent-skill</span>, or a path from the repo root, never a URL, and the slot reads nothing outside the repository. checkride depends on nothing at run time, so the repo installs the libraries the slot validates with: <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">ajv</span> 8 for any rule, <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">yaml</span> 2 for a YAML or frontmatter rule, and <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">jsonc-parser</span> 3 for a JSONC one. A missing one fails the check with the install command as its reason. The standalone binary bundles all three. <a href="https://github.com/robmclarty/checkride/blob/main/docs/tools.md#the-schema-slot-data-files-against-json-schemas" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">The schema slot</a> has every rule.</p>
           <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">fallow, the unfamiliar name</h2>
           <p style="font-size:16px; line-height:1.6; color:#2A3A31;">A Rust-native codebase-intelligence tool (unused code, duplication, cycles, complexity, architecture drift). checkride splits it across three slots sharing one <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">fallow.toml</span>: <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">dead</span> (default), and opt-in <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">dupes</span> and <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">health</span>. Uniquely, <strong>checkride owns the pass/fail decision</strong> here: fallow's JSON modes exit 0 even with findings, so checkride reads the report and gates on the issue count — and an unrecognized report fails loudly rather than passing silently. Needs fallow ≥ 3.5.</p>
 
           <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">The publish-ready bundle</h2>
           <p style="font-size:16px; line-height:1.6; color:#2A3A31;">Four opt-in library slots gate the artifact a consumer actually installs, with <strong>zero new devDependencies</strong>: <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">build</span> (wave 10) runs your build so the rest inspect fresh output; then <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">pack</span> (the tarball ships the right files) and <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">smoke</span> (the built package imports cleanly, every export live) share wave 20 with <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">publint</span> and <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">attw</span>. <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">snippets</span> type-checks the tagged doc fences against your source in any wave, or, as <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">snippets-dist</span>, against the built <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">.d.ts</span> in wave 20. Enable with <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">--include build,pack,smoke,snippets</span> or by naming them in config — the bundle orders itself.</p>
 
+          <h2 id="binary" style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px; scroll-margin-top:84px;">The standalone binary</h2>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-bottom:18px;">checkride also ships as one executable file that needs no Node on the machine: the same CLI, built with the Node it runs on inside it. Each release attaches a tarball for macOS and for glibc Linux, on arm64 and x64, with <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">SHA256SUMS</span> and a build provenance attestation for each. No Windows build ships, and no musl one, so Alpine takes the npm package.</p>
+          <div style="border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B;">
+            <div style="display:flex; align-items:center; justify-content:space-between; padding:11px 16px; background:#1A2B22; border-bottom:1px solid #3A4C41;"><span style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">shell</span><button onClick="{{ copy }}" data-orig="COPY" data-copy="{{ binaryCmds }}" style="background:transparent; color:#7E9187; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:1px; border:1px solid #3A4C41; padding:4px 11px; cursor:pointer;">COPY</button></div>
+            <div style="white-space:pre; overflow-x:auto; background:#14231B; color:#DCE9DF; padding:18px 20px; font-family:'JetBrains Mono',monospace; font-size:13.5px; line-height:1.75;">{{ binaryCmds }}</div>
+          </div>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:18px;">mise's <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">github:</span> backend installs the release's binary for the platform and records the exact version in the repo's <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">mise.toml</span>, which is the pin a Go, Rust, Python, Terraform or Odin repo with no <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">package.json</span> runs through. The binary is a command and exports nothing, so the programmatic API stays with the npm package, and it carries checkride, not the tools a check runs. <a href="https://github.com/robmclarty/checkride/blob/main/docs/distribution.md#the-standalone-binary" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">Installing checkride</a> covers the tarballs, how to verify one, and what the binary leaves out.</p>
           <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">When doctor reports a missing tool</h2>
           <div style="border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B;">
             <div style="display:flex; align-items:center; justify-content:space-between; padding:11px 16px; background:#1A2B22; border-bottom:1px solid #3A4C41;"><span style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">shell</span><button onClick="{{ copy }}" data-orig="COPY" data-copy="pnpm exec checkride init --add dead,struct
@@ -471,6 +563,20 @@ pnpm check" style="background:transparent; color:#7E9187; font-family:'JetBrains
 
     </div>
   </div>
+
+  <!-- ===================== FOOTER ===================== -->
+  <div style="position:relative; background:#14231B; color:#B7C8BC; border-top:3px solid #14231B; padding:26px 32px;">
+    <div style="max-width:1280px; margin:0 auto; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:14px 32px; font-size:14px;">
+      <div style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">checkride · Apache-2.0 · © 2026</div>
+      <div style="display:flex; gap:26px; flex-wrap:wrap;">
+        <a href="https://github.com/robmclarty/checkride">GitHub</a>
+        <a href="https://github.com/robmclarty/checkride/blob/main/docs/team.md">Team guide</a>
+        <a href="https://github.com/robmclarty/checkride/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="https://github.com/robmclarty/checkride/blob/main/SECURITY.md">Security</a>
+        <a href="https://github.com/robmclarty/checkride/blob/main/LICENSE">License</a>
+      </div>
+    </div>
+  </div>
 </div>
 
 <template id="__bundler_thumbnail" data-bg-color="#E9F0EA">
@@ -481,7 +587,7 @@ pnpm check" style="background:transparent; color:#7E9187; font-family:'JetBrains
   </svg>
 </template></x-dc>
 <script type="text/x-dc" data-dc-script>
-const SECTIONS = ['getting-started', 'daily-loop', 'failures', 'agents', 'baseline', 'ci', 'outside', 'tools'];
+const SECTIONS = ['getting-started', 'daily-loop', 'failures', 'agents', 'baseline', 'ci', 'suites', 'teams', 'outside', 'tools'];
 
 // The section the URL's hash names (docs.html#baseline), or null, so a link
 // can open a section and a reload stays on it.
@@ -529,7 +635,7 @@ class Component extends DCLogic {
     const navDef = [
       { title: 'GET STARTED', items: [['getting-started', 'Getting started']] },
       { title: 'DAILY USE', items: [['daily-loop', 'The daily loop'], ['failures', 'When a check fails']] },
-      { title: 'ADOPTION', items: [['agents', 'Working with agents'], ['baseline', 'The baseline ratchet'], ['ci', 'Running in CI'], ['outside', 'A repo you don\'t own'], ['tools', 'Tools & installation']] },
+      { title: 'ADOPTION', items: [['agents', 'Working with agents'], ['baseline', 'The baseline ratchet'], ['ci', 'Running in CI'], ['suites', 'Suites'], ['teams', 'Teams and local targets'], ['outside', 'A repo you don\'t own'], ['tools', 'Tools & installation']] },
     ];
     const nav = navDef.map(g => ({
       title: g.title,
@@ -592,6 +698,7 @@ class Component extends DCLogic {
       ['smoke', 'built-in (opt-in)', '—', 'exports (fallback main)'],
       ['snippets', 'built-in tsc (opt-in)', '—', 'tagged doc fences'],
       ['unclaimed', 'built-in', '—', 'targets in the config'],
+      ['schema', 'built-in', 'ajv, plus yaml or jsonc-parser where a rule needs one', 'a schemas rule in the config'],
     ].map(([slot, tool, install, detect], i) => ({ slot, tool, install, detect, accent: accents[i % 4], bg: i % 2 ? '#DBE6DD' : '#E9F0EA' }));
 
     // GitHub Actions' own ${{ }} expressions would read as bindings in the
@@ -606,6 +713,105 @@ class Component extends DCLogic {
       '  - uses: jdx/mise-action@v5',
       '  - run: go mod download # cargo fetch, uv sync, terraform init -backend=false',
       '  - run: mise exec -- checkride --strict',
+    ].join('\n');
+
+    // Samples bind from here, so nothing in them reads as template syntax.
+    // A real red run, from the README: examples/agent-loop.
+    const redRun = [
+      '$ pnpm check',
+      '',
+      'Running 8 check(s)...',
+      '',
+      '  ▸ types  TypeScript type checking (incremental, via project references)',
+      '  ▸ lint  Oxlint, without type-aware rules',
+      '  ○ struct        skip  no tool detected for slot',
+      '  ○ dead          skip  no tool detected for slot',
+      '  ○ test          skip  no tool detected for slot',
+      '  ○ docs          skip  no tool detected for slot',
+      '  ▸ links  Relative markdown link targets exist on disk',
+      '  ○ spell         skip  no tool detected for slot',
+      '  ✔ links        16ms  Relative markdown link targets exist on disk  [built-in]',
+      '  ✘ types      1347ms  TypeScript type checking (incremental, via project references)  [detected: tsconfig.json]',
+      '           src/checkout.ts:19:33  Cannot find name \'shippingCents\'.  [TS2304]',
+      '           full output: .check/types.stdout.txt',
+      '  ✘ lint       1536ms  Oxlint, without type-aware rules  [detected: .oxlintrc.json]',
+      '           src/checkout.ts:17:9  Variable \'taxCents\' is declared but never used. Unused variables should start with a \'_\'.  [eslint(no-unused-vars)]',
+      '           full output: .check/lint.json',
+      '',
+      '✘ one or more checks failed in 1557ms — only 3 of 8 checks ran, 5 skipped',
+      'report: .check/summary.json',
+      'digest: .check/digest.md',
+    ].join('\n');
+
+    // Facts mirror docs/ci.md; change them there first.
+    const annotateCi = [
+      '- uses: actions/checkout@v7',
+      '  with:',
+      '    fetch-depth: 0 # the summary\'s base needs main\'s history',
+      '# ... setup and install, as above ...',
+      '- run: pnpm exec checkride --strict --annotate github --summary github',
+    ].join('\n');
+    const guardCi = [
+      'baseline-guard:',
+      '  runs-on: ubuntu-latest',
+      '  steps:',
+      '    - uses: actions/checkout@v7',
+      '      with:',
+      '        fetch-depth: 0 # the merge base needs main\'s history',
+      '    - uses: pnpm/action-setup@v6',
+      '    - uses: actions/setup-node@v6',
+      '      with:',
+      '        node-version: 24',
+      '        cache: pnpm',
+      '    - run: pnpm install --frozen-lockfile',
+      '    - run: pnpm exec checkride baseline diff "$(git merge-base origin/main HEAD)" --fail-on-added',
+    ].join('\n');
+
+    // Facts mirror docs/suites.md.
+    const suiteCmds = [
+      'pnpm exec checkride --suite evals            # run the suite',
+      'pnpm exec checkride baseline --suite evals   # capture its baseline',
+      'pnpm exec checkride doctor --suite evals     # its checks, baseline and output directory',
+    ].join('\n');
+    const suitePaths = [
+      'config            checkride.evals.config.json',
+      'baseline          checkride.evals.baseline.json',
+      'output directory  .check/suites/evals/',
+    ].join('\n');
+
+    // Facts mirror docs/targets.md (Local targets).
+    const localRoot = [
+      '{',
+      '  "targets": {',
+      '    "web": { "root": "web", "local": true },',
+      '    "api": { "root": "services/api", "local": true }',
+      '  }',
+      '}',
+    ].join('\n');
+    const localFile = [
+      '{',
+      '  "lang": "ts",',
+      '  "timeout": 120,',
+      '  "checks": {',
+      '    "lint": "oxlint",',
+      '    "e2e": { "command": "pnpm", "args": ["exec", "playwright", "test"] }',
+      '  }',
+      '}',
+    ].join('\n');
+
+    // Facts mirror docs/tools.md (The schema slot).
+    const schemaSample = [
+      '"schemas": [',
+      '  { "files": ["skills/*/SKILL.md"], "schema": "checkride:agent-skill" },',
+      '  { "files": ["config/*.json"],     "schema": "schemas/service.schema.json" },',
+      '  { "files": ["fixtures/**"],       "schema": "schemas/case.schema.json", "format": "jsonc" }',
+      ']',
+    ].join('\n');
+
+    // Facts mirror docs/distribution.md (The standalone binary).
+    const binaryCmds = [
+      'mise use github:robmclarty/checkride@<version>   # pin a release\'s binary in mise.toml',
+      'mise exec -- checkride',
     ].join('\n');
 
     // The consumer flags; docs/consumers.md holds the full rules.
@@ -631,18 +837,22 @@ class Component extends DCLogic {
 
     return {
       nav, aliases, triage, toolRows, ghWorkspace, miseCi, consumerRows, twoPasses,
+      redRun, annotateCi, guardCi, suiteCmds, suitePaths, localRoot, localFile, schemaSample, binaryCmds,
       isGettingStarted: sec === 'getting-started',
       isDaily: sec === 'daily-loop',
       isFailures: sec === 'failures',
       isAgents: sec === 'agents',
       isBaseline: sec === 'baseline',
       isCi: sec === 'ci',
+      isSuites: sec === 'suites',
+      isTeams: sec === 'teams',
       isOutside: sec === 'outside',
       isTools: sec === 'tools',
       goDaily: () => this.go('daily-loop'),
       goAgents: () => this.go('agents'),
       goBaseline: () => this.go('baseline'),
       goCi: () => this.go('ci'),
+      goTeams: () => this.go('teams'),
       copy: (e) => this.copy(e),
     };
   }

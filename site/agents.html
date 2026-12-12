@@ -86,7 +86,7 @@
           <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:18px;">The plugin <strong>runs nothing new</strong>. No extra command, no flag, no config, no hook. Both skills read what a checkride run already wrote; the check skill additionally runs the repo's existing <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">check</span> script — or, in a repo with no <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">package.json</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">mise exec -- checkride</span> where its <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">mise.toml</span> pins checkride — so there is something current to read.</p>
 
           <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">Why not just read summary.json?</h2>
-          <p style="font-size:16px; line-height:1.6; color:#2A3A31;">Reading the summary by hand is the procedure the AGENTS.md stanza teaches, and it works — but it is wrong in two directions at once. <strong>It is unbounded</strong>: in checkride's own repo, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">mutation.json</span> is over 12&nbsp;MB — opening it spends the context you need for the fix. <strong>It is credulous</strong>: every run overwrites <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">summary.json</span>, so an <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">ok: true</span> on disk may describe three of twenty-one slots from fourteen minutes ago. So each skill pairs a <strong>deterministic reader</strong> — measures artifacts instead of opening them, pins the schema, dates every file against the run that claims it — with <strong>model judgment</strong>: ranking simultaneous failures into one root cause, or deciding which surviving mutant deserves a test.</p>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31;">Reading the summary by hand is the procedure the AGENTS.md stanza teaches, and it works — but it is wrong in two directions at once. <strong>It is unbounded</strong>: in checkride's own repo, <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">mutation.json</span> is over 12&nbsp;MB — opening it spends the context you need for the fix. <strong>It is credulous</strong>: every run overwrites <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">summary.json</span>, so an <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">ok: true</span> on disk may describe three of twenty-two slots from fourteen minutes ago. So each skill pairs a <strong>deterministic reader</strong> — measures artifacts instead of opening them, pins the schema, dates every file against the run that claims it — with <strong>model judgment</strong>: ranking simultaneous failures into one root cause, or deciding which surviving mutant deserves a test.</p>
 
           <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">Install</h2>
           <div style="border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B;">
@@ -143,6 +143,36 @@ mise exec -- checkride triage" style="background:transparent; color:#7E9187; fon
         </div>
       </sc-if>
 
+      <!-- ============ THE EDIT GUARD ============ -->
+      <sc-if value="{{ isProtect }}">
+        <div>
+          <div style="font-family:'JetBrains Mono',monospace; font-size:12px; letter-spacing:3px; color:#1E7A4A; margin-bottom:14px;">HARNESSES</div>
+          <h1 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:60px; line-height:1; margin:0 0 20px;">The edit guard</h1>
+          <p style="font-size:18px; line-height:1.6; color:#2A3A31; max-width:660px;"><span style="font-family:'JetBrains Mono',monospace; font-size:15px;">protect</span> keeps an agent's edits off the record of what failed: <span style="font-family:'JetBrains Mono',monospace; font-size:15px;">checkride.baseline.json</span> wherever it sits, a named suite's baseline, and <span style="font-family:'JetBrains Mono',monospace; font-size:15px;">.check/</span>. Reads are never denied. It is the one hook <span style="font-family:'JetBrains Mono',monospace; font-size:15px;">init</span> and <span style="font-family:'JetBrains Mono',monospace; font-size:15px;">agent-setup</span> write by default.</p>
+          <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">Claude Code: deny rules</h2>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-bottom:18px;">Under Claude Code the guard is three <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">permissions.deny</span> rules and no script. The harness checks a deny rule below the hook layer, whatever a hook returns, and nothing runs per edit. checkride appends to the list and removes only its own entries, so a rule you add beside them survives every refresh.</p>
+          <div style="border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B;">
+            <div style="display:flex; align-items:center; justify-content:space-between; padding:11px 16px; background:#1A2B22; border-bottom:1px solid #3A4C41;"><span style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">.claude/settings.json</span><button onClick="{{ copy }}" data-orig="COPY" data-copy="{{ denyRules }}" style="background:transparent; color:#7E9187; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:1px; border:1px solid #3A4C41; padding:4px 11px; cursor:pointer;">COPY</button></div>
+            <div style="white-space:pre; overflow-x:auto; background:#14231B; color:#DCE9DF; padding:18px 20px; font-family:'JetBrains Mono',monospace; font-size:13.5px; line-height:1.75;">{{ denyRules }}</div>
+          </div>
+          <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">Cursor: a hook, in one of two forms</h2>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-bottom:18px;">Cursor's config is hooks and nothing else, so the guard there is a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">preToolUse</span> hook and a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">beforeShellExecution</span> one. How the repo runs checkride picks the form:</p>
+          <div style="display:flex; flex-direction:column; gap:12px; font-size:15.5px; line-height:1.6; color:#2A3A31;">
+            <div style="display:flex; gap:10px;"><span style="color:#1E7A4A; font-weight:700;">+</span><span><strong>A generated script.</strong> A repo that runs checkride through a package manager has Node, so its hook runs <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">.cursor/hooks/checkride-protect.cjs</span>, which checkride writes and refreshes.</span></div>
+            <div style="display:flex; gap:10px;"><span style="color:#1E7A4A; font-weight:700;">+</span><span><strong>The <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">checkride protect</span> command.</strong> A repo that runs <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">mise exec -- checkride</span>, or <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">checkride</span> from <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">PATH</span>, may have no Node to run a script with, so its hook calls <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">checkride protect --harness cursor</span> and no script is written. A hook invokes it; you don't run it by hand.</span></div>
+          </div>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:18px;">The two decide alike: one table of payloads is tested against both, and each must give the other's exit code and output. A payload the guard can't read is allowed, and where the command itself can't start, the hook allows the edit and says the guard didn't run, since a non-zero exit would read to Cursor as a broken hook and pass in silence. Re-running <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">agent-setup</span> after a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">package.json</span> is added or removed moves the repo to the other form. A shell-command matcher is best-effort by nature, which the deny rules are not. <a href="https://github.com/robmclarty/checkride/blob/main/docs/cursor.md#which-form-of-protect-a-repo-gets" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">Which form a repo gets</a> has the hook entries.</p>
+          <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">What protect leaves open</h2>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-bottom:18px;"><span style="font-family:'JetBrains Mono',monospace; font-size:14px;">protect</span> guards the record of what failed, and not the rules that decide it. An agent that can't edit the baseline can still turn a check off in <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">checkride.config.json</span>, or loosen a rule in a tool's own config, and the next run is green.</p>
+          <div style="display:flex; flex-direction:column; gap:12px; font-size:15.5px; line-height:1.6; color:#2A3A31;">
+            <div style="display:flex; gap:10px;"><span style="color:#1E7A4A; font-weight:700;">+</span><span><strong>The config.</strong> Under Claude Code, add a deny rule of your own beside checkride's: <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">Edit(**/checkride.config.json)</span>. The agent's edits to the file are then refused, one that adopts a check included, so those are yours to make by hand. Under Cursor the same guard is a <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">preToolUse</span> hook of your own.</span></div>
+            <div style="display:flex; gap:10px;"><span style="color:#1E7A4A; font-weight:700;">+</span><span><strong>A tool's own config.</strong> An agent edits <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">tsconfig.json</span> and <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">cspell.json</span> in ordinary work, and a deny rule on them costs more than it saves. Catch a loosened rule in review, with a <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">CODEOWNERS</span> line.</span></div>
+            <div style="display:flex; gap:10px;"><span style="color:#1E7A4A; font-weight:700;">+</span><span><strong>A baseline grown another way.</strong> An agent can still run <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">checkride baseline</span>, which writes today's findings into the file. <span style="font-family:'JetBrains Mono',monospace; font-size:13px;">checkride baseline diff --fail-on-added</span> in CI catches a pull request that grandfathers more than its merge base, however the file was written; <a href="docs.html#ci" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">Running in CI</a> has the job.</span></div>
+          </div>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:24px;"><a href="https://github.com/robmclarty/checkride/blob/main/docs/agents.md#what-protect-leaves-open" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">Working with agents</a> has the note in full.</p>
+        </div>
+      </sc-if>
+
       <!-- ============ HOOK CONTEXT ============ -->
       <sc-if value="{{ isHookContext }}">
         <div>
@@ -166,6 +196,20 @@ mise exec -- checkride triage" style="background:transparent; color:#7E9187; fon
         </div>
       </sc-if>
 
+    </div>
+  </div>
+
+  <!-- ===================== FOOTER ===================== -->
+  <div style="position:relative; background:#14231B; color:#B7C8BC; border-top:3px solid #14231B; padding:26px 32px;">
+    <div style="max-width:1280px; margin:0 auto; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:14px 32px; font-size:14px;">
+      <div style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">checkride · Apache-2.0 · © 2026</div>
+      <div style="display:flex; gap:26px; flex-wrap:wrap;">
+        <a href="https://github.com/robmclarty/checkride">GitHub</a>
+        <a href="https://github.com/robmclarty/checkride/blob/main/docs/team.md">Team guide</a>
+        <a href="https://github.com/robmclarty/checkride/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="https://github.com/robmclarty/checkride/blob/main/SECURITY.md">Security</a>
+        <a href="https://github.com/robmclarty/checkride/blob/main/LICENSE">License</a>
+      </div>
     </div>
   </div>
 </div>
@@ -198,7 +242,7 @@ class Component extends DCLogic {
     const sec = this.state.section;
     const navDef = [
       { title: 'THE PLUGIN', items: [['plugin', 'The two skills']] },
-      { title: 'HARNESSES', items: [['harnesses', 'Claude Code vs Cursor'], ['hook-context', 'When the gate cannot run']] },
+      { title: 'HARNESSES', items: [['harnesses', 'Claude Code vs Cursor'], ['protect', 'The edit guard'], ['hook-context', 'When the gate cannot run']] },
     ];
     const nav = navDef.map(g => ({
       title: g.title,
@@ -235,13 +279,25 @@ class Component extends DCLogic {
        'Written into the repo at .cursor/skills/ as /checkride-check and /checkride-qa — committed, reviewed, refreshed by the next agent-setup.'],
       ['The protect guard',
        'permissions.deny rules on checkride.baseline.json and .check/ — the harness enforces them.',
-       'A shell-command matcher, best-effort by nature; the fail-closed baseline and the ratchet back it up.'],
+       'A hook: a generated Node script, or the checkride protect command in a repo with no Node. Its shell-command matcher is best-effort by nature; the fail-closed baseline and the ratchet back it up.'],
     ].map(([dim, claude, cursor], i) => ({ dim, claude, cursor, bg: i % 2 ? '#DBE6DD' : '#E9F0EA' }));
 
+    // Facts mirror docs/agents.md (What lands in your repo).
+    const denyRules = [
+      '"permissions": {',
+      '  "deny": [',
+      '    "Edit(**/checkride.baseline.json)",',
+      '    "Edit(**/.check/**)",',
+      '    "Edit(**/checkride.*.baseline.json)"',
+      '  ]',
+      '}',
+    ].join('\n');
+
     return {
-      nav, harnessRows,
+      nav, harnessRows, denyRules,
       isPlugin: sec === 'plugin',
       isHarnesses: sec === 'harnesses',
+      isProtect: sec === 'protect',
       isHookContext: sec === 'hook-context',
       copy: (e) => this.copy(e),
     };
