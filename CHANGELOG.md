@@ -15,6 +15,11 @@ the lockfile takes the release. In a `mise.toml`, change the version on the
 `mise install`. A repo on an older 0.x release reads the entries between its
 version and this one first, since a 0.x minor could break.
 
+## [0.26.0] - 2026-12-12
+
+This minor carries changes that are not additive: read "Not additive" under
+Contract before moving the pin.
+
 ### Changed
 
 - **The scaffold's tool pins move to current releases.** `checkride init` now
@@ -146,6 +151,10 @@ version and this one first, since a 0.x minor could break.
 - The docs and the site catch up with 0.20.0 to 0.25.0: the install commands
   and pin policy, slot and parser counts, suites, local targets, the `gate`
   config key, and three new diagrams under `docs/diagrams/`.
+- The e2e suite runs from a shell where `mise activate` is on. Tests spawn
+  the Node they run on, never a `node` from `PATH`, a structural rule holds
+  that, and the dev `mise.toml` pins the development Node, which CI's mise
+  step leaves out so each job keeps its matrix Node.
 
 ## [0.25.0] - 2026-11-21
 
@@ -5412,6 +5421,7 @@ The first real release. (`0.0.0` was a name-claim placeholder.)
 - Flags: `--only`, `--skip`, `--bail`, `--json`, `--changed`, `--all`,
   `--include`.
 
+[0.26.0]: https://www.npmjs.com/package/checkride/v/0.26.0
 [0.25.0]: https://www.npmjs.com/package/checkride/v/0.25.0
 [0.24.1]: https://www.npmjs.com/package/checkride/v/0.24.1
 [0.24.0]: https://www.npmjs.com/package/checkride/v/0.24.0
