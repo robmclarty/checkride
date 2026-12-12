@@ -40,6 +40,7 @@ export {
   localTargetsProblem,
   markedPack,
   normalizeRoot,
+  outputFileProblem,
   presetProblem,
   show,
   skipExitCodeProblem,

@@ -7,6 +7,11 @@ knobs that make a gate faster to read and cheaper to run. The evidence below is 
 set of back-to-back measurements on a real TypeScript project (plumbbob, a sibling
 of checkride) — nothing synthetic.
 
+This is checkride's own gate with its waves written down, the shape the rest of
+this page arrives at:
+
+![checkride's own pipeline as five numbered waves and one single check. The checks in a wave run together, each wave starts when the one before it has finished, the single check runs alone, and the run ends in one exit code.](./diagrams/run-waves.svg)
+
 ## The starting point: an invisible schedule
 
 With `order` omitted, every active slot resolves to `'any'` — one undifferentiated

@@ -197,6 +197,18 @@ describe('runGate', () => {
     expect(existsSync(marker())).toBe(false);
   });
 
+  test('a green gate leaves a marker that an edit touched while the run was going', async () => {
+    await touchMarker();
+    // The run started from the marker as it was; this edit landed after, and nothing checked it.
+    const editsMidRun = async (): Promise<number> => {
+      await utimes(marker(), new Date(), new Date(Date.now() + 5000));
+      return 0;
+    };
+    const result = await runGate({ cwd: dir, ifDirty: true, spawn: editsMidRun, stdout: capture(), stderr: capture() });
+    expect(result).toEqual({ exitCode: 0, ran: true, green: true, refusal: null });
+    expect(existsSync(marker())).toBe(true);
+  });
+
   test('a red gate leaves the marker, so the next turn re-gates', async () => {
     await touchMarker();
     await runGate({ cwd: dir, ifDirty: true, spawn: exits(1), stdout: capture(), stderr: capture() });

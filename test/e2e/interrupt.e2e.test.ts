@@ -107,12 +107,13 @@ describe('interrupted run', () => {
  * signal-free. Without forwarding, the CLI dies instantly and the check's
  * whole tree survives as orphans — the grandchild assertion below.
  */
-describe('signal forwarding (SIGINT/SIGTERM)', () => {
+describe('signal forwarding (SIGINT, SIGTERM, SIGHUP, SIGQUIT)', () => {
   let dir: string;
   beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-e2e-sig-')); });
   afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  // SIGHUP is a closed terminal or a dropped SSH session; SIGQUIT is Ctrl-\\.
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const) {
     test(`${signal} mid-run reaps the check's grandchild; the CLI re-raises promptly`, async () => {
       // The check is a wrapper that spawns a long-lived grandchild (the step-9
       // pattern): the grandchild records its pid, both hang until killed.
@@ -163,5 +164,99 @@ describe('signal forwarding (SIGINT/SIGTERM)', () => {
       if (alive) process.kill(gcPid, 'SIGKILL'); // safety net: never leak the orphan if this regresses
       expect(alive).toBe(false);
     });
+  }
+});
+
+/** Poll for `file`, and read the pid a script wrote into it. */
+async function pidIn(file: string): Promise<number> {
+  const deadline = Date.now() + 20_000;
+  while (!existsSync(file) && Date.now() < deadline) {
+    // oxlint-disable-next-line no-await-in-loop -- poll loop awaiting a filesystem marker.
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  expect(existsSync(file)).toBe(true);
+  return Number(await readFile(file, 'utf8'));
+}
+
+describe('a reader that stops reading', () => {
+  let dir: string;
+  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-e2e-pipe-')); });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  test('stderr closed after the first line: the run still finishes, writes its summary and exits 0', async () => {
+    // `checkride 2>&1 | head -1`: the reader takes one line and goes. The next
+    // status line used to throw EPIPE, which killed the run before it wrote
+    // anything and left the check below running.
+    const done = join(dir, 'done');
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'victim' }));
+    await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({
+      checks: {
+        links: false,
+        quick: { command: 'node', args: ['-e', ''], order: 1 },
+        slow: { command: 'node', args: ['-e', `setTimeout(() => { require('node:fs').writeFileSync(${JSON.stringify(done)}, '1'); }, 600)`], order: 2 },
+      },
+    }));
+    const proc = spawn('node', [CLI], { cwd: dir, stdio: ['ignore', 'ignore', 'pipe'] });
+    const exited = new Promise<number | null>((resolve) => { proc.on('close', (code) => { resolve(code); }); });
+    proc.stderr.once('data', () => { proc.stderr.destroy(); });
+    expect(await exited).toBe(0);
+    expect(existsSync(done)).toBe(true);
+    const summary = JSON.parse(await readFile(join(dir, '.check', 'summary.json'), 'utf8')) as { ok: boolean; checks_run: number };
+    expect(summary).toMatchObject({ ok: true, checks_run: 2 });
+  }, 30_000);
+
+  test('--json larger than a pipe buffer reaches a slow reader whole', async () => {
+    // 400 trivial checks make a summary well past 64 KiB, the size at which an
+    // exit before the flush used to cut the JSON off mid-string.
+    const checks: Record<string, unknown> = { links: false };
+    for (let i = 0; i < 400; i++) checks[`c${i}`] = { command: 'node', args: ['-e', ''], description: `trivial check number ${i}, padded so each row is a few hundred bytes of summary`, order: 'first' };
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'victim' }));
+    await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({ checks, concurrency: 8 }));
+    const proc = spawn('node', [CLI, '--json'], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'] });
+    const chunks: Buffer[] = [];
+    proc.stdout.pause();
+    proc.stdout.on('data', (chunk: Buffer) => { chunks.push(chunk); });
+    // The reader starts late: everything past the pipe's buffer is still queued in the CLI when it is ready to exit.
+    proc.on('exit', () => { setTimeout(() => { proc.stdout.resume(); }, 200); });
+    setTimeout(() => { proc.stdout.resume(); }, 20_000);
+    const code = await new Promise<number | null>((resolve) => { proc.on('close', (c) => { resolve(c); }); });
+    const text = Buffer.concat(chunks).toString('utf8');
+    expect(code).toBe(0);
+    expect(text.length).toBeGreaterThan(100_000);
+    const parsed = JSON.parse(text) as { checks: unknown[] };
+    expect(parsed.checks.length).toBeGreaterThanOrEqual(400);
+    expect(text).toBe(await readFile(join(dir, '.check', 'summary.json'), 'utf8'));
+  }, 120_000);
+});
+
+describe('a signal to a command that starts a run of its own', () => {
+  let dir: string;
+  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-e2e-outer-')); });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  for (const command of ['gate', 'triage'] as const) {
+    test(`SIGTERM to ${command} reaps the run it started, and that run's check`, async () => {
+      // A harness that kills a slow hook signals the hook's process alone. The
+      // run it started is a tree of its own, so it has to be told.
+      const pidFile = join(dir, 'slow.pid');
+      await writeFile(join(dir, 'slow.js'), `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
+      await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'victim', scripts: { check: `node ${JSON.stringify(CLI)}` } }));
+      await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({
+        checks: { links: false, slow: { command: 'node', args: [join(dir, 'slow.js')] } },
+      }));
+      const proc = spawn('node', [CLI, command], { cwd: dir, stdio: 'ignore' });
+      const exited = new Promise<{ code: number | null; sig: string | null }>((resolve) => { proc.on('close', (code, sig) => { resolve({ code, sig }); }); });
+      const slowPid = await pidIn(pidFile);
+
+      proc.kill('SIGTERM');
+      const outcome = await Promise.race([exited, new Promise<'hung'>((resolve) => setTimeout(() => { resolve('hung'); }, 25_000))]);
+      expect(outcome).not.toBe('hung');
+      expect((outcome as { sig: string | null }).sig).toBe('SIGTERM');
+
+      await new Promise((r) => setTimeout(r, 500)); // let the inner run forward the signal to its check
+      const alive = isAlive(slowPid);
+      if (alive) process.kill(slowPid, 'SIGKILL'); // never leak the orphan if this regresses
+      expect(alive).toBe(false);
+    }, 60_000);
   }
 });

@@ -122,7 +122,7 @@ export const TS_PACK: Pack = {
       codeConfigs: ['oxlint.config.ts', 'oxlint.config.mts', 'oxlint.config.cts', 'oxlint.config.js', 'oxlint.config.mjs', 'oxlint.config.cjs'],
       // A config it extends can add jsPlugins, and the sniff doesn't follow it.
       codeKeys: [{ file: '.oxlintrc.json', keys: ['jsPlugins', 'extends'] }],
-      devDeps: { oxlint: '1.94.0', 'oxlint-tsgolint': '7.0.2007' },
+      devDeps: { oxlint: '1.97.0', 'oxlint-tsgolint': '7.0.2009' },
     },
     {
       name: 'biome',
@@ -173,7 +173,7 @@ export const TS_PACK: Pack = {
       args: ['exec', 'fallow', 'dead-code', '--format', 'json', '--quiet'],
       outputFile: 'dead.json',
       fixArgs: ['exec', 'fallow', 'fix'],
-      devDeps: { fallow: '3.43.1' },
+      devDeps: { fallow: '3.55.0' },
     },
     {
       name: 'knip',
@@ -199,7 +199,7 @@ export const TS_PACK: Pack = {
       args: ['exec', 'fallow', 'dupes', '--format', 'json', '--quiet'],
       outputFile: 'dupes.json',
       // Report-gated by name, like `dead` above: see `REPORT_VERDICTS`.
-      devDeps: { fallow: '3.43.1' },
+      devDeps: { fallow: '3.55.0' },
     },
     {
       name: 'fallow',
@@ -210,7 +210,7 @@ export const TS_PACK: Pack = {
       args: ['exec', 'fallow', 'health', '--format', 'json', '--quiet'],
       outputFile: 'health.json',
       // Report-gated by name, like `dead` above: see `REPORT_VERDICTS`.
-      devDeps: { fallow: '3.43.1' },
+      devDeps: { fallow: '3.55.0' },
     },
     {
       name: 'vitest',
@@ -228,7 +228,7 @@ export const TS_PACK: Pack = {
       ],
       outputFile: null,
       changedArgs: ['--changed', '{base}'],
-      devDeps: { vitest: '5.1.0', '@vitest/coverage-v8': '5.1.0' },
+      devDeps: { vitest: '5.1.2', '@vitest/coverage-v8': '5.1.2' },
     },
     {
       name: 'jest',

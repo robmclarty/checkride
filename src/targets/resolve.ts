@@ -223,6 +223,22 @@ export function skipExitCodeProblem(entry: Record<string, unknown>, context: str
 }
 
 /**
+ * A check's `outputFile` names a file inside the check's own artifact
+ * directory, which checkride deletes before the check runs and writes after
+ * it. A value that led out of that directory, an absolute path or one with a
+ * `..` segment, would delete and overwrite whatever it named, in the repo or
+ * beyond it, so it is refused before anything runs. `context` names the check.
+ */
+export function outputFileProblem(entry: Record<string, unknown>, context: string): string | null {
+  const file = entry['outputFile'];
+  if (file === undefined || file === null) return null;
+  if (typeof file !== 'string') return `'${context}' outputFile must be a string or null (got ${show(file)})`;
+  const inside = file !== '' && !file.startsWith('/') && !/^[A-Za-z]:/.test(file) && !file.includes('\\') && !file.includes('\0')
+    && file.split('/').every((segment) => segment !== '..' && segment !== '.' && segment !== '');
+  return inside ? null : `'${context}' outputFile must name a file inside the output directory, as in "report.json" (got ${show(file)})`;
+}
+
+/**
  * V12's second half: `static` vouches for a check under `--static-only`, and
  * only a defaults file may say that about its own checks. A repo can't vouch
  * for itself.
@@ -236,7 +252,7 @@ function staticProblem(entry: Record<string, unknown>, context: string, layer: C
 /** The V12 keys on one check entry, wherever it sits. */
 function entryKeysProblem(entry: unknown, context: string, layer: ConfigLayer): string | null {
   if (!isRecord(entry)) return null;
-  return staticProblem(entry, context, layer) ?? skipExitCodeProblem(entry, context);
+  return staticProblem(entry, context, layer) ?? skipExitCodeProblem(entry, context) ?? outputFileProblem(entry, context);
 }
 
 /**

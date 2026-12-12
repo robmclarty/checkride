@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="470" viewBox="0 0 1100 470" role="img" aria-labelledby="title desc">
+  <title id="title">A run moves through its waves</title>
+  <desc id="desc">checkride&#x27;s own pipeline as six columns: five numbered waves and one single check. The checks in a wave run together, a wave starts when the one before it has finished, and the single check runs alone. Then the run reports one exit code.</desc>
+  <defs>
+    <style>
+      .s { font-family: 'Space Grotesk', ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+      .c { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace; font-variant-ligatures: none; }
+      .ink { fill: #14231B; } .mut { fill: #52675B; } .grn { fill: #1E7A4A; } .amb { fill: #8A5A0B; } .red { fill: #C0392B; } .blu { fill: #2456A6; } .wht { fill: #FFFFFF; }
+      .b { font-weight: 700; } .label { letter-spacing: 1.5px; }
+      .pill rect { fill: #FFFFFF; stroke: #C3D2C7; }
+      .pill text { fill: #52675B; }
+      .tick { opacity: 0; }
+      @media (prefers-reduced-motion: no-preference) {
+        .w0 rect { animation: w0r 12s linear infinite; } .w0 text { animation: w0t 12s linear infinite; } .w0 .tick { animation: w0k 12s linear infinite; }
+        @keyframes w0r { 0%, 0.00% { fill: #FFFFFF; stroke: #C3D2C7; } 0.00%, 12.49% { fill: #FBF1DC; stroke: #D9A13B; } 12.50%, 96% { fill: #DDF0E4; stroke: #1E7A4A; } 100% { fill: #FFFFFF; stroke: #C3D2C7; } }
+        @keyframes w0t { 0%, 0.00% { fill: #52675B; } 0.00%, 12.49% { fill: #8A5A0B; } 12.50%, 96% { fill: #14231B; } 100% { fill: #52675B; } }
+        @keyframes w0k { 0%, 12.49% { opacity: 0; } 12.50%, 96% { opacity: 1; } 100% { opacity: 0; } }
+        .w1 rect { animation: w1r 12s linear infinite; } .w1 text { animation: w1t 12s linear infinite; } .w1 .tick { animation: w1k 12s linear infinite; }
+        @keyframes w1r { 0%, 12.49% { fill: #FFFFFF; stroke: #C3D2C7; } 12.50%, 24.99% { fill: #FBF1DC; stroke: #D9A13B; } 25.00%, 96% { fill: #DDF0E4; stroke: #1E7A4A; } 100% { fill: #FFFFFF; stroke: #C3D2C7; } }
+        @keyframes w1t { 0%, 12.49% { fill: #52675B; } 12.50%, 24.99% { fill: #8A5A0B; } 25.00%, 96% { fill: #14231B; } 100% { fill: #52675B; } }
+        @keyframes w1k { 0%, 24.99% { opacity: 0; } 25.00%, 96% { opacity: 1; } 100% { opacity: 0; } }
+        .w2 rect { animation: w2r 12s linear infinite; } .w2 text { animation: w2t 12s linear infinite; } .w2 .tick { animation: w2k 12s linear infinite; }
+        @keyframes w2r { 0%, 24.99% { fill: #FFFFFF; stroke: #C3D2C7; } 25.00%, 37.49% { fill: #FBF1DC; stroke: #D9A13B; } 37.50%, 96% { fill: #DDF0E4; stroke: #1E7A4A; } 100% { fill: #FFFFFF; stroke: #C3D2C7; } }
+        @keyframes w2t { 0%, 24.99% { fill: #52675B; } 25.00%, 37.49% { fill: #8A5A0B; } 37.50%, 96% { fill: #14231B; } 100% { fill: #52675B; } }
+        @keyframes w2k { 0%, 37.49% { opacity: 0; } 37.50%, 96% { opacity: 1; } 100% { opacity: 0; } }
+        .w3 rect { animation: w3r 12s linear infinite; } .w3 text { animation: w3t 12s linear infinite; } .w3 .tick { animation: w3k 12s linear infinite; }
+        @keyframes w3r { 0%, 37.49% { fill: #FFFFFF; stroke: #C3D2C7; } 37.50%, 49.99% { fill: #FBF1DC; stroke: #D9A13B; } 50.00%, 96% { fill: #DDF0E4; stroke: #1E7A4A; } 100% { fill: #FFFFFF; stroke: #C3D2C7; } }
+        @keyframes w3t { 0%, 37.49% { fill: #52675B; } 37.50%, 49.99% { fill: #8A5A0B; } 50.00%, 96% { fill: #14231B; } 100% { fill: #52675B; } }
+        @keyframes w3k { 0%, 49.99% { opacity: 0; } 50.00%, 96% { opacity: 1; } 100% { opacity: 0; } }
+        .w4 rect { animation: w4r 12s linear infinite; } .w4 text { animation: w4t 12s linear infinite; } .w4 .tick { animation: w4k 12s linear infinite; }
+        @keyframes w4r { 0%, 49.99% { fill: #FFFFFF; stroke: #C3D2C7; } 50.00%, 62.49% { fill: #FBF1DC; stroke: #D9A13B; } 62.50%, 96% { fill: #DDF0E4; stroke: #1E7A4A; } 100% { fill: #FFFFFF; stroke: #C3D2C7; } }
+        @keyframes w4t { 0%, 49.99% { fill: #52675B; } 50.00%, 62.49% { fill: #8A5A0B; } 62.50%, 96% { fill: #14231B; } 100% { fill: #52675B; } }
+        @keyframes w4k { 0%, 62.49% { opacity: 0; } 62.50%, 96% { opacity: 1; } 100% { opacity: 0; } }
+        .w5 rect { animation: w5r 12s linear infinite; } .w5 text { animation: w5t 12s linear infinite; } .w5 .tick { animation: w5k 12s linear infinite; }
+        @keyframes w5r { 0%, 62.49% { fill: #FFFFFF; stroke: #C3D2C7; } 62.50%, 74.99% { fill: #FBF1DC; stroke: #D9A13B; } 75.00%, 96% { fill: #DDF0E4; stroke: #1E7A4A; } 100% { fill: #FFFFFF; stroke: #C3D2C7; } }
+        @keyframes w5t { 0%, 62.49% { fill: #52675B; } 62.50%, 74.99% { fill: #8A5A0B; } 75.00%, 96% { fill: #14231B; } 100% { fill: #52675B; } }
+        @keyframes w5k { 0%, 74.99% { opacity: 0; } 75.00%, 96% { opacity: 1; } 100% { opacity: 0; } }
+        .verdict { animation: vd 12s linear infinite; }
+        @keyframes vd { 0%, 74.99% { opacity: 0.15; } 75.00%, 96% { opacity: 1; } 100% { opacity: 0.15; } }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .pill rect { fill: #DDF0E4; stroke: #1E7A4A; } .pill text { fill: #14231B; } .tick { opacity: 1; }
+      }
+
+    </style>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#14231B"/></marker>
+    <marker id="ah-soft" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#52675B"/></marker>
+  </defs>
+  <rect x="0" y="0" width="1100" height="470" fill="#E9F0EA"/>
+  <rect x="0" y="0" width="1100" height="6" fill="#1E7A4A"/>
+  <text x="32" y="44" class="s grn b label" font-size="12" text-anchor="start">ONE RUN</text>
+  <text x="32" y="66" class="s ink" font-size="15" text-anchor="start">Checks in a wave run together. A wave starts when the one before it has finished.</text>
+  <rect x="32.0" y="96" width="161.0" height="262" rx="8" fill="#F4F8F5" stroke="#C3D2C7"/>
+  <text x="44.0" y="120" class="c ink b" font-size="13" text-anchor="start">wave 1</text>
+  <text x="44.0" y="137" class="s mut" font-size="11" text-anchor="start">order 1</text>
+  <g class="pill w0"><rect x="44.0" y="150" width="137.0" height="28" rx="14"/><text x="74.0" y="168" class="c" font-size="11">types</text><path class="tick" d="M55.0,164 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g class="pill w0"><rect x="44.0" y="186" width="137.0" height="28" rx="14"/><text x="74.0" y="204" class="c" font-size="11">lint</text><path class="tick" d="M55.0,200 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g class="pill w0"><rect x="44.0" y="222" width="137.0" height="28" rx="14"/><text x="74.0" y="240" class="c" font-size="11">struct</text><path class="tick" d="M55.0,236 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g class="pill w0"><rect x="44.0" y="258" width="137.0" height="28" rx="14"/><text x="74.0" y="276" class="c" font-size="11">links</text><path class="tick" d="M55.0,272 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g class="pill w0"><rect x="44.0" y="294" width="137.0" height="28" rx="14"/><text x="74.0" y="312" class="c" font-size="11">intent</text><path class="tick" d="M55.0,308 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <line x1="195.0" y1="227" x2="205.0" y2="227" stroke="#52675B" stroke-width="1.5" marker-end="url(#ah-soft)"/>
+  <rect x="207.0" y="96" width="161.0" height="262" rx="8" fill="#F4F8F5" stroke="#C3D2C7"/>
+  <text x="219.0" y="120" class="c ink b" font-size="13" text-anchor="start">wave 2</text>
+  <text x="219.0" y="137" class="s mut" font-size="11" text-anchor="start">order 2</text>
+  <g class="pill w1"><rect x="219.0" y="150" width="137.0" height="28" rx="14"/><text x="249.0" y="168" class="c" font-size="11">dead</text><path class="tick" d="M230.0,164 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g class="pill w1"><rect x="219.0" y="186" width="137.0" height="28" rx="14"/><text x="249.0" y="204" class="c" font-size="11">dupes</text><path class="tick" d="M230.0,200 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g class="pill w1"><rect x="219.0" y="222" width="137.0" height="28" rx="14"/><text x="249.0" y="240" class="c" font-size="11">health</text><path class="tick" d="M230.0,236 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <line x1="370.0" y1="227" x2="380.0" y2="227" stroke="#52675B" stroke-width="1.5" marker-end="url(#ah-soft)"/>
+  <rect x="382.0" y="96" width="161.0" height="262" rx="8" fill="#F4F8F5" stroke="#C3D2C7"/>
+  <text x="394.0" y="120" class="c ink b" font-size="13" text-anchor="start">wave 3</text>
+  <text x="394.0" y="137" class="s mut" font-size="11" text-anchor="start">order 3</text>
+  <g class="pill w2"><rect x="394.0" y="150" width="137.0" height="28" rx="14"/><text x="424.0" y="168" class="c" font-size="11">docs</text><path class="tick" d="M405.0,164 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g class="pill w2"><rect x="394.0" y="186" width="137.0" height="28" rx="14"/><text x="424.0" y="204" class="c" font-size="11">spell</text><path class="tick" d="M405.0,200 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g class="pill w2"><rect x="394.0" y="222" width="137.0" height="28" rx="14"/><text x="424.0" y="240" class="c" font-size="11">prose</text><path class="tick" d="M405.0,236 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g class="pill w2"><rect x="394.0" y="258" width="137.0" height="28" rx="14"/><text x="424.0" y="276" class="c" font-size="11">typecheck-tests</text><path class="tick" d="M405.0,272 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <line x1="545.0" y1="227" x2="555.0" y2="227" stroke="#52675B" stroke-width="1.5" marker-end="url(#ah-soft)"/>
+  <rect x="557.0" y="96" width="161.0" height="262" rx="8" fill="#F4F8F5" stroke="#C3D2C7"/>
+  <text x="569.0" y="120" class="c ink b" font-size="13" text-anchor="start">wave 4</text>
+  <text x="569.0" y="137" class="s mut" font-size="11" text-anchor="start">order 4</text>
+  <g class="pill w3"><rect x="569.0" y="150" width="137.0" height="28" rx="14"/><text x="599.0" y="168" class="c" font-size="11">build</text><path class="tick" d="M580.0,164 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <line x1="720.0" y1="227" x2="730.0" y2="227" stroke="#52675B" stroke-width="1.5" marker-end="url(#ah-soft)"/>
+  <rect x="732.0" y="96" width="161.0" height="262" rx="8" fill="#F4F8F5" stroke="#C3D2C7"/>
+  <text x="744.0" y="120" class="c ink b" font-size="13" text-anchor="start">wave 5</text>
+  <text x="744.0" y="137" class="s mut" font-size="11" text-anchor="start">order 5</text>
+  <g class="pill w4"><rect x="744.0" y="150" width="137.0" height="28" rx="14"/><text x="774.0" y="168" class="c" font-size="11">publint</text><path class="tick" d="M755.0,164 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g class="pill w4"><rect x="744.0" y="186" width="137.0" height="28" rx="14"/><text x="774.0" y="204" class="c" font-size="11">attw</text><path class="tick" d="M755.0,200 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g class="pill w4"><rect x="744.0" y="222" width="137.0" height="28" rx="14"/><text x="774.0" y="240" class="c" font-size="11">pack</text><path class="tick" d="M755.0,236 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g class="pill w4"><rect x="744.0" y="258" width="137.0" height="28" rx="14"/><text x="774.0" y="276" class="c" font-size="11">smoke</text><path class="tick" d="M755.0,272 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g class="pill w4"><rect x="744.0" y="294" width="137.0" height="28" rx="14"/><text x="774.0" y="312" class="c" font-size="11">snippets</text><path class="tick" d="M755.0,308 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <line x1="895.0" y1="227" x2="905.0" y2="227" stroke="#52675B" stroke-width="1.5" marker-end="url(#ah-soft)"/>
+  <rect x="907.0" y="96" width="161.0" height="262" rx="8" fill="#F4F8F5" stroke="#C3D2C7"/>
+  <text x="919.0" y="120" class="c ink b" font-size="13" text-anchor="start">single</text>
+  <text x="919.0" y="137" class="s mut" font-size="11" text-anchor="start">runs alone</text>
+  <g class="pill w5"><rect x="919.0" y="150" width="137.0" height="28" rx="14"/><text x="949.0" y="168" class="c" font-size="11">test</text><path class="tick" d="M930.0,164 l4,4 l7,-8" fill="none" stroke="#1E7A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g class="verdict"><rect x="32" y="372" width="1036" height="34" rx="8" fill="#1E7A4A"/><text x="48" y="394" class="c wht b" font-size="13">✔ all checks passed</text><text x="1052" y="394" class="c wht" font-size="13" text-anchor="end">exit 0</text></g>
+  <text x="32" y="436" class="s mut" font-size="12" text-anchor="start">This repo&#x27;s own pipeline. A check with no order is &quot;any&quot; and joins the main group; --bail runs one check at a time and stops at the first red.</text>
+  <text x="32" y="454" class="s mut" font-size="12" text-anchor="start">A red check never stops its wave: every check that can run does, and the exit code is 1.</text>
+</svg>

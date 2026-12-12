@@ -38,7 +38,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -50,6 +50,7 @@ import { CONFIG_ENV, DEFAULTS_ENV, loadConfig, resolveChecks } from './config.js
 import { DIGEST_FILE, withinBudget } from './digest/index.js';
 import { BASE_ENV } from './git.js';
 import { PINS_ENV } from './launch/index.js';
+import { trackGroup } from './proc.js';
 import type { NodeAlignment, PinEnv } from './node-pin.js';
 import { alignNode, NODE_BIN_VAR, realPinEnv, withNodeBin } from './node-pin.js';
 import type { Out, SummaryCheck } from './orchestrator/index.js';
@@ -148,6 +149,15 @@ export type HarnessName = (typeof HARNESS_NAMES)[number];
 /** Script name every checkride repo exposes; `checkride init` writes it. */
 const CHECK_SCRIPT = 'check';
 
+/** When the edit marker was last touched, in milliseconds, or `null` when there is none. */
+function markerTime(marker: string): number | null {
+  try {
+    return statSync(marker).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Spawn the check script and forward its output. Injectable so the command's
  * branches are testable without a real toolchain.
@@ -167,11 +177,16 @@ export type GateSpawn = (
 
 const spawnForward: GateSpawn = (command, args, opts) =>
   new Promise((resolve) => {
+    // Detached and tracked, like a check: a signal to the gate then reaps the
+    // run it started, and that run reaps its own checks (`./proc.ts`). A
+    // harness that kills a slow hook would otherwise leave the whole run going.
     const proc = spawn(command, [...args], {
       cwd: opts.cwd,
+      detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...opts.env, FORCE_COLOR: '0', NO_COLOR: '1' },
     });
+    const untrack = trackGroup(proc.pid);
     proc.stdout.setEncoding('utf8');
     proc.stderr.setEncoding('utf8');
     proc.stdout.on('data', (chunk: string) => opts.stderr.write(chunk));
@@ -182,9 +197,13 @@ const spawnForward: GateSpawn = (command, args, opts) =>
     // that printed nothing at all was reported as a red with no explanation.
     proc.on('error', (err) => {
       opts.stderr.write(`${SPAWN_FAILED_MARKER} \`${command}\`: ${err.message}\n`);
+      untrack();
       resolve(null);
     });
-    proc.on('close', (code) => resolve(code));
+    proc.on('close', (code) => {
+      untrack();
+      resolve(code);
+    });
   });
 
 /**
@@ -1085,6 +1104,10 @@ export async function runGate(options: GateOptions = {}): Promise<GateResult> {
     return { exitCode: 0, ran: false, green: true, refusal: null };
   }
 
+  // When the marker was last touched, read before the run starts. An edit
+  // that lands while the pipeline runs touches it again, and that edit wasn't
+  // checked, so a green may clear only the marker it started from.
+  const markedAt = markerTime(marker);
   const pm = options.pm ?? detectPackageManager({ cwd });
   // The gate runs the check the way the repo runs it (R6.6).
   const entry = resolveEntry(cwd, pm);
@@ -1107,7 +1130,7 @@ export async function runGate(options: GateOptions = {}): Promise<GateResult> {
 
   if (green) {
     // The marker is the default suite's: a named suite's green says nothing about the check the hook owes.
-    if (suite.name === undefined) rmSync(marker, { force: true });
+    if (suite.name === undefined && markerTime(marker) === markedAt) rmSync(marker, { force: true });
     reportGreen(harness, stdout, headline('green', '✔', now() - startedAt, gateDetail(summary, fresh, true, profile)), env);
     return { exitCode: 0, ran: true, green: true, refusal: null };
   }

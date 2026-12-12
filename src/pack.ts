@@ -14,7 +14,7 @@
  *     shipped artifacts.
  *
  * The pack subprocess is spawned through the orchestrator's registering spawner
- * (injected as `spawn`), so its child joins `liveChecks` and inherits the
+ * (injected as `spawn`), so its child is tracked as in flight and inherits the
  * per-check timeout + SIGTERM→SIGKILL reaping like every other check.
  *
  * Returns a result the orchestrator persists to `.check/pack.json`:

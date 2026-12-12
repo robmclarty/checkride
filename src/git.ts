@@ -43,7 +43,9 @@ export function realGit(cwd: string, timeoutMs = GIT_TIMEOUT_MS): GitRunner {
     } catch (err) {
       const e = rejection(err);
       if (e.code === 'ENOENT') return { ok: false, error: 'missing', detail: 'git not found on PATH' };
-      if (e.killed === true) return { ok: false, error: 'timeout', detail: `git ${args[0]} timed out (>${GIT_TIMEOUT_MS / 1000}s)` };
+      // `killed` is also set when the output outgrew the buffer, which is no timeout.
+      if (e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return { ok: false, error: 'failed', detail: `git ${args[0]} printed more than ${GIT_MAX_BUFFER / (1024 * 1024)} MB` };
+      if (e.killed === true) return { ok: false, error: 'timeout', detail: `git ${args[0]} timed out (>${timeoutMs / 1000}s)` };
       const stderr = (e.stderr ?? '').trim();
       if (stderr.includes('not a git repository')) return { ok: false, error: 'not-a-repo', detail: stderr };
       return { ok: false, error: 'failed', detail: stderr.length > 0 ? stderr : `git ${args[0]} failed` };

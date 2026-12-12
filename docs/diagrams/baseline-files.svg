@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="560" viewBox="0 0 1100 560" role="img" aria-labelledby="title desc">
+  <title id="title">Who writes the baseline files</title>
+  <desc id="desc">A repo&#x27;s baseline is one file at the root and one at each local target&#x27;s root. A run masks findings with them. A full run only removes keys, the baseline command captures them, recover restores them from git history, and a partial run writes nothing. In CI, baseline diff fails a pull request that adds a key.</desc>
+  <defs>
+    <style>
+      .s { font-family: 'Space Grotesk', ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+      .c { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace; font-variant-ligatures: none; }
+      .ink { fill: #14231B; } .mut { fill: #52675B; } .grn { fill: #1E7A4A; } .amb { fill: #8A5A0B; } .red { fill: #C0392B; } .blu { fill: #2456A6; } .wht { fill: #FFFFFF; }
+      .b { font-weight: 700; } .label { letter-spacing: 1.5px; }
+    </style>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#14231B"/></marker>
+    <marker id="ah-soft" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#52675B"/></marker>
+  </defs>
+  <rect x="0" y="0" width="1100" height="560" fill="#E9F0EA"/>
+  <rect x="0" y="0" width="1100" height="6" fill="#1E7A4A"/>
+  <text x="32" y="44" class="s grn b label" font-size="12" text-anchor="start">THE BASELINE</text>
+  <text x="32" y="66" class="s ink" font-size="15" text-anchor="start">A run only ever shrinks it. A person, with one command, is the only thing that grows it.</text>
+  <rect x="32" y="96" width="320" height="232" rx="8" fill="#FFFFFF" stroke="#C3D2C7"/>
+  <text x="48" y="122" class="s ink b" font-size="13" text-anchor="start">committed files</text>
+  <rect x="46" y="138" width="292" height="54" rx="6" fill="#E9F0EA" stroke="#C3D2C7"/>
+  <text x="56" y="158" class="c ink" font-size="11.5" text-anchor="start">checkride.baseline.json</text>
+  <text x="56" y="173" class="s mut" font-size="10.5" text-anchor="start">the root file: repo-wide checks, and</text>
+  <text x="56" y="186" class="s mut" font-size="10.5" text-anchor="start">targets that aren&#x27;t local</text>
+  <rect x="46" y="200" width="292" height="54" rx="6" fill="#E9F0EA" stroke="#C3D2C7"/>
+  <text x="56" y="220" class="c ink" font-size="11.5" text-anchor="start">web/checkride.baseline.json</text>
+  <text x="56" y="235" class="s mut" font-size="10.5" text-anchor="start">a local target&#x27;s own keys,</text>
+  <text x="56" y="248" class="s mut" font-size="10.5" text-anchor="start">beside its config</text>
+  <rect x="46" y="262" width="292" height="54" rx="6" fill="#E9F0EA" stroke="#C3D2C7"/>
+  <text x="56" y="282" class="c ink" font-size="11.5" text-anchor="start">services/api/checkride.baseline.json</text>
+  <text x="56" y="297" class="s mut" font-size="10.5" text-anchor="start">another local target&#x27;s</text>
+  <rect x="400" y="96" width="320" height="232" rx="8" fill="#FFFFFF" stroke="#C3D2C7"/>
+  <text x="416" y="122" class="s ink b" font-size="13" text-anchor="start">a run reads each finding as</text>
+  <rect x="414" y="138" width="292" height="54" rx="6" fill="#E9F0EA" stroke="#C3D2C7"/><rect x="414" y="138" width="5" height="54" rx="2.5" fill="#2456A6"/>
+  <text x="428" y="158" class="c ink b" font-size="12" text-anchor="start">masked</text>
+  <text x="428" y="173" class="s mut" font-size="10.5" text-anchor="start">its key is in the baseline: grandfathered,</text>
+  <text x="428" y="186" class="s mut" font-size="10.5" text-anchor="start">and the check can still pass</text>
+  <rect x="414" y="200" width="292" height="54" rx="6" fill="#E9F0EA" stroke="#C3D2C7"/><rect x="414" y="200" width="5" height="54" rx="2.5" fill="#C0392B"/>
+  <text x="428" y="220" class="c ink b" font-size="12" text-anchor="start">new</text>
+  <text x="428" y="235" class="s mut" font-size="10.5" text-anchor="start">its key is not: the check is red,</text>
+  <text x="428" y="248" class="s mut" font-size="10.5" text-anchor="start">and the key is listed</text>
+  <rect x="414" y="262" width="292" height="54" rx="6" fill="#E9F0EA" stroke="#C3D2C7"/><rect x="414" y="262" width="5" height="54" rx="2.5" fill="#1E7A4A"/>
+  <text x="428" y="282" class="c ink b" font-size="12" text-anchor="start">fixed</text>
+  <text x="428" y="297" class="s mut" font-size="10.5" text-anchor="start">a key with no finding left:</text>
+  <text x="428" y="310" class="s mut" font-size="10.5" text-anchor="start">a full run removes it, for good</text>
+  <line x1="356" y1="212" x2="394" y2="212" stroke="#14231B" stroke-width="1.5" marker-end="url(#ah)"/>
+  <text x="376.0" y="204" class="s mut" font-size="11" text-anchor="middle">read</text>
+  <rect x="748" y="96" width="320" height="232" rx="8" fill="#FFFFFF" stroke="#C3D2C7"/>
+  <text x="764" y="122" class="s ink b" font-size="13" text-anchor="start">what writes the files</text>
+  <rect x="762" y="138" width="292" height="40" rx="6" fill="#E9F0EA" stroke="#C3D2C7"/><rect x="762" y="138" width="5" height="40" rx="2.5" fill="#1E7A4A"/>
+  <text x="776" y="154" class="c ink b" font-size="11" text-anchor="start">checkride</text>
+  <text x="776" y="169" class="s mut" font-size="10" text-anchor="start">a full green or red run: removes fixed keys</text>
+  <rect x="762" y="184" width="292" height="40" rx="6" fill="#E9F0EA" stroke="#C3D2C7"/><rect x="762" y="184" width="5" height="40" rx="2.5" fill="#8A5A0B"/>
+  <text x="776" y="200" class="c ink b" font-size="11" text-anchor="start">checkride baseline</text>
+  <text x="776" y="215" class="s mut" font-size="10" text-anchor="start">a person captures today&#x27;s findings: adds keys</text>
+  <rect x="762" y="230" width="292" height="40" rx="6" fill="#E9F0EA" stroke="#C3D2C7"/><rect x="762" y="230" width="5" height="40" rx="2.5" fill="#2456A6"/>
+  <text x="776" y="246" class="c ink b" font-size="11" text-anchor="start">checkride recover</text>
+  <text x="776" y="261" class="s mut" font-size="10" text-anchor="start">restores keys a merge dropped, from history</text>
+  <rect x="762" y="276" width="292" height="40" rx="6" fill="#E9F0EA" stroke="#C3D2C7"/><rect x="762" y="276" width="5" height="40" rx="2.5" fill="#52675B"/>
+  <text x="776" y="292" class="c ink b" font-size="11" text-anchor="start">--only, --changed, --out …</text>
+  <text x="776" y="307" class="s mut" font-size="10" text-anchor="start">a partial or consumer run: writes nothing</text>
+  <rect x="32" y="356" width="1036" height="150" rx="8" fill="#FFFFFF" stroke="#C3D2C7"/>
+  <text x="48" y="382" class="s ink b" font-size="13" text-anchor="start">in CI, on a pull request</text>
+  <g><rect x="48" y="400" width="249.9" height="30" rx="5" fill="#FFFFFF" stroke="#C3D2C7"/><text x="57" y="419.2" class="c ink" font-size="12">git merge-base origin/main HEAD</text></g>
+  <text x="48" y="448" class="s mut" font-size="11" text-anchor="start">the commit the branch left main at</text>
+  <line x1="305.89599999999996" y1="415" x2="357.89599999999996" y2="415" stroke="#14231B" stroke-width="1.5" marker-end="url(#ah)"/>
+  <g><rect x="365.89599999999996" y="400" width="413.0" height="30" rx="5" fill="#F4F8F5" stroke="#C3D2C7"/><text x="374.89599999999996" y="419.2" class="c ink" font-size="12">checkride baseline diff &lt;that commit&gt; --fail-on-added</text></g>
+  <text x="365.89599999999996" y="448" class="s mut" font-size="11" text-anchor="start">compares its baseline with the pull request&#x27;s</text>
+  <line x1="786.944" y1="415" x2="830.944" y2="415" stroke="#14231B" stroke-width="1.5" marker-end="url(#ah)"/>
+  <rect x="838.944" y="400" width="213.05600000000004" height="30" rx="5" fill="#C0392B"/>
+  <text x="945.472" y="420" class="c wht b" font-size="12" text-anchor="middle">exit 1</text>
+  <text x="838.944" y="448" class="s mut" font-size="11" text-anchor="start">a key added, or a count grown</text>
+  <text x="48" y="482" class="s mut" font-size="12" text-anchor="start">A fix that shrinks the baseline passes. A change that grows it is seen by a reviewer before it merges.</text>
+  <text x="32" y="536" class="s mut" font-size="12" text-anchor="start">A baseline file that changed while a run was going is left as it is; the next full run prunes.</text>
+</svg>

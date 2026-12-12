@@ -13,7 +13,7 @@ import { performance } from 'node:perf_hooks';
 import { isInside, pruneDroppedTargets, SUMMARY_FILE } from '../artifacts/index.js';
 import { writeFileAtomic } from '../atomic.js';
 import type { ShardChange, Tally } from '../baseline/index.js';
-import { copyNamed, countGrandfathered, historicalHint, ratchet, ratchetShards, shardsOfOne, writeShards } from '../baseline/index.js';
+import { copyNamed, countGrandfathered, historicalHint, movedShards, ratchet, ratchetShards, shardsOfOne, writeShards } from '../baseline/index.js';
 import type { ResolvedCheck } from '../config.js';
 import { configChangedBase, resolveChecks, targetsDeclaredAt, tsTargets } from '../config.js';
 import { digestOf, writeDigest } from '../digest/index.js';
@@ -184,7 +184,8 @@ function driftChurn(d: Drift, ratchets: boolean): string | null {
  * (shrink-only, atomic), in each baseline file on its own: a file is written
  * only when what it holds changes, so a key fixed in one local target leaves
  * every other file as it was. A key in a file that doesn't own its check
- * moves to the one that does on the way (`ratchetShards`). A consumer run
+ * moves to the one that does on the way (`ratchetShards`). A baseline file
+ * that changed while the run was going is left as it is now (`movedShards`). A consumer run
  * prunes nothing and says once why not, and only when there was something to
  * prune.
  */
@@ -199,6 +200,13 @@ async function maybeRatchet(
   if (changes.length === 0) return;
   if (consumer !== null) {
     if (!ctx.json) writeLine(ctx.stderr, `\nbaseline: not ratcheted, because a run with ${consumer} never writes ${changes.map((c) => c.file).join(', ')}`);
+    return;
+  }
+  // The run read the baseline before its checks ran, minutes ago for a long
+  // pipeline. Writing over a file that changed since would drop what changed.
+  const moved = movedShards(ctx.cwd, ctx.shards);
+  if (moved.length > 0) {
+    if (!ctx.json) writeLine(ctx.stderr, `\nbaseline: not ratcheted, because ${moved.join(', ')} changed while the run was going; the next full run prunes`);
     return;
   }
   await writeShards(ctx.cwd, changes);

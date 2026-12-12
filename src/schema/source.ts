@@ -15,6 +15,18 @@ const SOURCES: Record<LibrarySource['label'], (repo: string) => LibrarySource> =
   bundled: () => bundledSource(),
 };
 
+/**
+ * Why a `--static-only` run skips the slot when its libraries are the repo's
+ * own, or `null` when they are the binary's bundled copies. Validating loads
+ * the library into this process, and a library under the repo's
+ * `node_modules` is the repo's code: a checkout that committed one, or
+ * aliased the name to another package, would run it in the reader's process,
+ * which is what `--static-only` promises not to do.
+ */
+export function staticLibrariesSkip(source: LibrarySource): string | null {
+  return source.label === 'repo' ? "static-only: validates with libraries loaded from the repo's node_modules" : null;
+}
+
 /** The source a run in `repo` reads its libraries from. */
 export function schemaLibrarySource(repo: string): LibrarySource {
   return SOURCES[runtime().libraries](repo);

@@ -18,11 +18,21 @@
  * Returns a result the orchestrator persists to `.check/links.json`:
  *   stdout `{ "ok": true }`                  on success (exit 0)
  *   stdout `[{ file, line, link, resolved }]` on miss   (exit 1)
+ *
+ * A link is followed only inside the repository, which is the git work tree
+ * the check runs in, or its own directory where there is none. One that leads
+ * out, by `..` or through a symlink, is reported as leading outside, with
+ * `outside: true`, and nothing out there is looked at: whether a path exists
+ * on the machine is not something a repo's markdown gets to ask
+ * (`./contain.ts`).
  */
 
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+
+import type { Root } from './contain.js';
+import { locatedSync, repoRoot as rootOf } from './contain.js';
 
 /** The shape every check (spawned or built-in) produces. */
 export type CheckOutcome = {
@@ -51,7 +61,25 @@ type LinkMiss = {
   line: number;
   link: string;
   resolved: string;
+  /** Set on a link that leads outside the repository, which is reported without being followed. */
+  outside?: true;
 };
+
+/**
+ * The repository a link may stay inside: the nearest directory from `cwd` up
+ * that holds a `.git` entry, so a package checked from its own directory can
+ * still link to the `LICENSE` at the top of its repo, or `cwd` itself where
+ * there is none.
+ */
+function boundary(cwd: string): Root {
+  let dir = resolve(cwd);
+  for (;;) {
+    if (existsSync(join(dir, '.git'))) return rootOf(dir);
+    const up = dirname(dir);
+    if (up === dir) return rootOf(cwd);
+    dir = up;
+  }
+}
 
 /**
  * Config-provided tuning for the links check, carried on the resolved adapter
@@ -93,7 +121,10 @@ const DEFAULT_EXCLUDE_DIRS: readonly string[] = [
   'fixtures',
 ];
 
-const LINK_RE = /\[([^\]\n]*)\]\(([^)\n]+)\)/g;
+// The text may not hold a `[`: without that, a line of unclosed brackets is
+// rescanned to its end from every one of them, which on a long line never
+// finishes. A link whose text holds brackets still matches from its last `[`.
+const LINK_RE = /\[([^[\]\n]*)\]\(([^)\n]+)\)/g;
 
 /** An opening or closing code fence: up to 3 leading spaces, then 3+ backticks or tildes. */
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
@@ -245,7 +276,7 @@ function parseLinks(text: string): { line: number; target: string }[] {
   return hits;
 }
 
-async function checkFile(mdPath: string, repoRoot: string, allowlist: readonly RegExp[]): Promise<LinkMiss[]> {
+async function checkFile(mdPath: string, repoRoot: string, allowlist: readonly RegExp[], within: Root): Promise<LinkMiss[]> {
   let text: string;
   try {
     text = await readFile(mdPath, 'utf8');
@@ -256,12 +287,15 @@ async function checkFile(mdPath: string, repoRoot: string, allowlist: readonly R
   for (const { line, target } of parseLinks(text)) {
     if (!target || isIgnorableTarget(target, allowlist)) continue;
     const base = resolveTarget(target, mdPath, repoRoot);
-    if (base === null || existsSync(base)) continue;
+    if (base === null) continue;
+    const where = locatedSync(within, base);
+    if (where !== 'outside' && where !== 'missing') continue;
     misses.push({
       file: relative(repoRoot, mdPath),
       line,
       link: target,
       resolved: relative(repoRoot, base),
+      ...(where === 'outside' ? { outside: true as const } : {}),
     });
   }
   return misses;
@@ -278,14 +312,17 @@ export async function checkLinks(cwd: string, options: LinksOptions = {}): Promi
   const allowlist = (options.allowlist ?? []).map((src) => new RegExp(src));
   const files = await walkMarkdown(cwd, [], exclude);
   // Each file is read and checked independently — run them concurrently.
-  const misses = (await Promise.all(files.map((f) => checkFile(f, cwd, allowlist)))).flat();
+  const within = boundary(cwd);
+  const misses = (await Promise.all(files.map((f) => checkFile(f, cwd, allowlist, within)))).flat();
 
   if (misses.length === 0) {
     return { ok: true, exit_code: 0, stdout: `${JSON.stringify({ ok: true }, null, 2)}\n`, stderr: '' };
   }
 
   const stderr = misses
-    .map((m) => `check-links: broken link in ${m.file}:${m.line} -> ${m.link} (resolved: ${m.resolved})`)
+    .map((m) => m.outside === true
+      ? `check-links: link in ${m.file}:${m.line} -> ${m.link} leads outside the repository, where no link is followed`
+      : `check-links: broken link in ${m.file}:${m.line} -> ${m.link} (resolved: ${m.resolved})`)
     .join('\n');
   return {
     ok: false,

@@ -292,13 +292,18 @@ describe('a library the repo has not installed', () => {
     expect((await checks())[0]).toMatchObject({ skipped: true, reason: expect.stringContaining('static-only: needs an install (the `schema` slot needs `ajv`') as string });
   });
 
-  test('a schema it cannot use fails it with the reason, under --static-only too', async () => {
+  test('a schema it cannot use fails it with the reason', async () => {
     await installLibraries(dir, ['ajv']);
     await repo({ ada: { name: 'Ada' } }, { schemas: [{ files: ['people/*.json'], schema: 'schemas/gone.json' }] });
-    for (const flags of [[], ['--static-only']]) {
-      expect((await cli(...flags, '--only', 'schema')).code).toBe(1);
-      expect((await checks())[0]).toMatchObject({ ok: false, reason: "schemas[0] names the schema `schemas/gone.json`, which can't be read: no such file from the repo root" });
-    }
+    expect((await cli('--only', 'schema')).code).toBe(1);
+    expect((await checks())[0]).toMatchObject({ ok: false, reason: "schemas[0] names the schema `schemas/gone.json`, which can't be read: no such file from the repo root" });
+  });
+
+  test("under --static-only the installed libraries are the repo's code, so the check is skipped before it reads a rule", async () => {
+    await installLibraries(dir, ['ajv']);
+    await repo({ ada: { name: 'Ada' } }, { schemas: [{ files: ['people/*.json'], schema: 'schemas/gone.json' }] });
+    expect((await cli('--static-only', '--only', 'schema')).code).toBe(0);
+    expect((await checks())[0]).toMatchObject({ skipped: true, reason: "static-only: validates with libraries loaded from the repo's node_modules" });
   });
 });
 

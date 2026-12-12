@@ -8,7 +8,6 @@
  * go build's serves `checkride/findings` alone (D32).
  */
 
-// cspell:ignore seperate
 
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';

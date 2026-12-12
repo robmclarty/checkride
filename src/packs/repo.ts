@@ -102,7 +102,7 @@ export const REPO_PACK: Pack = {
         { file: '.markdownlint-cli2.yaml', keys: [...MARKDOWNLINT_CODE_KEYS] },
         { file: 'package.json', keys: [...MARKDOWNLINT_CODE_KEYS], under: 'markdownlint-cli2' },
       ],
-      devDeps: { 'markdownlint-cli2': '0.24.1' },
+      devDeps: { 'markdownlint-cli2': '0.24.2' },
     },
     {
       name: 'rumdl',
@@ -165,7 +165,7 @@ export const REPO_PACK: Pack = {
         ...CSPELL_DATA_CONFIGS.map((file) => ({ file, keys: ['import'], value: CSPELL_SCRIPT })),
         { file: 'package.json', keys: ['import'], value: CSPELL_SCRIPT, under: 'cspell' },
       ],
-      devDeps: { cspell: '10.5.1' },
+      devDeps: { cspell: '10.7.0' },
     },
     {
       name: 'typos',
@@ -234,9 +234,10 @@ export const REPO_PACK: Pack = {
       args: [],
       outputFile: 'schema.json',
       builtin: 'schema',
-      // It reads the repo as data. The libraries it validates with are the
-      // repo's own, so a `--static-only` run of a checkout nobody installed
-      // skips it, as it skips any check whose tool needs the install.
+      // It reads the repo as data. From npm, the libraries it validates with
+      // are the repo's own, which a `--static-only` run never loads, so that
+      // run skips it, installed or not. The standalone binary validates with
+      // its bundled copies and runs it.
       static: true,
       devDeps: {},
     },

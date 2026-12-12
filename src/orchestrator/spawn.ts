@@ -24,8 +24,8 @@ import { commandBin, launchCheck, launchOnToolchain, packToolchain } from '../la
 import type { CheckOutcome } from '../links.js';
 import { checkLinks } from '../links.js';
 import { checkPack } from '../pack.js';
-import { KILL_GRACE_SECONDS, killGroup } from '../proc.js';
-import { runSchemaCheck, schemaLibrarySource } from '../schema/index.js';
+import { KILL_GRACE_SECONDS, killGroupEscalating, killLiveGroups, timerDelay, trackGroup } from '../proc.js';
+import { probeSchemaLibraries, runSchemaCheck, schemaLibrarySource, staticLibrariesSkip } from '../schema/index.js';
 import { checkSecurity } from '../security.js';
 import { checkSmoke } from '../smoke.js';
 import { checkSnippets } from '../snippets.js';
@@ -87,12 +87,20 @@ export function defaultConcurrency(env: NodeJS.ProcessEnv = process.env, cores: 
 }
 
 /**
- * Process groups of checks currently in flight: pid → a promise that settles
- * when that child's `close` fires. `spawnCheck` registers each spawn and
- * unregisters it on close; `killLiveChecks` walks the registry to reap
- * everything when the CLI takes a fatal signal.
+ * How long a check's output streams may stay open after the check itself has
+ * exited. A tool can leave a process behind that holds them, a build daemon
+ * in a session of its own, say, which no group signal reaches; without a
+ * limit the check would wait on it and then be recorded as timed out, though
+ * it exited cleanly long before.
  */
-const liveChecks = new Map<number, Promise<void>>();
+const DRAIN_GRACE_MS = 2000;
+
+/**
+ * The most output one check may write, both streams together, in UTF-16 code
+ * units. A string holds about four times this, so a runaway tool is stopped
+ * and its slot failed well before the capture itself throws.
+ */
+export const OUTPUT_CAP_CHARS = 128 * 1024 * 1024;
 
 /**
  * One-way interrupt latch. Between `killLiveChecks` reaping the registry and
@@ -114,20 +122,7 @@ let interrupted = false;
  */
 export async function killLiveChecks(): Promise<void> {
   interrupted = true;
-  await Promise.all(
-    [...liveChecks.entries()].map(async ([pid, closed]) => {
-      killGroup(pid, 'SIGTERM');
-      let escalate: ReturnType<typeof setTimeout> | null = null;
-      const grace = new Promise<void>((resolve) => {
-        escalate = setTimeout(() => {
-          killGroup(pid, 'SIGKILL');
-          resolve();
-        }, KILL_GRACE_SECONDS * 1000);
-      });
-      await Promise.race([closed, grace]);
-      if (escalate !== null) clearTimeout(escalate);
-    }),
-  );
+  await killLiveGroups();
 }
 
 /**
@@ -148,20 +143,24 @@ export function resetInterrupt(): void {
  * whole process group gets SIGTERM, then SIGKILL after a short grace (see
  * `killGroup` — `detached` + group signal so grandchildren die too), and a
  * failed outcome carries a `"timed out after Ns"` note so the slot is recorded
- * failed with its elapsed duration (both timers are always cleared on `close`).
+ * failed with its elapsed duration. A check that writes more than
+ * {@link OUTPUT_CAP_CHARS} is stopped the same way, with a note saying so.
+ * The check is done when its process exits: its streams get a short grace to
+ * close (`DRAIN_GRACE_MS`), so a process it left behind can't hold the run.
  * Output is captured with an explicit UTF-8 decoder so a multibyte character
  * split across two read chunks survives intact rather than decoding to U+FFFD.
- * Every spawn is registered in `liveChecks` until it closes, so a fatal signal
+ * Every spawn is tracked (`trackGroup`) until it settles, so a fatal signal
  * can reap the lot (`killLiveChecks`); after that interrupt, no new check
  * starts. `env` sets variables over the inherited environment, such as the
  * ones that keep mise from installing a tool.
  */
-function spawnCheck(
+export function spawnCheck(
   command: string,
   args: string[],
   cwd: string,
   timeoutSec?: number,
   env: Readonly<Record<string, string>> = {},
+  outputCap: number = OUTPUT_CAP_CHARS,
 ): Promise<CheckOutcome> {
   return new Promise((resolveOutcome) => {
     // Post-interrupt, the process is about to die by the re-raised signal —
@@ -176,52 +175,80 @@ function spawnCheck(
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1', ...env },
     });
-    let resolveClosed: (() => void) | null = null;
-    if (proc.pid !== undefined) {
-      liveChecks.set(proc.pid, new Promise<void>((resolve) => { resolveClosed = resolve; }));
-    }
-    const unregister = (): void => {
-      if (proc.pid !== undefined) liveChecks.delete(proc.pid);
-      resolveClosed?.();
-    };
+    const untrack = trackGroup(proc.pid);
     let stdout = '';
     let stderr = '';
-    let timedOut = false;
+    // Why the group was killed, when it was: the note the failed outcome carries.
+    let killedFor: string | null = null;
+    let settled = false;
     let killTimer: ReturnType<typeof setTimeout> | null = null;
+    let drainTimer: ReturnType<typeof setTimeout> | null = null;
+    const kill = (reason: string): void => {
+      if (killedFor !== null) return;
+      killedFor = reason;
+      killTimer = killGroupEscalating(proc.pid);
+    };
     const timer = timeoutSec && timeoutSec > 0
-      ? setTimeout(() => {
-          timedOut = true;
-          killGroup(proc.pid, 'SIGTERM');
-          killTimer = setTimeout(() => { killGroup(proc.pid, 'SIGKILL'); }, KILL_GRACE_SECONDS * 1000);
-        }, timeoutSec * 1000)
+      ? setTimeout(() => { kill(`timed out after ${timeoutSec}s`); }, timerDelay(timeoutSec))
       : null;
-    const clearTimers = (): void => {
+    const settle = (outcome: CheckOutcome): void => {
+      if (settled) return;
+      settled = true;
       if (timer) clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
+      if (drainTimer) clearTimeout(drainTimer);
+      untrack();
+      resolveOutcome(outcome);
+    };
+    const finish = (code: number | null): void => {
+      if (killedFor !== null) {
+        settle({ ok: false, exit_code: -1, stdout, stderr: stderr ? `${stderr}\n${killedFor}` : `${killedFor}\n` });
+        return;
+      }
+      settle({ ok: code === 0, exit_code: code ?? -1, stdout, stderr });
+    };
+    const overCap = (): void => {
+      if (stdout.length + stderr.length > outputCap) kill(`output exceeded ${capLabel(outputCap)}; the check was stopped`);
     };
     // A decoded string stream (not raw Buffers): the internal StringDecoder holds
     // a partial multibyte sequence until the continuation bytes arrive, so `+=`
-    // never concatenates a half-decoded character.
+    // never concatenates a half-decoded character. Past the cap nothing more is
+    // kept: the group is already being killed, and the slot fails either way.
     proc.stdout.setEncoding('utf8');
     proc.stderr.setEncoding('utf8');
-    proc.stdout.on('data', (chunk: string) => { stdout += chunk; });
-    proc.stderr.on('data', (chunk: string) => { stderr += chunk; });
+    proc.stdout.on('data', (chunk: string) => {
+      if (killedFor === null) stdout += chunk;
+      overCap();
+    });
+    proc.stderr.on('data', (chunk: string) => {
+      if (killedFor === null) stderr += chunk;
+      overCap();
+    });
     proc.on('error', (err) => {
-      clearTimers();
-      unregister();
-      resolveOutcome({ ok: false, exit_code: -1, stdout: '', stderr: `Failed to spawn: ${err.message}` });
+      settle({ ok: false, exit_code: -1, stdout: '', stderr: `Failed to spawn: ${err.message}` });
     });
-    proc.on('close', (code) => {
-      clearTimers();
-      unregister();
-      if (timedOut) {
-        const note = `timed out after ${timeoutSec}s`;
-        resolveOutcome({ ok: false, exit_code: -1, stdout, stderr: stderr ? `${stderr}\n${note}` : `${note}\n` });
-        return;
-      }
-      resolveOutcome({ ok: code === 0, exit_code: code ?? -1, stdout, stderr });
+    // The check itself is done. Its timeout no longer applies, and what is left
+    // is reading the output it wrote. `close` normally follows at once; when
+    // something the check left behind holds the streams, the grace ends the
+    // wait. A group already being killed keeps its SIGKILL, since a child that
+    // ignored SIGTERM is still in it, and gets that grace on top.
+    proc.on('exit', (code) => {
+      if (timer) clearTimeout(timer);
+      const wait = killedFor === null ? DRAIN_GRACE_MS : KILL_GRACE_SECONDS * 1000 + DRAIN_GRACE_MS;
+      drainTimer = setTimeout(() => {
+        proc.stdout.destroy();
+        proc.stderr.destroy();
+        finish(code);
+      }, wait);
     });
+    proc.on('close', (code) => { finish(code); });
   });
+}
+
+/** `chars` as the size a message names, in whole MiB once it reaches one. */
+function capLabel(chars: number): string {
+  const mib = 1024 * 1024;
+  return chars >= mib ? `${Math.floor(chars / mib)} MB` : `${chars} characters`;
 }
 
 /**
@@ -312,7 +339,17 @@ function runSecurity({ adapter, ctx, base }: BuiltinCall): Promise<CheckOutcome>
 async function runSchema({ adapter, ctx }: BuiltinCall): Promise<CheckOutcome> {
   const options = adapter.options?.schema ?? { rules: [], configFile: '' };
   const repo = ctx.repo ?? ctx.cwd;
-  const run = await runSchemaCheck(options, { repo, pm: ctx.pm, source: schemaLibrarySource(repo) });
+  const source = schemaLibrarySource(repo);
+  // Decided before anything is loaded. A library that isn't there keeps the
+  // skip that says what to install, as `doctor` reports it; one that is there
+  // is the repo's code, and a static run doesn't load it.
+  const staticSkip = ctx.staticOnly === true ? staticLibrariesSkip(source) : null;
+  if (staticSkip !== null) {
+    const { refusal } = probeSchemaLibraries(options.rules, { repo, pm: ctx.pm }, source);
+    if (refusal !== null) return refusedOutcome(refusal, ctx);
+    return { ok: true, exit_code: 0, stdout: '', stderr: '', skip: staticSkip };
+  }
+  const run = await runSchemaCheck(options, { repo, pm: ctx.pm, source });
   if ('install' in run) return refusedOutcome(run.install, ctx);
   if ('refusal' in run) return failedWith(run.refusal);
   return run.outcome;
@@ -340,7 +377,7 @@ const BUILTINS: ReadonlyMap<string, (call: BuiltinCall) => Promise<CheckOutcome>
 /**
  * Dispatch a built-in check, or `null` when the adapter spawns a real tool.
  * Every built-in that runs a subprocess goes through `spawnCheck`, so its
- * child registers in `liveChecks` and inherits the timeout + reaping like any
+ * child is tracked as in flight and inherits the timeout + reaping like any
  * other check.
  */
 function runBuiltin(adapter: Adapter, ctx: Parameters<CheckRunner>[1], timeout: number): Promise<CheckOutcome> | null {

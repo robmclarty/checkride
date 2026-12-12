@@ -33,7 +33,7 @@ $ pnpm check
 Running 8 check(s)...
 
   ▸ types  TypeScript type checking (incremental, via project references)
-  ▸ lint  Oxlint, type-aware with oxlint-tsgolint
+  ▸ lint  Oxlint, without type-aware rules
   ○ struct        skip  no tool detected for slot
   ○ dead          skip  no tool detected for slot
   ○ test          skip  no tool detected for slot
@@ -44,7 +44,7 @@ Running 8 check(s)...
   ✘ types      1347ms  TypeScript type checking (incremental, via project references)  [detected: tsconfig.json]
            src/checkout.ts:19:33  Cannot find name 'shippingCents'.  [TS2304]
            full output: .check/types.stdout.txt
-  ✘ lint       1536ms  Oxlint, type-aware with oxlint-tsgolint  [detected: .oxlintrc.json]
+  ✘ lint       1536ms  Oxlint, without type-aware rules  [detected: .oxlintrc.json]
            src/checkout.ts:17:9  Variable 'taxCents' is declared but never used. Unused variables should start with a '_'.  [eslint(no-unused-vars)]
            full output: .check/lint.json
 

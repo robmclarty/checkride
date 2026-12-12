@@ -139,6 +139,7 @@ Three tools, covering different scopes. Everything runs as part of `pnpm check`.
 | Extension | ast-grep | Relative imports carry an explicit `.js` / `.mjs`       |
 | Tests     | ast-grep | Each test file sits where the layout above puts it      |
 | Package   | `fallow` | In a monorepo, `libs/*` may not import from `apps/*`    |
+| Layer     | `fallow` | A module imports its own layer and the ones beneath it  |
 
 The ast-grep rules live in your repo under `rules/` and run through the `struct`
 slot. A new project gets ten. Module boundaries:
@@ -198,6 +199,59 @@ no such split — its boundaries are entirely the within-package module rules
 above. (Naming every sibling module as its own fallow zone would be unwieldy;
 ast-grep's structural patterns fit the per-package convention far better, which
 is why the two tools divide the work this way.)
+
+## Layers: which way imports point
+
+The index rule says how one module reaches another. It doesn't say which
+modules may. Without a second rule, a small utility can import the code that
+calls it, and from then on neither can be tested, moved or understood without
+the other. A cycle check catches that only once the loop closes.
+
+checkride's own source declares the direction. Its modules sit in six layers,
+and a module imports its own layer and the ones beneath it, never one above:
+
+![checkride's source modules in six layers, from entry at the top through commands, engine, domain and platform to leaf at the bottom. Imports point down.](./diagrams/layers.svg)
+
+The layers are boundary zones in `fallow.toml`, held by the `dead` slot:
+
+```toml
+[[boundaries.zones]]
+name = "leaf"
+patterns = ["src/atomic.ts", "src/contain.ts", "src/git.ts", "src/json.ts"]
+
+[[boundaries.zones]]
+name = "platform"
+patterns = ["src/channel.ts", "src/artifacts/**", "src/launch/**"]
+
+[[boundaries.rules]]
+from = "leaf"
+allow = []
+
+[[boundaries.rules]]
+from = "platform"
+allow = ["leaf"]
+allowTypeOnly = ["engine"]
+
+[boundaries.coverage]
+requireAllFiles = true
+```
+
+Three details make it hold up in practice:
+
+- **`allowTypeOnly`** lets a lower layer name a type a higher one declares,
+  and nothing of it that runs. Here the modules that read `summary.json` from
+  disk name the shape the engine writes.
+- **Tests are a zone of their own**, listed first, and may import any layer. A
+  test drives its module through whatever the case needs.
+- **`requireAllFiles`** turns a new file that joins no zone into a finding, so
+  the list can't fall behind the tree.
+
+The order wasn't designed up front. It is the order the import graph already
+had, written down so that it stays. To find yours, list which module imports
+which, and sort so that every arrow points the same way. Where one doesn't,
+that import is the first thing to fix.
+[`examples/module-boundaries`](../examples/module-boundaries/) is a small repo
+with zones between domains.
 
 ## Why it pays off
 

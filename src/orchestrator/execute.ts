@@ -27,7 +27,7 @@ import { failureExcerpt, plain, shownOf, visibleKey } from './excerpt.js';
 import type { Place } from './place.js';
 import { placeOf } from './place.js';
 import { checkIdentity, formatStatusLine, provenanceFields, REPORT_INDENT, skippedEntry, writeLine } from './report.js';
-import { runtimeArgs } from './spawn.js';
+import { killLiveChecks, runtimeArgs } from './spawn.js';
 import type { CheckRun, CheckRunner, Drift, RunnerOutcome, SummaryCheck } from './types.js';
 
 /**
@@ -719,7 +719,8 @@ function takeRunnable<T extends { key: string | null }>(queue: T[], held: Readon
  * holding its key runs, so without keys, or at a `width` of 1, items start in
  * queue order. Concurrency is the worker count; each worker still processes its
  * own items one at a time. `width` is clamped to at least 1 and never exceeds
- * the item count.
+ * the item count. When an item throws, nothing more is started, what is in
+ * flight is reaped, and the error is rethrown once every worker has stopped.
  */
 async function runPool<T extends { key: string | null }>(items: readonly T[], width: number, worker: (item: T) => Promise<void>): Promise<void> {
   if (items.length === 0) return;
@@ -748,7 +749,17 @@ async function runPool<T extends { key: string | null }>(items: readonly T[], wi
     }
   };
   const workers = Array.from({ length: Math.max(1, Math.min(width, items.length)) }, () => runWorker());
-  await Promise.all(workers);
+  try {
+    await Promise.all(workers);
+  } catch (err) {
+    // One item threw, a full disk or an output directory removed under the
+    // run, say, and the others are still going. Stop them before the error
+    // leaves, or their trees outlive a run that has already reported failure.
+    queue.length = 0;
+    await killLiveChecks();
+    await Promise.allSettled(workers);
+    throw err;
+  }
 }
 
 /**

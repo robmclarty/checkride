@@ -4,6 +4,23 @@ Instructions for any coding agent (Claude Code, Codex, Cursor, Windsurf, Amp) op
 
 This repository is `checkride` itself — the agent harness. It dogfoods every convention it enforces.
 
+## Keyframes
+
+This project's intent is in `keyframes.md`. Read it before you change code.
+
+- **Constraints (C)** must always hold. If a change would break one, stop and ask.
+- **Scenarios (S)** must keep working.
+- **Decisions (D)** are settled. Don't reverse one without asking.
+- **Questions (Q)** are open. Raise them; don't settle them on your own.
+- **Ideas (I)** aren't agreed yet. Don't build one unless a person asks.
+- **Principles (P)** decide judgment calls the plan doesn't cover.
+- **Taste (T)** is preference. Follow it unless you have a reason, and say what the reason was.
+- **Map (M)** says where things live. Put new code in the part it belongs to.
+- When your work relies on an item, cite it as `[C3 (slug)]` in your summary or commit message.
+- Don't edit `keyframes.md` unless a person asks you to. If it looks wrong or incomplete, say so
+  and propose the change.
+- After changing anything the plan points at, run `pnpm check --only intent`.
+
 ## The contract
 
 **`pnpm check` is the single source of truth for "done".** If it exits 0, the work is complete. If it exits non-zero, it is not.
@@ -109,6 +126,11 @@ siblings reach only the index. Twelve modules (`agent-setup/`, `artifacts/`,
 `qa/`, `schema/`, `targets/`, `triage/`) have crossed that line; the rest are single files. That list is checked against the tree by
 `test/integration/conventions.test.ts`, so it cannot go stale silently. The
 same rules ship to consumer projects — see `templates/ts/shared/rules/`.
+
+The modules sit in six layers, declared as boundary zones in `fallow.toml` and
+held by the `dead` check: `leaf`, `platform`, `domain`, `engine`, `commands`
+and `entry`. A module imports its own layer and the ones beneath it, never one
+above. A new file under `src/` joins a zone there, or `dead` goes red.
 
 ## Patched dependencies
 

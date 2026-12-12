@@ -37,7 +37,6 @@ const CLI = join(ROOT, 'dist', 'cli.js');
 const EXAMPLE = join(ROOT, 'examples', 'polyglot-stack');
 const BIG = { maxBuffer: 32 * 1024 * 1024 };
 
-// cspell:ignore recieve
 
 /** The pull request: one finding for each check it plants, the file it lands in, and the check that should report it. */
 const PLANTS: readonly { file: string; edit: (text: string) => string; check: string }[] = [

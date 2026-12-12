@@ -11,6 +11,14 @@
     "struct": { "use": "ast-grep", "order": 1 },
     "types": { "use": "tsc", "order": 1 },
     "links": { "use": "links", "order": 1 },
+    "intent": {
+      "command": "pnpm",
+      "args": ["exec", "keyframes", "check", "--json", "--strict", "--budget=map:8"],
+      "outputFile": "intent.json",
+      "description": "keyframes.md against the repo",
+      "note": "Fails when a test a constraint is held by, a rule or a Map path moves out from under keyframes.md. It reads files and runs nothing, so it sits in the first wave. The Map has eight parts, one over keyframes' default budget of seven.",
+      "order": 1
+    },
 
     "dead": { "use": "fallow", "order": 2 },
     "dupes": { "use": "fallow", "order": 2 },

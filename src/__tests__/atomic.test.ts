@@ -18,6 +18,13 @@ describe('writeFileAtomic', () => {
     expect(await readdir(dir)).toEqual(['summary.json']);
   });
 
+  test('two writes of one path at once both finish, each on a temp file of its own', async () => {
+    const target = join(dir, 'out.json');
+    await Promise.all([writeFileAtomic(target, 'first'), writeFileAtomic(target, 'second')]);
+    expect(['first', 'second']).toContain(await readFile(target, 'utf8'));
+    expect(await readdir(dir)).toEqual(['out.json']);
+  });
+
   test('replaces existing content in place', async () => {
     const path = join(dir, 'summary.json');
     await writeFile(path, 'old');

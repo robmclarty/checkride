@@ -11,6 +11,9 @@
 
 import { open, rename, rm } from 'node:fs/promises';
 
+/** How many atomic writes this process has started. */
+let writes = 0;
+
 /**
  * Write `data` to `path` atomically: temp sibling, flushed to disk, then
  * renamed over.
@@ -28,7 +31,9 @@ import { open, rename, rm } from 'node:fs/promises';
  * worth it for a report that the next run rewrites anyway.
  */
 export async function writeFileAtomic(path: string, data: string): Promise<void> {
-  const tmp = `${path}.${process.pid}.tmp`;
+  // The count keeps two writes of one path in one process on temp files of their own.
+  writes += 1;
+  const tmp = `${path}.${process.pid}.${writes}.tmp`;
   try {
     const handle = await open(tmp, 'w');
     try {

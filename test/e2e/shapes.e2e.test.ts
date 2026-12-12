@@ -11,7 +11,6 @@ import { BINARY_PIN, CI_MARKERS, describeWithMise, findMise, withNpmPin, without
 import { setupStep } from '../helpers/setup.js';
 import { describeWithToolchain } from '../helpers/toolchains.js';
 
-// cspell:ignore recieve
 
 const execFileP = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));

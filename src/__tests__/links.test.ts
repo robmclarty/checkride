@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -207,4 +207,64 @@ test('a 4-space indented code block is still checked', async () => {
   // check stays strict there rather than risking false negatives.
   await write('README.md', '    [indented](./missing.md)\n');
   expect((await checkLinks(dir)).ok).toBe(false);
+});
+
+test('a long line of unclosed brackets is read in linear time', async () => {
+  // 200,000 `[` with no link among them. Rescanning the line from every one of
+  // them is quadratic, and took minutes; the check has no timeout of its own.
+  await write('TARGET.md', '# target\n');
+  await write('README.md', `${'['.repeat(200_000)}\n\nand a real [link](./TARGET.md) and a [broken](./missing.md) one\n`);
+  const started = Date.now();
+  const out = await checkLinks(dir);
+  expect(Date.now() - started).toBeLessThan(5000);
+  expect(out.ok).toBe(false);
+  expect(out.stdout).toContain('missing.md');
+  expect(out.stdout).not.toContain('TARGET.md');
+});
+
+test('a link that follows a stray bracket is still checked', async () => {
+  await write('README.md', 'see [1] and [ then [the one](./missing.md)\n');
+  const out = await checkLinks(dir);
+  expect(out.ok).toBe(false);
+  expect(out.stdout).toContain('missing.md');
+});
+
+test('a link that leads outside the repository is reported whether or not anything is there', async () => {
+  // Both leave the repo. One names a file every machine has, one a file none has; a check
+  // that looked would report only the second, and so say which paths exist out there.
+  await mkdir(join(dir, '.git'));
+  await write('README.md', '[there](../../../../../../etc/hosts)\n[not there](../../../../../../etc/definitely-not-here)\n');
+  const out = await checkLinks(dir);
+  expect(out.ok).toBe(false);
+  const misses = JSON.parse(out.stdout) as { link: string; outside?: boolean }[];
+  expect(misses.map((m) => [m.link, m.outside])).toEqual([
+    ['../../../../../../etc/hosts', true],
+    ['../../../../../../etc/definitely-not-here', true],
+  ]);
+  expect(out.stderr).toContain('leads outside the repository, where no link is followed');
+});
+
+test('a symlink inside the repo that points out of it is not followed', async () => {
+  await mkdir(join(dir, '.git'));
+  await symlink('/etc', join(dir, 'outside'));
+  await write('README.md', '[hosts](./outside/hosts)\n');
+  const out = await checkLinks(dir);
+  expect(out.ok).toBe(false);
+  expect(JSON.parse(out.stdout)).toMatchObject([{ link: './outside/hosts', outside: true }]);
+});
+
+test('a package checked from its own directory may link up to the top of its git repo, and no further', async () => {
+  await mkdir(join(dir, '.git'));
+  await write('LICENSE', 'MIT\n');
+  await write('packages/a/README.md', '[license](../../LICENSE) and [above](../../../above.md)\n');
+  const out = await checkLinks(join(dir, 'packages', 'a'));
+  expect(JSON.parse(out.stdout)).toMatchObject([{ link: '../../../above.md', outside: true }]);
+});
+
+test('a broken link inside the repo is a miss as before, with no outside mark', async () => {
+  await mkdir(join(dir, '.git'));
+  await write('README.md', '[gone](./missing.md)\n');
+  const misses = JSON.parse((await checkLinks(dir)).stdout) as { outside?: boolean }[];
+  expect(misses).toHaveLength(1);
+  expect(misses[0]).not.toHaveProperty('outside');
 });

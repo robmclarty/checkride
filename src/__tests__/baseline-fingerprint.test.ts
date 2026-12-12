@@ -620,7 +620,6 @@ describe('fingerprint — the go, rust and bash packs (step 50)', () => {
   });
 });
 
-// cspell:ignore recieve seperate Calcualte
 describe('fingerprint — the docs, spell and type-checker parsers (step 51)', () => {
   // Real captures: markdownlint-cli2 0.23.3 and rumdl 0.2.79 over one pair of
   // Markdown files, typos 1.51.1 in `--format brief`, tsc 7.0.2 and go build

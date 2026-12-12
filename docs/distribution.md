@@ -462,7 +462,8 @@ No lock-in needs undoing. checkride's whole footprint is: the `checkride`
 devDependency (or its pin in `mise.toml`, `github:robmclarty/checkride` or
 `npm:checkride`),
 `checkride.config.json`, `checkride.baseline.json` (if you
-baselined), the `check` script alias, the AGENTS.md stanza between the
+baselined), a named suite's `checkride.<name>.config.json` and
+`checkride.<name>.baseline.json` (if you made one), the `check` script alias, the AGENTS.md stanza between the
 `checkride:begin`/`checkride:end` markers (plus the `@AGENTS.md` import in
 CLAUDE.md, or the whole CLAUDE.md if `init` created it), checkride's deny
 rules in `.claude/settings.json` and its entries in `.cursor/hooks.json` with

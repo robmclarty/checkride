@@ -82,7 +82,7 @@ const toolWrites: CheckRunner = async (_r, ctx) => {
 /**
  * A fresh orchestrator module graph per test. `runChecks` clears the interrupt
  * latch on entry, so a latched instance no longer poisons later tests, but each
- * signal test still wants its own `liveChecks` registry — an in-flight check
+ * signal test still wants its own registry of live groups — an in-flight check
  * from another test would otherwise be reaped by this one's `killLiveChecks`.
  * Both live in `spawn.ts`; `vi.resetModules()` drops every cached module, so
  * importing the barrel re-evaluates the whole `orchestrator/` graph and the
@@ -1499,6 +1499,28 @@ describe('runChecks (baseline-aware)', () => {
     });
     expect(result.ok).toBe(true); // only the still-present KEY_A remains, all baselined
     expect((await readWritten()).slots['lint']).toEqual([KEY_A]);
+  });
+
+  test('a baseline that changed while the run was going is left as it is now, and the run says so', async () => {
+    // A pull, a capture or a second run rewrote the file after this run read
+    // it. The ratchet worked from the older copy, and writing that would drop
+    // the key and the slot that arrived since.
+    const file = join(dir, 'checkride.baseline.json');
+    const before = { schema_version: 1, slots: { lint: [KEY_A, KEY_B] } };
+    const since = { schema_version: 1, slots: { lint: [KEY_A, KEY_B, 'c.ts:no-x:new'], spell: ['d.md:typo:teh'] } };
+    await writeFile(file, JSON.stringify(before));
+    const std = sink();
+    const result = await runChecks({
+      cwd: dir, slots, adapters, config: null,
+      runner: async (resolved, ctx) => {
+        await writeFile(file, JSON.stringify(since));
+        return lintRunner(oneA)(resolved, ctx); // KEY_B is gone, so there is something to prune
+      },
+      json: false, stdout: sink().out, stderr: std.out,
+    });
+    expect(result.ok).toBe(true);
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(since);
+    expect(std.lines.join('')).toContain('baseline: not ratcheted, because checkride.baseline.json changed while the run was going; the next full run prunes');
   });
 
   // 1.1: a check that never reached a verdict contributes nothing to the ratchet,

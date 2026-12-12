@@ -12,7 +12,7 @@ A config that uses most of what it can hold:
 
 ```jsonc
 {
-  "$schema": "https://raw.githubusercontent.com/robmclarty/checkride/v0.15.0/schema/checkride.config.schema.json",
+  "$schema": "https://raw.githubusercontent.com/robmclarty/checkride/v0.25.0/schema/checkride.config.schema.json",
   "extends": "@acme/checkride-preset", // inherit a shared preset, then override below
   "timeout": 1200,          // global per-check timeout in seconds (default: 600)
   "changedBase": "origin/develop", // what --changed measures from (default: origin/main, else HEAD)
@@ -181,6 +181,11 @@ the `reason`. A skipped check stays out of `checks_run`, so `--strict` still
 refuses a run in which every check skipped itself. See
 [Tools § A custom check that can't run everywhere](./tools.md#a-custom-check-that-cant-run-everywhere).
 
+A check that prints JSON can keep it as a file: `"outputFile": "licenses.json"`
+names one inside the check's artifact directory, which checkride clears before
+the check runs and writes after. A path that leads out of that directory, an
+absolute one or one with `..` in it, is a config error.
+
 For formatting, the blessed `format` slot (prettier, or biome-format) is the paved road —
 enable it with `"format": "prettier"` and `checkride fix` writes formatting for you.
 The `order: "first"` custom-check hatch coexists with it, for a one-off formatter the
@@ -227,3 +232,41 @@ with a `timed out after 600s` note — red, never vacuous. Tune it with a global
 `"timeout": 0` (globally or per check) to disable the cap. Give `dead` and
 `test` a higher cap — or `0` — on a large repo where they legitimately run
 long. The `mutation` adapters, stryker and cargo-mutants, ship uncapped.
+
+Two more limits hold a check that misbehaves, and neither has a key:
+
+- **Output.** A check that writes more than 128 MB, stdout and stderr together,
+  is stopped like one that timed out and recorded as failed with an
+  `output exceeded 128 MB` note. A tool that prints without end would otherwise
+  take the run down with it.
+- **What a check leaves behind.** A check is done when its own process exits.
+  If something it started is still holding its output open, a build daemon,
+  say, checkride waits two seconds for the rest of the output and then moves
+  on with the check's own exit code. It leaves that process running.
+
+## The stop gate's profile
+
+A `gate` key says what the agent's stop hook runs, when the full check is too
+slow to pay for on every turn. It changes nothing about `checkride` run by
+hand or in CI.
+
+```json
+{
+  "gate": {
+    "only": ["types", "lint", "struct"],
+    "changed": true,
+    "preflight": "scripts/checkride-preflight.sh"
+  }
+}
+```
+
+| Key | Effect |
+| --- | --- |
+| `only` / `skip` | The checks the gate runs, or leaves out, as the run flags of the same names do. |
+| `changed` | Run the gate in affected mode, as `--changed` does. |
+| `preflight` | A script in the repo that runs before the gate and can stand it down or block, for a repo with something of its own to say first. |
+
+A narrowed gate says so in every verdict, so a green from three checks never
+reads as a green from all of them.
+[When the gate is too slow](./agents.md#when-the-gate-is-too-slow) has the
+whole of it, the preflight's exit codes included.

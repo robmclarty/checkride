@@ -898,6 +898,21 @@ describe('skipExitCode (a custom check skipping itself)', () => {
     }
   });
 
+  test('an outputFile that leads out of the output directory is refused, on a custom check and on a { use } entry', () => {
+    for (const bad of ['../package.json', '../../outside/precious.txt', '/etc/passwd', 'a/../../b.json', 'C:\\x.json', 'a\\b.json', '', './x.json', 'a//b.json', 7]) {
+      expect(() => resolveCustom({ command: 'node', outputFile: bad })).toThrow(
+        /invalid checkride\.config\.json: 'licenses' outputFile must/,
+      );
+    }
+    expect(() => resolveSlot('lint', { checks: { lint: { use: 'oxlint', outputFile: '../lint.json' } } }, present('.oxlintrc.json'))).toThrow(/'lint' outputFile must name a file inside the output directory/);
+  });
+
+  test('an outputFile inside the output directory stands, nested or not, and null turns it off', () => {
+    expect(resolveCustom({ command: 'node', outputFile: 'licenses.json' })?.adapter?.outputFile).toBe('licenses.json');
+    expect(resolveCustom({ command: 'node', outputFile: 'reports/licenses.json' })?.adapter?.outputFile).toBe('reports/licenses.json');
+    expect(resolveCustom({ command: 'node', outputFile: null })?.adapter?.outputFile).toBeNull();
+  });
+
   test('a bad value surfaces even when the check stands down for a missing detect file', () => {
     expect(() => resolveCustom({ command: 'node', detect: ['absent.json'], skipExitCode: 0 })).toThrow(
       /'licenses' skipExitCode must be an integer/,

@@ -47,9 +47,11 @@ export const PROTECT_HARNESSES: readonly HarnessName[] = ['cursor'];
  * root, and at the root of each local target, which only the config says.
  * The guard reads no config, so it goes by the name alone, at any depth
  * inside the project, as the deny rule Claude Code is given does, which
- * matches the name under any directory.
+ * matches the name under any directory. In any case, too: on a filesystem
+ * that ignores case, macOS's by default, `Checkride.Baseline.json` opens the
+ * same file, and the guard can't tell which kind it is on.
  */
-const BASELINE_NAME = new RegExp(`^checkride\\.(?:${SUITE_NAME_SOURCE}\\.)?baseline\\.json$`);
+const BASELINE_NAME = new RegExp(`^checkride\\.(?:${SUITE_NAME_SOURCE}\\.)?baseline\\.json$`, 'i');
 
 /** A leading `VAR=value`, which a shell reads as an assignment and not as the verb. */
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
@@ -192,7 +194,8 @@ function accounting(target: string, root: string, base: string): string | undefi
   const below = relative(root, absolute).split(sep).join('/');
   if (below === '..' || below.startsWith('../')) return undefined;
   if (BASELINE_NAME.test(below.split('/').pop() ?? '')) return below;
-  if (below === '.check' || below.startsWith('.check/')) return below;
+  const lower = below.toLowerCase();
+  if (lower === '.check' || lower.startsWith('.check/')) return below;
   return undefined;
 }
 

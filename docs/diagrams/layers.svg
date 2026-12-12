@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="648" viewBox="0 0 900 648" role="img" aria-labelledby="title desc">
+  <title id="title">The six layers of checkride&#x27;s modules</title>
+  <desc id="desc">checkride&#x27;s source modules stacked in six layers, entry at the top and leaf at the bottom. A module imports its own layer and the ones beneath it, never one above.</desc>
+  <defs>
+    <style>
+      .s { font-family: 'Space Grotesk', ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+      .c { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace; font-variant-ligatures: none; }
+      .ink { fill: #14231B; } .mut { fill: #52675B; } .grn { fill: #1E7A4A; } .amb { fill: #8A5A0B; } .red { fill: #C0392B; } .blu { fill: #2456A6; } .wht { fill: #FFFFFF; }
+      .b { font-weight: 700; } .label { letter-spacing: 1.5px; }
+    </style>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#14231B"/></marker>
+    <marker id="ah-soft" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#52675B"/></marker>
+  </defs>
+  <rect x="0" y="0" width="900" height="648" fill="#E9F0EA"/>
+  <rect x="0" y="0" width="900" height="6" fill="#1E7A4A"/>
+  <text x="32" y="44" class="s grn b label" font-size="12" text-anchor="start">SIX LAYERS</text>
+  <text x="32" y="66" class="s ink" font-size="15" text-anchor="start">A module imports its own layer and the ones beneath it, never one above.</text>
+  <rect x="32" y="86" width="780" height="52" rx="8" fill="#FFFFFF" stroke="#C3D2C7"/>
+  <rect x="32" y="86" width="6" height="52" rx="3" fill="#1E7A4A" opacity="1.00"/>
+  <text x="54" y="113" class="c ink b" font-size="14" text-anchor="start">entry</text>
+  <text x="54" y="131" class="s mut" font-size="12" text-anchor="start">the ways in</text>
+  <g><rect x="260" y="98" width="42.2" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="269" y="114.2" class="c ink" font-size="12">cli</text></g>
+  <g><rect x="310.248" y="98" width="57.1" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="319.248" y="114.2" class="c ink" font-size="12">index</text></g>
+  <rect x="32" y="148" width="780" height="84" rx="8" fill="#FFFFFF" stroke="#C3D2C7"/>
+  <rect x="32" y="148" width="6" height="84" rx="3" fill="#1E7A4A" opacity="0.86"/>
+  <text x="54" y="175" class="c ink b" font-size="14" text-anchor="start">commands</text>
+  <text x="54" y="193" class="s mut" font-size="12" text-anchor="start">one file or folder per command</text>
+  <g><rect x="260" y="160" width="49.7" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="269" y="176.2" class="c ink" font-size="12">init</text></g>
+  <g><rect x="317.664" y="160" width="64.5" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="326.664" y="176.2" class="c ink" font-size="12">doctor</text></g>
+  <g><rect x="390.15999999999997" y="160" width="49.7" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="399.15999999999997" y="176.2" class="c ink" font-size="12">gate</text></g>
+  <g><rect x="447.82399999999996" y="160" width="71.9" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="456.82399999999996" y="176.2" class="c ink" font-size="12">protect</text></g>
+  <g><rect x="527.736" y="160" width="138.7" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="536.736" y="176.2" class="c ink" font-size="12">baseline-command</text></g>
+  <g><rect x="674.392" y="160" width="71.9" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="683.392" y="176.2" class="c ink" font-size="12">recover</text></g>
+  <g><rect x="260" y="192" width="123.8" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="269" y="208.2" class="c ink" font-size="12">target-command</text></g>
+  <g><rect x="391.824" y="192" width="109.0" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="400.824" y="208.2" class="c ink" font-size="12">agent-setup/</text></g>
+  <g><rect x="508.81600000000003" y="192" width="71.9" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="517.816" y="208.2" class="c ink" font-size="12">triage/</text></g>
+  <g><rect x="588.7280000000001" y="192" width="42.2" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="597.7280000000001" y="208.2" class="c ink" font-size="12">qa/</text></g>
+  <rect x="32" y="242" width="780" height="52" rx="8" fill="#FFFFFF" stroke="#C3D2C7"/>
+  <rect x="32" y="242" width="6" height="52" rx="3" fill="#1E7A4A" opacity="0.72"/>
+  <text x="54" y="269" class="c ink b" font-size="14" text-anchor="start">engine</text>
+  <text x="54" y="287" class="s mut" font-size="12" text-anchor="start">one run of the checks</text>
+  <g><rect x="260" y="254" width="116.4" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="269" y="270.2" class="c ink" font-size="12">orchestrator/</text></g>
+  <rect x="32" y="304" width="780" height="84" rx="8" fill="#FFFFFF" stroke="#C3D2C7"/>
+  <rect x="32" y="304" width="6" height="84" rx="3" fill="#1E7A4A" opacity="0.58"/>
+  <text x="54" y="331" class="c ink b" font-size="14" text-anchor="start">domain</text>
+  <text x="54" y="349" class="s mut" font-size="12" text-anchor="start">what a repo declares and keeps</text>
+  <g><rect x="260" y="316" width="64.5" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="269" y="332.2" class="c ink" font-size="12">config</text></g>
+  <g><rect x="332.496" y="316" width="57.1" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="341.496" y="332.2" class="c ink" font-size="12">suite</text></g>
+  <g><rect x="397.57599999999996" y="316" width="109.0" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="406.57599999999996" y="332.2" class="c ink" font-size="12">target-files</text></g>
+  <g><rect x="514.568" y="316" width="86.7" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="523.568" y="332.2" class="c ink" font-size="12">baseline/</text></g>
+  <g><rect x="609.312" y="316" width="79.3" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="618.312" y="332.2" class="c ink" font-size="12">targets/</text></g>
+  <g><rect x="696.64" y="316" width="71.9" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="705.64" y="332.2" class="c ink" font-size="12">schema/</text></g>
+  <g><rect x="260" y="348" width="71.9" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="269" y="364.2" class="c ink" font-size="12">digest/</text></g>
+  <rect x="32" y="398" width="780" height="84" rx="8" fill="#FFFFFF" stroke="#C3D2C7"/>
+  <rect x="32" y="398" width="6" height="84" rx="3" fill="#1E7A4A" opacity="0.44"/>
+  <text x="54" y="425" class="c ink b" font-size="14" text-anchor="start">platform</text>
+  <text x="54" y="443" class="s mut" font-size="12" text-anchor="start">tools, packs, launching, artifacts</text>
+  <g><rect x="260" y="410" width="71.9" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="269" y="426.2" class="c ink" font-size="12">channel</text></g>
+  <g><rect x="339.91200000000003" y="410" width="86.7" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="348.91200000000003" y="426.2" class="c ink" font-size="12">resources</text></g>
+  <g><rect x="434.65600000000006" y="410" width="79.3" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="443.65600000000006" y="426.2" class="c ink" font-size="12">node-pin</text></g>
+  <g><rect x="521.984" y="410" width="79.3" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="530.984" y="426.2" class="c ink" font-size="12">adapters</text></g>
+  <g><rect x="609.312" y="410" width="79.3" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="618.312" y="426.2" class="c ink" font-size="12">security</text></g>
+  <g><rect x="696.64" y="410" width="57.1" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="705.64" y="426.2" class="c ink" font-size="12">smoke</text></g>
+  <g><rect x="260" y="442" width="49.7" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="269" y="458.2" class="c ink" font-size="12">pack</text></g>
+  <g><rect x="317.664" y="442" width="79.3" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="326.664" y="458.2" class="c ink" font-size="12">snippets</text></g>
+  <g><rect x="404.99199999999996" y="442" width="94.2" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="413.99199999999996" y="458.2" class="c ink" font-size="12">artifacts/</text></g>
+  <g><rect x="507.15199999999993" y="442" width="64.5" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="516.1519999999999" y="458.2" class="c ink" font-size="12">packs/</text></g>
+  <g><rect x="579.6479999999999" y="442" width="71.9" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="588.6479999999999" y="458.2" class="c ink" font-size="12">launch/</text></g>
+  <g><rect x="659.56" y="442" width="86.7" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="668.56" y="458.2" class="c ink" font-size="12">findings/</text></g>
+  <rect x="32" y="492" width="780" height="84" rx="8" fill="#FFFFFF" stroke="#C3D2C7"/>
+  <rect x="32" y="492" width="6" height="84" rx="3" fill="#1E7A4A" opacity="0.30"/>
+  <text x="54" y="519" class="c ink b" font-size="14" text-anchor="start">leaf</text>
+  <text x="54" y="537" class="s mut" font-size="12" text-anchor="start">imports nothing of ours</text>
+  <g><rect x="260" y="504" width="64.5" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="269" y="520.2" class="c ink" font-size="12">atomic</text></g>
+  <g><rect x="332.496" y="504" width="71.9" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="341.496" y="520.2" class="c ink" font-size="12">contain</text></g>
+  <g><rect x="412.408" y="504" width="42.2" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="421.408" y="520.2" class="c ink" font-size="12">git</text></g>
+  <g><rect x="462.656" y="504" width="49.7" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="471.656" y="520.2" class="c ink" font-size="12">json</text></g>
+  <g><rect x="520.32" y="504" width="57.1" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="529.32" y="520.2" class="c ink" font-size="12">links</text></g>
+  <g><rect x="585.4000000000001" y="504" width="49.7" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="594.4000000000001" y="520.2" class="c ink" font-size="12">proc</text></g>
+  <g><rect x="643.0640000000001" y="504" width="86.7" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="652.0640000000001" y="520.2" class="c ink" font-size="12">tool-json</text></g>
+  <g><rect x="260" y="536" width="86.7" height="24" rx="5" fill="#E9F0EA" stroke="#C3D2C7"/><text x="269" y="552.2" class="c ink" font-size="12">claude-md</text></g>
+  <line x1="842" y1="94" x2="842" y2="568" stroke="#14231B" stroke-width="2" marker-end="url(#ah)"/>
+  <text x="858" y="331.0" class="s ink b label" font-size="11" text-anchor="middle" transform="rotate(90 858 331.0)">IMPORTS POINT DOWN</text>
+  <text x="32" y="606" class="s mut" font-size="12" text-anchor="start">platform and domain may name a type the engine declares, and nothing of it that runs.</text>
+  <text x="32" y="624" class="s mut" font-size="12" text-anchor="start">Tests sit outside the layers. Declared in fallow.toml and held by the dead check; a name ending in / is a folder module.</text>
+</svg>

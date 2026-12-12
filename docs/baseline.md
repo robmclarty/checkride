@@ -9,6 +9,8 @@ done for legacy code.
 checkride baseline        # record current diagnostics into checkride.baseline.json
 ```
 
+![The baseline is one committed file at the repo root and one at each local target's root. A run reads each finding as masked, new or fixed. A full run removes fixed keys, the baseline command adds keys, recover restores them from history, and a partial run writes nothing. In CI, baseline diff with --fail-on-added exits 1 on a pull request that adds a key.](./diagrams/baseline-files.svg)
+
 ## The file
 
 `checkride.baseline.json` lives at the repo root beside `checkride.config.json` and
@@ -120,10 +122,11 @@ and [the cheat sheet](./cheatsheet.md#checkride-recover).
 ## Which checks it keys
 
 Only slots whose tool has a parser the baseline keys with participate, and a
-capture doesn't run the others: tsc for `types`, oxlint, eslint, biome,
-golangci-lint, staticcheck, clippy, shellcheck, ruff and tflint for `lint`,
-ast-grep for `struct`, markdownlint-cli2 and rumdl for `docs`, cspell and typos
-for `spell`, vale for `prose`, and fallow for `dead`, `dupes` and `health`,
+capture doesn't run the others: tsc and odin-check for `types`, oxlint,
+eslint, biome, golangci-lint, staticcheck, clippy, shellcheck, ruff, tflint and
+odin-vet for `lint`, ast-grep for `struct`, markdownlint-cli2 and rumdl for
+`docs`, cspell and typos for `spell`, vale for `prose`, the built-in `schema`
+check, fallow for `dead`, `dupes` and `health`, and odin-unused for `dead`,
 each keying only the findings that can fail the slot. A custom check whose
 `name` is one of these adapters' is keyed the same way, so an eslint rule set
 run as a check of its own, with `"name": "eslint"`, can be adopted with

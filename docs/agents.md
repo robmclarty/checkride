@@ -112,8 +112,8 @@ Each lands on the nearest thing its harness offers:
 | hook | Claude Code | Cursor |
 | --- | --- | --- |
 | `gate` | `Stop` | `stop` |
-| `dirty` | `PostToolUse`, matcher `Edit\|Write\|NotebookEdit` | `afterFileEdit` |
-| `protect` | `permissions.deny` rules | `preToolUse`, matcher `Write\|Delete` |
+| `dirty` | `PostToolUse`, matcher `Edit\|Write\|NotebookEdit` | `afterFileEdit`, and `afterShellExecution` matched on the command |
+| `protect` | `permissions.deny` rules | `preToolUse`, matcher `Write\|Delete`, and `beforeShellExecution` matched on the command |
 
 ### What lands in your repo
 
@@ -155,8 +155,12 @@ Claude Code checks file paths against `Edit` and `Read` rules only, and a
 warns at startup — it looks like protection and is none. And `Read` deny rules
 are deliberately absent here, because triage reads `.check/` artifacts.
 
-Cursor still gets three scripts: its config is hooks and nothing else, with no
-documented file-path deny list to move `protect` into.
+Cursor still gets a hook for each: its config is hooks and nothing else, with
+no documented file-path deny list to move `protect` into. In a repo that runs
+checkride through a package manager, `protect` is a generated script. In one
+that runs it through `mise exec` or from `PATH`, which may have no Node, the
+hook calls `checkride protect` and no script is written
+([Which form of `protect` a repo gets](./cursor.md#which-form-of-protect-a-repo-gets)).
 
 ### What `protect` leaves open
 
@@ -210,7 +214,7 @@ checkride green in 4.1s ✔ (only types, lint, struct, affected-only)
 ```
 
 Naming the narrowing is the price of the feature and it is not optional. A gate
-that runs three of twenty-one slots and reports a bare `green ✔` has told you the
+that runs three of twenty-two slots and reports a bare `green ✔` has told you the
 work is done, which is exactly what it does not know — the vacuous pass this
 whole tool exists to prevent, arrived at from the comfortable direction. A
 narrowed red likewise points past itself, because fixing what the profile found

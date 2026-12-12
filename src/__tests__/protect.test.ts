@@ -85,10 +85,14 @@ const CASES: readonly Case[] = [
   { name: 'an ordinary source file', payload: callIn('file_path', 'src', 'index.ts'), denies: null },
   { name: 'a suite’s config', payload: callIn('file_path', 'checkride.evals.config.json'), denies: null },
   { name: 'the default config', payload: callIn('file_path', 'checkride.config.json'), denies: null },
-  { name: 'not a suite’s name', payload: callIn('file_path', 'checkride.Evals.baseline.json'), denies: null },
+  { name: 'a suite’s baseline in another case', payload: callIn('file_path', 'checkride.Evals.baseline.json'), denies: 'checkride.Evals.baseline.json' },
   { name: 'two names where a suite’s goes', payload: callIn('file_path', 'checkride.a.b.baseline.json'), denies: null },
   { name: 'a sibling of .check', payload: callIn('file_path', '.checkpoint', 'x'), denies: null },
   { name: 'a path outside the project', payload: call({ file_path: '/tmp/checkride.baseline.json' }), denies: null },
+  // Another case of the same names, which a filesystem that ignores case opens as the same files.
+  { name: 'the baseline in another case', payload: call({ file_path: 'Checkride.Baseline.json' }), denies: 'Checkride.Baseline.json' },
+  { name: 'the output directory in another case', payload: call({ file_path: '.CHECK/summary.json' }), denies: '.CHECK/summary.json' },
+  { name: 'a redirect onto the baseline in another case', payload: shell('echo "{}" > CHECKRIDE.BASELINE.JSON'), denies: 'CHECKRIDE.BASELINE.JSON' },
   // The shell: a demonstrated write.
   { name: 'a redirect onto the baseline', payload: shell('echo "[]" > checkride.baseline.json'), denies: 'checkride.baseline.json' },
   { name: 'an append', payload: shell('echo "[]" >> checkride.baseline.json'), denies: 'checkride.baseline.json' },

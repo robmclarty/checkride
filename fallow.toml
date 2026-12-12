@@ -44,6 +44,8 @@ ignoreDependencies = [
   "@arethetypeswrong/cli",
   "@vvago/vale",
   "publint",
+  # The `intent` check runs its CLI from checkride.config.json.
+  "@robmclarty/keyframes",
   # build/sea/build.mjs bundles with it, in a directory fallow doesn't read.
   "esbuild",
   # The schema slot's parsers. Nothing under src/ imports them, by design: the
@@ -70,3 +72,126 @@ minTokens = 50
 # Per-function complexity thresholds. Tune to project.
 maxCyclomatic = 15
 maxCognitive = 15
+
+# Layers. A module imports its own layer and the ones beneath it, never one
+# above, so a utility can't grow a dependency on the code that calls it. The
+# order is the one the import graph already had; docs/deep-modules.md draws it.
+# no-deep-sibling-import (rules/) holds the other half: a folder module is
+# reached through its index.
+#
+# Two layers read a type from the engine above them: the summary's shape is
+# declared in src/orchestrator/, and the modules that read summary.json from
+# disk name it. allowTypeOnly admits that and nothing that runs.
+#
+# Tests are a zone of their own, listed first so a test's folder doesn't place
+# it: a test drives its module through whatever the case needs, the CLI
+# included.
+[[boundaries.zones]]
+name = "tests"
+patterns = ["src/**/__tests__/**"]
+
+[[boundaries.zones]]
+name = "leaf"
+patterns = [
+  "src/atomic.ts",
+  "src/contain.ts",
+  "src/git.ts",
+  "src/json.ts",
+  "src/links.ts",
+  "src/proc.ts",
+  "src/tool-json.ts",
+  "src/claude-md.ts",
+]
+
+[[boundaries.zones]]
+name = "platform"
+patterns = [
+  "src/channel.ts",
+  "src/resources.ts",
+  "src/node-pin.ts",
+  "src/security.ts",
+  "src/smoke.ts",
+  "src/pack.ts",
+  "src/adapters.ts",
+  "src/snippets.ts",
+  "src/artifacts/**",
+  "src/packs/**",
+  "src/launch/**",
+  "src/findings/**",
+]
+
+[[boundaries.zones]]
+name = "domain"
+patterns = [
+  "src/suite.ts",
+  "src/config.ts",
+  "src/target-files.ts",
+  "src/baseline/**",
+  "src/targets/**",
+  "src/schema/**",
+  "src/digest/**",
+]
+
+[[boundaries.zones]]
+name = "engine"
+patterns = [
+  "src/orchestrator/**",
+]
+
+[[boundaries.zones]]
+name = "commands"
+patterns = [
+  "src/gate.ts",
+  "src/protect.ts",
+  "src/doctor.ts",
+  "src/baseline-command.ts",
+  "src/recover.ts",
+  "src/init.ts",
+  "src/target-command.ts",
+  "src/agent-setup/**",
+  "src/triage/**",
+  "src/qa/**",
+]
+
+[[boundaries.zones]]
+name = "entry"
+patterns = [
+  "src/cli.ts",
+  "src/index.ts",
+]
+
+[[boundaries.rules]]
+from = "tests"
+allow = ["leaf", "platform", "domain", "engine", "commands", "entry"]
+
+[[boundaries.rules]]
+from = "leaf"
+allow = []
+
+[[boundaries.rules]]
+from = "platform"
+allow = ["leaf"]
+allowTypeOnly = ["engine"]
+
+[[boundaries.rules]]
+from = "domain"
+allow = ["leaf", "platform"]
+allowTypeOnly = ["engine"]
+
+[[boundaries.rules]]
+from = "engine"
+allow = ["leaf", "platform", "domain"]
+
+[[boundaries.rules]]
+from = "commands"
+allow = ["leaf", "platform", "domain", "engine"]
+
+[[boundaries.rules]]
+from = "entry"
+allow = ["leaf", "platform", "domain", "engine", "commands"]
+
+# A new file under src/ joins a layer or the check goes red, so the list above
+# can't fall behind the tree.
+[boundaries.coverage]
+requireAllFiles = true
+allowUnmatched = ["test/**", "build/**", "vitest*.config.ts", "stryker.config.mjs"]

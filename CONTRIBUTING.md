@@ -143,7 +143,7 @@ attested or attached. The attestation and the upload first run on a real tag.
 on; [`test/contract/`](./test/contract/) locks them. Two rules:
 
 1. A change that breaks a contract test is a **breaking change**. It needs a
-   deliberate version decision (pre-1.0: minor bump; post-1.0: major), an
+   deliberate version decision (a major bump; before 1.0.0 it was a minor), an
    update to `docs/contract.md`, and — never — a quiet edit that just moves
    the test.
 2. Any contract-touching change (breaking or additive) must name itself in
@@ -159,13 +159,14 @@ truth. With Claude Code, `/version <major|minor|patch>` performs steps 1–3
 and 5; step 4 is still by hand.
 
 1. Start from a clean tree on `main` with `pnpm check` green.
-2. Bump `package.json` `version` (semver — pre-1.0, breaking changes take a
-   minor bump, and consumers are told to pin exactly).
+2. Bump `package.json` `version` (semver: a breaking change takes a major
+   bump, and a minor keeps the promise in
+   [What a minor may do](./docs/contract.md#what-a-minor-may-do)).
 3. Prepend a `CHANGELOG.md` section summarizing every commit since the last
    tag, with a **Contract** heading when any apply.
-4. Refresh the hand-maintained README numbers so they don't drift a release
-   behind: the `$schema` example pin (to the new version) and the mutation
-   score (from the latest `pnpm mutation` run).
+4. Refresh the hand-maintained numbers so they don't drift a release
+   behind: the `$schema` example pin in `docs/configuration.md` (to the new
+   version) and the mutation score (from the latest `pnpm mutation` run).
 5. Commit as `vX.Y.Z`, tag (annotated) `vX.Y.Z`, push the commit and the tag.
 6. The tag push triggers two independent workflows, kept separate so the npm
    credential surface and the release-authoring surface never share a job:

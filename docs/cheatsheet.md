@@ -17,6 +17,7 @@ checkride target add   Declare a target (<name> --lang <pack> --root <dir>); a r
 checkride recover      Restore checkride.baseline.json from git history (--pick applies).
 checkride agent-setup  Add the "check" alias, AGENTS.md stanza + agent hooks to a repo.
 checkride hooks        Install/remove agent hooks only — never touches AGENTS.md.
+checkride gate         The stop gate as a hook command: runs the check, answers the harness; not run by hand.
 checkride protect      The edit guard as a hook command (Cursor, in a repo with no package manager); not run by hand.
 checkride triage       Triage a red gate into one root cause (what /checkride:check runs).
 checkride qa           Read the quality artifacts a previous run left.
@@ -39,7 +40,7 @@ without Node whose `mise.toml` pins checkride, run `mise exec -- checkride
 | `--all` | Run every slot, including opt-in ones. |
 | `--changed` | Affected-only mode (incremental types, changed-file tests). With `targets`, skips each target nothing changed under, and a Go workspace's build and tests narrow to the modules a change touched and the ones that depend on them. |
 | `--base <ref>` | The ref `--changed` measures from (or set `CHECKRIDE_BASE`, or `changedBase` in the config; the flag wins). Default `origin/main`, else `HEAD` with a warning. A named ref that doesn't resolve exits 2. |
-| `--config <path>` | Read this config file instead of `./checkride.config.json` (or set `CHECKRIDE_CONFIG`; the flag wins). Also on `doctor`, `fix` and `baseline`. A file outside the repo never ratchets the baseline. |
+| `--config <path>` | Read this config file instead of `./checkride.config.json` (or set `CHECKRIDE_CONFIG`; the flag wins). Also on `doctor`, `fix`, `baseline` (its `diff` included) and `recover`. A file outside the repo never ratchets the baseline. |
 | `--out <dir>` | Write the summary, raw output and digest to `<dir>` instead of `./.check` (or set `CHECKRIDE_OUT`; the flag wins). Also on `baseline`, `triage` and `qa`; `doctor` probes it. A directory outside the repo never ratchets the baseline. |
 | `--suite <name>` | Run the named suite instead of the default one (or set `CHECKRIDE_SUITE`; the flag wins): `checkride.<name>.config.json`, `checkride.<name>.baseline.json` and `.check/suites/<name>/`. It runs exactly the checks its config declares. Also on `fix`, `doctor`, `baseline`, `recover`, `gate`, `triage` and `qa`. Exits 2 with `--config`, `--defaults` or `--discover`, or when the suite has no config. See [Suites](./suites.md). |
 | `--pins <mise.toml>` | Run each tool this file's `[tools]` pins as that version, `mise exec <id>@<version>`, ahead of the repo's pins (or set `CHECKRIDE_PINS`; the flag wins). Never installs: a version mise lacks fails the check. Also on `doctor`, which reports the version mise has for each. Never ratchets the baseline. |
@@ -123,12 +124,15 @@ Record today's findings as the committed baseline, or diff it against git. See
 | `--versions` | Re-record the copy of each check's tool that ran, adding no key; a check with new keys is left for `checkride baseline`. |
 | `checkride baseline diff [<ref>]` | List the keys the working tree adds, drops or recounts against `<ref>`'s copy (default `HEAD`); `--json` for JSON. |
 | `--fail-on-added` | With `diff`: exit 1 on a key added or a count grown, the CI guard. |
+| `--config <path>` | Read this config in place of `./checkride.config.json`, on a capture and on `diff`. Exit 2 beside `--suite`. |
+| `--out <dir>` | Write the capture run's artifacts to `<dir>` in place of `./.check`. The baseline still lands at the repo root. |
+| `--suite <name>` | Capture, re-record or diff the named suite's `checkride.<name>.baseline.json`. |
 
 ## `checkride gate`, `protect`, `triage` and `qa`
 
 | Command | Does |
 | --- | --- |
-| `checkride gate` | Runs the check script as a stop gate, answering a harness's hook protocol. The generated hook scripts invoke it. |
+| `checkride gate` | Runs the check script as a stop gate, answering a harness's hook protocol (`--harness claude\|cursor`, default `claude`). `--if-dirty` skips the run when no edit happened this turn, and `--suite <name>` gates a named suite. The generated hook scripts invoke it. |
 | `checkride protect` | Decides whether an agent's edit touches a baseline or `.check/`, answering a harness's hook protocol (`--harness cursor`). Cursor's hook invokes it in a repo with no package manager; you don't run it by hand. |
 | `checkride triage [<repo>]` | Runs the gate, then reads `.check/` as a bounded report naming one root cause (`--out <dir>` for another output directory). |
 | `checkride qa [<repo>]` | Reads the quality artifacts a previous run left (`--out <dir>`). |
@@ -147,6 +151,8 @@ ordinary working-tree edit to review and commit — never a `git checkout`.
 | `--exact` | Write the picked snapshot verbatim instead of the union. Refused while the file has uncommitted changes. |
 | `--dry-run` | Preview the per-slot delta; write nothing. |
 | `--depth <n>` | Commits of file history to walk (default 25). |
+| `--suite <name>` | Recover the named suite's `checkride.<name>.baseline.json`, from that file's own history. |
+| `--config <path>` | Read this config for the targets whose files the baseline is spread over. Exit 2 beside `--suite`. |
 | `--json` | Machine listing / apply result on stdout. |
 
 ## npm-script aliases
@@ -174,6 +180,8 @@ An omitted `order` is `any`: no ordering promise, run alongside the main group.
 `--bail` runs everything sequentially and stops at the first failure (for the
 default slots, still cheapest-first). The default run is everything except the
 opt-in slots.
+
+![checkride's own pipeline as five numbered waves and one single check. The checks in a wave run together, each wave starts when the one before it has finished, the single check runs alone, and the run ends in one exit code.](./diagrams/run-waves.svg)
 
 Numbering your own waves? Use gaps — `10`, `20`, `30` — leaving room to drop a
 check between two later without shifting the others.
@@ -227,6 +235,7 @@ Every run writes here. Treat it as a stable API for agents.
 | `<slot>.json` / `<slot>.jsonl` | Raw tool JSON, or JSON lines, when the check declares that file and its stdout takes that form. |
 | `<slot>.stdout.txt` / `<slot>.stderr.txt` | Raw streams otherwise. A check refused before it ran prints why under its ✘ and keeps the full text in its `.stderr.txt`. |
 | `<target>/` | With `targets`, each target's checks write the same files under their target's directory, as `web/lint.json`. |
+| `suites/<name>/` | With `--suite <name>`, that suite's run writes the same files here, and leaves the default suite's alone. |
 | `digest.md` | `--digest` only: capped Markdown excerpt of the failing slots, each linking its raw file, and the text of the summary's `digest`. Absent on a green run. |
 
 To debug: start beneath each red ✘. A check says why it failed when it says,

@@ -11,4 +11,4 @@ export type { LibrarySource } from './libraries.js';
 export { probeSchemaLibraries } from './probe.js';
 export { schemaRulesProblem } from './rules.js';
 export { runSchemaCheck } from './run.js';
-export { schemaLibrarySource } from './source.js';
+export { schemaLibrarySource, staticLibrariesSkip } from './source.js';

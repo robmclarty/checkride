@@ -23,10 +23,14 @@
 import { parseArgs } from 'node:util';
 
 import { namedOut } from '../artifacts/index.js';
+import { dieCleanOnSignals, survivePipeClose } from '../proc.js';
 import { realEnv } from './env.js';
 import { renderTriage } from './render.js';
 import { triage } from './triage.js';
 
+// The gate run this starts is a tree of its own; a signal here reaps it.
+dieCleanOnSignals();
+survivePipeClose([process.stdout, process.stderr]);
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' } } });
 const out = namedOut(process.cwd(), values.out, process.env);
 const report = await triage(positionals[0] ?? process.cwd(), realEnv, out);

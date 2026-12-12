@@ -474,7 +474,7 @@ the exit code would let a green ✔ hide real issues. Reading the count gates al
 three analyses uniformly, and an **unrecognized report fails loudly** rather than
 passing silently.
 
-This needs **fallow ≥ 3.5** (JSON `schema_version` 7); checkride pins `3.43.1`.
+This needs **fallow ≥ 3.5** (JSON `schema_version` 7); checkride pins `3.55.0`.
 An older fallow (2.x emitted `schema_version` 4) fails the slot with an explicit
 "unsupported schema_version" message — upgrade with `pnpm up fallow`.
 
@@ -541,6 +541,15 @@ false-positive, so you can retire a bespoke link-checker script:
   error (exit 2), not a crash mid-run.
 
 Both are ignored on any slot other than `links`.
+
+A link is followed only inside the repository: the git work tree the check
+runs in, or its own directory where there is none. So a package checked from
+its own directory can link to the `LICENSE` at the top of its repo. A link
+that leads further out, by `..` or through a symlink, is reported as leading
+outside the repository, with `"outside": true` in `links.json`, whether or not
+anything is there. checkride doesn't look, so a repo's markdown can't be used
+to ask which paths exist on the machine that runs the check. A link you mean
+to keep, to a sibling checkout, say, goes in the `allowlist`.
 
 ### The `spell` slot: common typos, not unknown words
 
@@ -754,7 +763,7 @@ is there when the parser kept positions, which strict `json` doesn't.
 
 The errors are findings like a linter's. A red run lists them beneath the
 slot's line as `path:line  message  [keyword]`, `--annotate github` annotates
-them, and a [baseline](./reliability.md) keys each by its file, keyword and
+them, and a [baseline](./baseline.md) keys each by its file, keyword and
 pointer, with its `param` where it has one, and never by its message. A
 reworded pattern doesn't turn a grandfathered finding new, and a
 grandfathered missing `name` doesn't cover a missing `description`.

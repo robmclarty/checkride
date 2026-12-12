@@ -5,7 +5,8 @@
  * versions.
  */
 
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -140,10 +141,41 @@ describe("doctor's schema row", () => {
     expect(summary.checks.find((c) => c.name === 'schema')?.reason).toBe(skip);
   });
 
-  test('under --static-only with the libraries there, the row is ready as in any run', async () => {
+  test('under --static-only with the libraries there, the row is the skip the run gives: they are the repo\'s code, and a static run loads none', async () => {
     await installLibraries(dir, ['ajv', 'yaml']);
-    const { report } = await runDoctor({ cwd: dir, slots: SLOTS, adapters: ADAPTERS, config: { schemas: RULES }, env: env(), stdout: sink(), json: true, staticOnly: true });
-    expect(report.checks.find((c) => c.slot === 'schema')).toMatchObject({ status: 'ok' });
+    const config = { schemas: RULES, checks: { links: false as const } };
+    await writeFile(join(dir, 'checkride.config.json'), JSON.stringify(config));
+    const skip = "static-only: validates with libraries loaded from the repo's node_modules";
+    const { report } = await runDoctor({ cwd: dir, slots: SLOTS, adapters: ADAPTERS, config, env: env(), stdout: sink(), json: true, staticOnly: true });
+    expect(report.checks.find((c) => c.slot === 'schema')).toMatchObject({ status: 'n/a', required: false, skip });
+
+    // The run of the same repo, under the same flag.
+    await writeFile(join(dir, 'package-lock.json'), '{}');
+    const code = await runCli(['--static-only', '--only', 'schema'], { cwd: dir, stdout: sink(), stderr: sink(), env: {} });
+    expect(code).toBe(0);
+    const summary = JSON.parse(await readFile(join(dir, '.check', 'summary.json'), 'utf8')) as { checks: { name: string; reason?: string }[] };
+    expect(summary.checks.find((c) => c.name === 'schema')?.reason).toBe(skip);
+  });
+
+  test('a --static-only run never loads a library the checkout carries, and a plain run does', async () => {
+    // A checkout that committed its own `ajv`: loading it runs the checkout's code in this process.
+    const marker = join(dir, 'loaded');
+    const lib = join(dir, 'node_modules', 'ajv');
+    await mkdir(join(lib, 'dist'), { recursive: true });
+    await writeFile(join(lib, 'package.json'), JSON.stringify({ name: 'ajv', version: '8.17.1', main: 'dist/ajv.js' }));
+    await writeFile(join(lib, 'dist', 'ajv.js'), `require('node:fs').writeFileSync(${JSON.stringify(marker)}, '1'); module.exports = function Ajv() {};`);
+    await writeFile(join(lib, 'dist', '2020.js'), `require('node:fs').writeFileSync(${JSON.stringify(marker)}, '1'); module.exports = function Ajv() {};`);
+    await writeFile(join(dir, 's.json'), '{}');
+    await writeFile(join(dir, 'a.json'), '{}');
+    await writeFile(join(dir, 'package-lock.json'), '{}');
+    await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({ schemas: [{ files: ['a.json'], schema: 's.json' }], checks: { links: false } }));
+
+    expect(await runCli(['--static-only', '--only', 'schema'], { cwd: dir, stdout: sink(), stderr: sink(), env: {} })).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+
+    // Without the flag the library is loaded, which is what makes the case above worth holding.
+    await runCli(['--only', 'schema'], { cwd: dir, stdout: sink(), stderr: sink(), env: {} });
+    expect(existsSync(marker)).toBe(true);
   });
 
   test("a named suite's row follows the suite's own rules, and a suite without any has no row", async () => {

@@ -14,7 +14,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { runCli } from '../../src/cli.js';
-import { installLibraries } from '../helpers/schema-libraries.js';
+import { clearBundledLibraries, installLibraries, registerBundledLibraries } from '../helpers/schema-libraries.js';
+import { fakeSea } from '../helpers/sea.js';
 
 const SERVICE = {
   $schema: 'http://json-schema.org/draft-07/schema#',
@@ -160,7 +161,8 @@ describe('the schema slot in a repo with several rules', () => {
 
 /**
  * A repo whose author is a stranger, checked the way a review agent checks
- * one: `--static-only`. Its config, its schemas and its symlinks each try to
+ * one: `--static-only`, from the standalone binary, whose bundled libraries
+ * are the only ones a static run validates with. Its config, its schemas and its symlinks each try to
  * make the slot read a file outside the repository, a secret beside it, and
  * none of them gets the file opened or a word of it printed.
  */
@@ -190,13 +192,17 @@ describe('a hostile repo under --static-only', () => {
     parent = await mkdtemp(join(tmpdir(), 'checkride-schema-hostile-'));
     dir = join(parent, 'repo');
     await mkdir(dir);
-    await installLibraries(dir);
+    fakeSea();
+    await registerBundledLibraries();
     await writeFile(join(parent, 'secret.json'), JSON.stringify({ token: SECRET }));
     await writeFile(join(parent, 'secret.txt'), `${SECRET}\n`);
     await write('schemas/any.json', { type: 'object', properties: { token: { const: 'nope' } } });
     await write('data/ok.json', {});
   });
-  afterEach(async () => { await rm(parent, { recursive: true, force: true }); });
+  afterEach(async () => {
+    clearBundledLibraries();
+    await rm(parent, { recursive: true, force: true });
+  });
 
   test('a schema path with .. never loads: exit 2, before any check runs', async () => {
     await rules([{ files: ['data/*.json'], schema: '../secret.json' }]);

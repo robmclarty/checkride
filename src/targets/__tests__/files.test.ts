@@ -52,6 +52,19 @@ describe('globRegExp', () => {
   });
 });
 
+describe('a glob with a run of **/', () => {
+  test('matches what one **/ does, and answers at once on a deep path that misses', () => {
+    const stacked = globRegExp(`${'**/'.repeat(12)}x.json`);
+    const deep = `${'d/'.repeat(40)}y.json`;
+    const started = Date.now();
+    expect(stacked.test(deep)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(stacked.test(`${'d/'.repeat(40)}x.json`)).toBe(true);
+    expect(stacked.test('x.json')).toBe(true);
+    expect(stacked.source).toBe(globRegExp('**/x.json').source);
+  });
+});
+
 describe('the {files} argument', () => {
   test('expands to one argument per file, in place', () => {
     expect(expandFiles(['exec', 'shellcheck', '-f', 'json1', '{files}'], ['a.sh', 'b c.sh'])).toEqual([

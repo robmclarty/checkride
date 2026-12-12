@@ -15,15 +15,137 @@ the lockfile takes the release. In a `mise.toml`, change the version on the
 `mise install`. A repo on an older 0.x release reads the entries between its
 version and this one first, since a 0.x minor could break.
 
+### Changed
+
+- **The scaffold's tool pins move to current releases.** `checkride init` now
+  writes oxlint 1.97.0 and oxlint-tsgolint 7.0.2009, fallow 3.55.0, vitest and
+  `@vitest/coverage-v8` 5.1.2, cspell 10.7.0 and markdownlint-cli2 0.24.2. An
+  existing repo keeps its own pins. fallow 3.55 writes its dead-code report
+  under `schema_version` 12, which checkride reads as it read 11.
+- **A check that writes more than 128 MB is stopped.** stdout and stderr
+  together: past that the check is killed like one that timed out and recorded
+  as failed with an `output exceeded 128 MB` note. A tool that printed without
+  end used to crash checkride at about 512 MB, with no summary written and
+  the other checks left running.
+- **A check is done when its own process exits.** If something it started
+  still holds its output open, a build daemon in a session of its own, say,
+  checkride waits two seconds for the rest of the output and moves on with the
+  check's own exit code. Before, the check waited on that process and was then
+  recorded as timed out though it had passed, and with a process that never
+  exited the run never ended.
+
+### Fixed
+
+- **`checkride | head` no longer kills the run.** A reader that closed stdout
+  or stderr early made the next line written throw: the process died with
+  exit 1, wrote nothing to `.check/`, and left its checks running. The run now
+  finishes, writes its artifacts and exits by its verdict.
+- **`--json` output over 64 KiB arrives whole on a pipe.** The process exited
+  before a pipe had taken everything, so a large summary was cut off
+  mid-string and didn't parse. This covers `baseline diff --json`,
+  `doctor --json`, `triage` and `qa` as well.
+- **A closed terminal reaps the checks.** SIGHUP and SIGQUIT are forwarded as
+  SIGINT and SIGTERM were, so a closed terminal or a dropped SSH session no
+  longer leaves every check in flight running.
+- **A signal to `gate` or `triage` reaps the run it started.** A harness that
+  killed a slow stop hook left the whole inner run going.
+- **A check that throws no longer leaves the others running.** When one check
+  failed in checkride's own code, a full disk or an output directory removed
+  mid-run, the run exited 2 while the rest of its wave kept going. They are
+  stopped first.
+- **A `timeout` over 2,147,483 seconds is no cap.** It overflowed the timer
+  and killed its check a millisecond in.
+- **A baseline that changes during a run isn't written over.** The ratchet
+  wrote back the copy it read before the checks ran, so a pull, a capture or a
+  second run that changed the file in the meantime lost its changes. The run
+  now leaves the file as it is and says
+  `baseline: not ratcheted, because <file> changed while the run was going`.
+- **A green gate keeps an edit marker that was touched during its run.** An
+  edit that landed while the pipeline ran wasn't checked, and the green
+  cleared the marker that said so, so the next `--if-dirty` gate ran nothing.
+- **Two patterns that never finished.** A `schemas` or target glob with a run
+  of `**/` segments, and a markdown line of unclosed `[`, each took minutes
+  or longer in checks that run inside checkride and so have no timeout.
+- **The gate script's message survives a preflight that prints a tab.** A
+  control character in what a preflight printed made the hook's JSON body
+  invalid, so Cursor dropped a block and Claude Code a stand-down notice.
+- **Two writes of one file at once no longer collide.** They shared a temp
+  file name, and the second rename failed.
+- **A `git` call whose output outgrew its buffer says so,** where it reported
+  a timeout, and a timeout names the limit that applied.
+- `--help` lists `--summary` among the flags `fix` refuses, and `recover`
+  among the commands that take `--config`.
+
+### Security
+
+- **An `outputFile` can't lead out of the output directory.** checkride
+  deletes a check's `outputFile` before the check runs and writes it after,
+  and took the config's value as it came, so `"outputFile": "../../x"`
+  deleted and replaced a file outside the repo, under `--static-only` too. A
+  value that is absolute or has a `..` segment is now a config error, exit 2,
+  before anything runs.
+- **`--static-only` never loads the repo's copy of `ajv`.** From npm, the
+  `schema` check validates with libraries under the repo's `node_modules`,
+  and a static run loaded them when they were there. A checkout that
+  committed one, or aliased the name to another package, ran its code in the
+  reader's process. The check is now skipped under `--static-only`, with
+  `static-only: validates with libraries loaded from the repo's node_modules`
+  on the run and on `doctor`'s row. The standalone binary validates with its
+  bundled copies, so a static run from it still checks the rules.
+- **`links` follows no link out of the repository.** It tested whether a
+  link's target existed wherever the link led, so a README with
+  `[a](../../etc/passwd)` got a different answer by whether the file was
+  there, and the report said which paths exist on the machine. A link that
+  leads outside the git work tree, by `..` or through a symlink, is now a
+  finding with `"outside": true`, and nothing outside is looked at.
+- **The edit guard matches its names in any case.** On a filesystem that
+  ignores case, macOS's by default, `Checkride.Baseline.json` and
+  `.CHECK/summary.json` open the files the guard protects, and both were
+  allowed. Both forms of the guard now deny them.
+
+### Contract
+
+#### Additive
+
+- SIGHUP and SIGQUIT reap the checks in flight and end the process by that
+  signal, as SIGINT and SIGTERM do.
+- The run's line `baseline: not ratcheted, because <file> changed while the
+  run was going; the next full run prunes`.
+
+#### Not additive
+
+- Changed: an `outputFile` that is absolute, empty, or has a `.`, `..` or
+  empty segment or a backslash is exit 2 where the run started before. A
+  nested path inside the directory, `reports/lint.json`, still stands.
+- Changed: a check whose output passes 128 MB fails with exit code -1 and the
+  note above, where it ran on.
+- Changed: a check whose process exited keeps that exit code when something
+  it left behind holds its streams, where it was recorded as timed out.
+- Changed: from npm, a `--static-only` run skips the `schema` check where the
+  repo has its libraries installed, where it ran. The binary is unchanged.
+- Changed: a markdown link that resolves outside the git work tree fails
+  `links` where it passed while the target existed. A link to keep goes in
+  the check's `allowlist`. `links.json` gains an optional `outside` on such
+  an entry.
+- Changed: the edit guard denies a baseline's or `.check/`'s name in another
+  case, a suite's included (`checkride.Evals.baseline.json`), where it allowed
+  them.
+
 ### Internal
 
+- This repo's modules sit in six declared layers, as boundary zones in
+  `fallow.toml` that the `dead` check holds, and `docs/deep-modules.md` shows
+  how to do the same.
+- A `keyframes.md` records the project's intent, and an `intent` check runs
+  `keyframes check` on it.
+- cspell skips test files and the code spans of markdown here.
 - The dev tools move to their current releases: vitest and its coverage
-  provider to 5.1.2, oxlint to 1.96.0 with oxlint-tsgolint 7.0.2009, fallow to
-  3.54.0, cspell to 10.7.0 and markdownlint-cli2 to 0.24.2. None of them ships.
-- The docs drop the last of the exact-pin install wording: `docs/polyglot.md`
-  and the existing-repo example install without `-E`, `docs/why.md` says the
-  lockfile or `mise.toml` holds the exact version, and `docs/distribution.md`
-  no longer lists a release with binaries as not yet shipped.
+  provider to 5.1.2, oxlint to 1.97.0 with oxlint-tsgolint 7.0.2009, fallow to
+  3.55.0, cspell to 10.7.0 and markdownlint-cli2 to 0.24.2. None of them ships.
+- A test holds the package to no runtime dependencies.
+- The docs and the site catch up with 0.20.0 to 0.25.0: the install commands
+  and pin policy, slot and parser counts, suites, local targets, the `gate`
+  config key, and three new diagrams under `docs/diagrams/`.
 
 ## [0.25.0] - 2026-11-21
 

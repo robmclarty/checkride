@@ -1,0 +1,124 @@
+/**
+ * The limits on one spawned check that a hostile or merely unlucky tool
+ * tests: a process it leaves behind that holds its output streams, output
+ * without end, a timeout too large for a timer, and a sibling still running
+ * when another check throws.
+ */
+
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+
+import type { Adapter } from '../../adapters.js';
+import type { CheckRunner, Out } from '../index.js';
+import { runChecks } from '../index.js';
+import { defaultRunner, OUTPUT_CAP_CHARS, spawnCheck } from '../spawn.js';
+
+/** True while `pid` names a live process. A pid that isn't positive fails the test: 0 names this process's own group. */
+function isAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) throw new Error(`no pid to probe: read ${pid}`);
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Read the pid a script wrote, once it has written it. */
+async function pidFrom(file: string): Promise<number> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    // oxlint-disable-next-line no-await-in-loop -- poll loop awaiting a pid file the spawned script writes.
+    const text = await readFile(file, 'utf8').catch(() => '');
+    if (text !== '') return Number(text);
+    if (Date.now() > deadline) throw new Error(`no pid in ${file}`);
+    // oxlint-disable-next-line no-await-in-loop -- the same poll.
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+const quiet: Out = { write: () => true };
+
+/** A custom check named `name` that runs `node` with `args`. */
+const adapter = (name: string, args: string[]): Adapter => ({ name, slot: name, description: name, detect: [], command: 'node', args, outputFile: null, devDeps: {} });
+
+describe('one spawned check, at its limits', () => {
+  let dir: string;
+  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-spawn-limits-')); });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  test('a check that exits cleanly passes, though a process it left behind still holds its output', async () => {
+    // A build daemon in a session of its own: no group signal reaches it, and
+    // it inherited the check's stdout and stderr. `close` waits on it; the
+    // check doesn't.
+    const pidFile = join(dir, 'daemon.pid');
+    await writeFile(
+      join(dir, 'leave.js'),
+      [
+        "const { spawn } = require('node:child_process');",
+        `const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] });`,
+        `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));`,
+        'child.unref();',
+        "console.log('done');",
+      ].join('\n'),
+    );
+    const started = Date.now();
+    const outcome = await spawnCheck('node', [join(dir, 'leave.js')], dir, 20);
+    const elapsed = Date.now() - started;
+    const daemon = await pidFrom(pidFile);
+    try {
+      expect(outcome).toMatchObject({ ok: true, exit_code: 0 });
+      expect(outcome.stdout).toContain('done');
+      expect(outcome.stderr).not.toContain('timed out');
+      // Well short of the 20s timeout and the daemon's 30s: the exit, then the drain grace.
+      expect(elapsed).toBeLessThan(10_000);
+    } finally {
+      if (isAlive(daemon)) process.kill(daemon, 'SIGKILL');
+    }
+  }, 30_000);
+
+  test('a check that writes past the output cap is stopped and failed, with a note saying why', async () => {
+    await writeFile(join(dir, 'flood.js'), "const line = 'x'.repeat(1024) + '\\n'; setInterval(() => { for (let i = 0; i < 64; i++) process.stdout.write(line); }, 1);");
+    const started = Date.now();
+    const outcome = await spawnCheck('node', [join(dir, 'flood.js')], dir, 60, {}, 256 * 1024);
+    expect(outcome.ok).toBe(false);
+    expect(outcome.exit_code).toBe(-1);
+    expect(outcome.stderr).toContain('output exceeded 262144 characters; the check was stopped');
+    // What was kept stops near the cap: a chunk past it at most, never the flood.
+    expect(outcome.stdout.length).toBeLessThan(4 * 1024 * 1024);
+    expect(Date.now() - started).toBeLessThan(30_000);
+  }, 60_000);
+
+  test('the default cap is far below the length at which a string throws', () => {
+    expect(OUTPUT_CAP_CHARS).toBe(128 * 1024 * 1024);
+    expect(OUTPUT_CAP_CHARS * 2).toBeLessThan(2 ** 29);
+  });
+
+  test('a timeout too large for a timer is no cap, not a kill a millisecond in', async () => {
+    const outcome = await spawnCheck('node', ['-e', "setTimeout(() => { console.log('late'); }, 300)"], dir, 2_147_484);
+    expect(outcome).toMatchObject({ ok: true, exit_code: 0 });
+    expect(outcome.stdout).toContain('late');
+  }, 20_000);
+
+  test('when one check throws, the run rejects and a sibling still running is reaped', async () => {
+    const pidFile = join(dir, 'slow.pid');
+    await writeFile(join(dir, 'slow.js'), `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
+    const slow = adapter('slow', [join(dir, 'slow.js')]);
+    const bad = adapter('bad', []);
+    const runner: CheckRunner = async (resolved, ctx) => {
+      if (resolved.slot !== 'bad') return defaultRunner(resolved, ctx);
+      await pidFrom(pidFile); // the sibling is running before this one fails
+      throw new Error('no space left on device');
+    };
+    await expect(
+      runChecks({ cwd: dir, slots: [{ name: 'slow' }, { name: 'bad' }], adapters: [slow, bad], config: null, concurrency: 2, json: true, runner, stdout: quiet, stderr: quiet }),
+    ).rejects.toThrow('no space left on device');
+    const pid = Number(await readFile(pidFile, 'utf8'));
+    const alive = isAlive(pid);
+    if (alive) process.kill(pid, 'SIGKILL'); // never leak the orphan if this regresses
+    expect(alive).toBe(false);
+  }, 30_000);
+});

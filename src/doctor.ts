@@ -46,7 +46,7 @@ import { AGENTS_IMPORT, CLAUDE_FILES, hasStanza, loadsStanza } from './claude-md
 import type { CheckOrigin, CheckrideConfig, ResolvedCheck } from './config.js';
 import { declaringFiles, resolveChecks, tsTargets } from './config.js';
 import type { LibrarySource } from './schema/index.js';
-import { probeSchemaLibraries, schemaLibrarySource } from './schema/index.js';
+import { probeSchemaLibraries, schemaLibrarySource, staticLibrariesSkip } from './schema/index.js';
 import type { Suite } from './suite.js';
 import { listSuites, suiteCommand } from './suite.js';
 import { realGit } from './git.js';
@@ -819,8 +819,9 @@ async function probeTool(adapter: Adapter, at: ProbeAt, env: DoctorEnv, launch: 
 /**
  * The `schema` built-in's probe, the one built-in that needs something
  * installed: the libraries its rules need, as a run from `at` would find
- * them, with the skip a `--static-only` run gives where one is missing, in
- * that run's own words. `null` for any other adapter.
+ * them, with the skip a `--static-only` run gives, in that run's own words:
+ * for a library that is missing, and for ones that are there but the repo's
+ * own, which a static run doesn't load. `null` for any other adapter.
  */
 type LibraryProbe = { probe: ToolProbe; skip: string | null };
 
@@ -828,7 +829,7 @@ function libraryProbe(adapter: Adapter, at: ProbeAt, env: DoctorEnv): LibraryPro
   if (adapter.builtin !== SCHEMA_SLOT) return null;
   const source = (env.schemaLibraries ?? schemaLibrarySource)(at.repo);
   const { refusal, ...row } = probeSchemaLibraries(adapter.options?.schema?.rules ?? [], at, source);
-  if (refusal === null) return { probe: { ...row, hint: null }, skip: null };
+  if (refusal === null) return { probe: { ...row, hint: null }, skip: staticLibrariesSkip(source) };
   return { probe: { ...row, hint: `${refusalDetail(refusal)}.` }, skip: installSkip(refusal) };
 }
 

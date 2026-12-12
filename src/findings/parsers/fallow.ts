@@ -29,14 +29,15 @@ import type { KeyedFinding, Parser } from '../types.js';
  * that leave the fields below untouched. 2.104.0 and 3.0.0 through 3.9.1
  * emitted 7 for all three kinds; 3.22.0 emitted 11 for health and 9 for
  * dead-code and dupes; 3.31.0 emitted 11 for health, 9 for dead-code and 10
- * for dupes; and 3.43.1 emits 13 for health, 11 for dead-code and 10 for
- * dupes. Every field these parsers read (`findings[].path`/`.name`,
+ * for dupes; 3.43.1 emitted 13 for health, 11 for dead-code and 10 for
+ * dupes; and 3.55.0 emits 13 for health, 12 for dead-code and 10 for dupes.
+ * Every field these parsers read (`findings[].path`/`.name`,
  * `summary.total_issues`, `clone_groups[].fingerprint`) is unchanged across
- * that span — re-verified against 3.43.1 output carrying a real finding of
+ * that span — re-verified against 3.55.0 output carrying a real finding of
  * each kind, since a shape drift here would read as zero findings and pass.
  * The fields a boundary import and a package cycle key on (`from_path` and
  * `to_path`, `package_roots`) are checked against 3.31.0, and the boundary
- * import's against 3.43.1 as well; a release
+ * import's against 3.43.1 and 3.55.0 as well; a release
  * whose entries lack them reads as findings the keys miss, which keeps a
  * baseline from masking the check, never as a pass. Earlier 2.x releases
  * emitted 3 (2.0.0) or 4 (2.60.0), with an incompatible layout. A report below this floor — or one whose kind/shape we can't read —

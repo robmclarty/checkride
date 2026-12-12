@@ -37,6 +37,7 @@ import type { AnnotateFormat, Out, RunFlags, StepSummaryOption } from './orchest
 import { loadPinsFile, PINS_ENV } from './launch/index.js';
 import { ANNOTATE_ENV, annotateFormat, killLiveChecks, runChecks, runFix, STEP_SUMMARY_FILE_ENV, stepSummaryFormat, SUMMARY_ENV } from './orchestrator/index.js';
 import { qaExtract, renderQa } from './qa/index.js';
+import { dieCleanOnSignals, exitWhenFlushed, survivePipeClose } from './proc.js';
 import { runRecover } from './recover.js';
 import { readResource } from './resources.js';
 import type { Suite } from './suite.js';
@@ -166,7 +167,7 @@ Commands:
   fix              Run every active adapter's fix command. Takes --only, --skip,
                    --include, --all, --concurrency, --config and --suite; refuses
                    --static-only, --discover, --base, --out, --defaults,
-                   --pins and --annotate (exit 2).
+                   --pins, --annotate and --summary (exit 2).
   baseline         Record current diagnostics as a committed baseline.
                    --only/--skip <a,b> capture just the checks they select and
                    keep every other check's entry. \`baseline --versions\`
@@ -238,7 +239,8 @@ Run options:
                    writes nothing; neither changes the exit code. github is
                    the only value, and any other is exit 2. Run only.
   --config <path>  Read this config file instead of ./checkride.config.json
-                   (also on doctor, fix and baseline; or set CHECKRIDE_CONFIG).
+                   (also on doctor, fix, baseline and recover; or set
+                   CHECKRIDE_CONFIG).
                    A file outside the repo never ratchets the baseline.
   --out <dir>      Write the summary, raw output and digest to <dir> instead of
                    ./.check (or set CHECKRIDE_OUT; also on baseline, triage and
@@ -1457,41 +1459,15 @@ function isEntryPoint(): boolean {
   }
 }
 
-/**
- * Die clean on Ctrl-C. Checks run in their own detached process groups (so the
- * timeout kill can reap grandchildren — see `spawnCheck`), which also means a
- * terminal's SIGINT never reaches them: without forwarding, an interrupted run
- * leaves every in-flight check tree running as orphans. Each handler reaps the
- * live registry (SIGTERM per group, SIGKILL after the grace —
- * `killLiveChecks`), then removes both handlers and re-raises, so the process
- * still dies by the signal's default disposition and the shell sees the
- * conventional 130/143 — the 0/1/2 exit contract never learns about signals.
- * `once`, so a second Ctrl-C during the grace window kills immediately instead
- * of queueing another cleanup. Installed only on the entry-point path: an
- * importing test must not have its process signals rewired.
- */
-function installSignalForwarding(): void {
-  const handlers = new Map<NodeJS.Signals, () => void>();
-  const forward = (signal: NodeJS.Signals): void => {
-    void killLiveChecks().finally(() => {
-      for (const [sig, handler] of handlers) process.removeListener(sig, handler);
-      process.kill(process.pid, signal);
-    });
-  };
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    const handler = (): void => { forward(signal); };
-    handlers.set(signal, handler);
-    process.once(signal, handler);
-  }
-}
-
 if (isEntryPoint()) {
-  installSignalForwarding();
+  // Reap through `killLiveChecks`, which also latches the run so no new check starts while it dies.
+  dieCleanOnSignals(killLiveChecks);
+  survivePipeClose([process.stdout, process.stderr]);
   const code = await runCli(process.argv.slice(2), {
     cwd: process.cwd(),
     stdout: process.stdout,
     stderr: process.stderr,
     env: process.env,
   });
-  process.exit(code);
+  await exitWhenFlushed(code, [process.stdout, process.stderr]);
 }

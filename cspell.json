@@ -4,7 +4,6 @@
   "unknownWords": "report-common-typos",
   "files": [
     "src/**/*.ts",
-    "test/**/*.ts",
     "site/**/*.html",
     "**/*.md"
   ],
@@ -16,12 +15,22 @@
     "package.json",
     "plans/**",
     "research/**",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "**/__tests__/**"
   ],
   "ignoreRegExpList": [
     "/v1[0-9a-f]{16}/g",
     "/data:image\\/svg\\+xml[^\"]*/g",
     "/data-site=\"[A-Z]+\"/g"
   ],
-  "words": []
+  "words": [],
+  "overrides": [
+    {
+      "filename": "**/*.md",
+      "ignoreRegExpList": [
+        "/^\\s*(`{3,}|~{3,})[\\s\\S]*?^\\s*\\1/gm",
+        "/`[^`\\n]+`/g"
+      ]
+    }
+  ]
 }

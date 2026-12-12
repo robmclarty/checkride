@@ -145,7 +145,12 @@ export type ShardRead = { file: string; baseline: Baseline | null; state: Baseli
  * the root file's; `files`, each file's own read, the root file first; and
  * `map`, the map they were read by.
  */
-export type ShardsRead = BaselineRead & { map: ShardMap; files: readonly ShardRead[] };
+export type ShardsRead = BaselineRead & {
+  map: ShardMap;
+  files: readonly ShardRead[];
+  /** Set on a baseline handed to a run in place of the files, which no file on disk answers for. */
+  injected?: true;
+};
 
 /** The file at a target's root, read where it really is, or not at all when that is outside the repository. */
 function readShard(cwd: string, contain: Root, file: string, form: 'current' | 'as-written'): ShardRead {
@@ -215,7 +220,27 @@ export function readShards(cwd: string, map: ShardMap, form: 'current' | 'as-wri
  */
 export function shardsOfOne(file: string, baseline: Baseline | null): ShardsRead {
   const state = baseline === null ? 'absent' : 'ok';
-  return { baseline, state, map: { root: file, shards: [] }, files: [{ file, baseline, state }] };
+  return { baseline, state, map: { root: file, shards: [] }, files: [{ file, baseline, state }], injected: true };
+}
+
+/** Whether two reads of one baseline file hold the same thing. */
+function sameShard(a: ShardRead, b: ShardRead | undefined): boolean {
+  if (b === undefined || a.state !== b.state) return false;
+  if (a.baseline === null || b.baseline === null) return a.baseline === b.baseline;
+  return baselinesEqual(a.baseline, b.baseline);
+}
+
+/**
+ * The baseline files that no longer hold what `read` found in them: a pull, a
+ * branch switch, a capture or another run changed them since. A writer that
+ * worked from `read` would write its older copy over that change, so it asks
+ * here first. A baseline handed to the run in place of the files has no file
+ * to compare, and nothing has moved.
+ */
+export function movedShards(cwd: string, read: ShardsRead): string[] {
+  if (read.injected === true) return [];
+  const now = readShards(cwd, read.map);
+  return read.files.filter((was) => !sameShard(was, now.files.find((file) => file.file === was.file))).map((was) => was.file);
 }
 
 /** One file a writer changes: what it holds from now on, or `null` for a file to remove. */

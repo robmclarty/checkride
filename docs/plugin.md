@@ -4,7 +4,7 @@ checkride ships a [Claude Code](https://claude.com/claude-code) plugin from the
 package root: two skills — `/checkride:check` and `/checkride:qa` — and the two
 readers behind them. It is **bundled**, not published separately: same npm
 package, same version number, one install. The readers parse
-`.check/summary.json` against a pre-1.0 contract, and shipping them beside the
+`.check/summary.json` against the contract of the release they ship in, and shipping them beside the
 engine is what keeps a reader and the format it reads from drifting apart.
 
 The plugin **runs nothing new**. No extra CLI command, no new flag, no config
@@ -22,7 +22,7 @@ AGENTS.md, and it works. It is also wrong in two directions at once.
 and `test.json` nearly 3 MB. Opening one spends the context you need for the fix.
 
 **It is credulous.** Every run overwrites `summary.json`, so an `ok: true` on
-disk may describe three of twenty-one slots from fourteen minutes ago, and the
+disk may describe three of twenty-two slots from fourteen minutes ago, and the
 other artifacts beside it may belong to some other run entirely. Nothing in the
 schema says so — the summary is an *index*, not evidence.
 

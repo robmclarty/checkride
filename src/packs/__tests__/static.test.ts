@@ -6,7 +6,6 @@
  * tflint's rules are held against what tflint 0.64.0 was seen to run.
  */
 
-// cspell:ignore mport
 
 import { describe, expect, test } from 'vitest';
 

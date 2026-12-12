@@ -189,7 +189,7 @@ Additive fields to date: per-check `baselined` (0.2.0), top-level `checks_run`
 failed check, top-level `run`, `git` and `targets` (0.15.0), per-check
 `baseline_captured_with` and `toolchain_version` (0.16.0), per-check
 `new_count` and `new`, with `reason` on a check that reached no verdict
-(0.17.0), and top-level `digest` (0.19.0).
+(0.17.0), top-level `digest` (0.19.0), and top-level `suite` (0.21.0).
 
 The tables below name every field the schema allows, each with the rule for
 when it's present. A field whose rule isn't "always" is left out otherwise,
@@ -467,6 +467,12 @@ line, every one of which parses as JSON on its own. A check that declares no
 `outputFile`, a custom check included, keeps its stdout in
 `<name>.stdout.txt` whatever it prints. JSON lines are a capture format, not
 a normalization: the file holds the same bytes the tool printed.
+
+An `outputFile` names a file inside the check's own artifact directory,
+`report.json` or `reports/lint.json`. checkride deletes that file before the
+check runs and writes it after, so a value that leads out of the directory,
+an absolute path or one with a `..` segment, is a config error and exit 2
+before anything runs.
 
 The one thing dropped is output that is not the tool's. A launcher can print to
 stdout before the tool does — pnpm narrates its dependency check there ahead of
@@ -1287,7 +1293,12 @@ one at another major, gives the reason
 ``the `schema` slot needs `yaml`, which is not installed in this project: run `pnpm add -D yaml@^2` ``,
 with the install command of the repo's package manager, and under
 `--static-only` skips the check as any tool that needs the install does, with
-the same reason on `doctor --static-only`'s row. A Yarn Plug'n'Play install
+the same reason on `doctor --static-only`'s row. Installed or not, the npm
+package never loads them under `--static-only`: a library under the repo's
+`node_modules` is the repo's code, so the check is skipped with
+`static-only: validates with libraries loaded from the repo's node_modules`,
+on the run and on `doctor`'s row alike. The standalone binary validates with
+its bundled copies, so there a static run checks the rules. A Yarn Plug'n'Play install
 writes no `node_modules`, so there the reason names no install command:
 ``the `schema` slot reads `ajv` from node_modules, which Yarn Plug'n'Play doesn't write: run the standalone checkride binary, which bundles it, or set `nodeLinker: node-modules` in .yarnrc.yml``.
 The standalone binary bundles all three and reads no copy from the repo, and
@@ -2400,18 +2411,36 @@ technically importable.
   the cap protects, and only a per-check `timeout` caps it.
 - A timed-out check is killed (SIGTERM, then SIGKILL after a short grace) and
   recorded as **failed** with a `timed out after <n>s` note — red, never
-  vacuous, never hung.
+  vacuous, never hung. A `timeout` larger than a timer holds, about 24 days,
+  is no cap.
+- A check that writes more than 128 MB, both streams together, is killed the
+  same way and recorded as failed with an `output exceeded 128 MB` note.
+- A check is done when its own process exits. Output still arriving is read
+  for two seconds more, and a process the check left behind that holds its
+  streams open neither delays the run past that nor changes the check's
+  verdict.
+- SIGINT, SIGTERM, SIGHUP and SIGQUIT each reap every check in flight, and the
+  run a `gate` or `triage` started, before the process dies by that signal
+  (128 + n to a shell). A reader that closes stdout or stderr early, as
+  `checkride | head` does, doesn't end the run: it finishes, writes its
+  artifacts and exits by its verdict.
 - An interrupted run (SIGKILL, power loss) never tears an artifact (see
   crash-consistency above) and never prunes the baseline — the ratchet only
   runs on a fully observed run. Within one, a check that timed out, was
   refused, or failed with nothing its parser could read observes nothing, so
   it prunes none of its keys either, and neither does a check that ran another
   copy of its tool than its keys were captured with
-  ([`checkride.baseline.json`](#checkridebaselinejson)).
+  ([`checkride.baseline.json`](#checkridebaselinejson)). A baseline file that
+  changed while the run was going, by a pull, a capture or another run, is
+  left as it is: the run says it didn't ratchet, and the next full run prunes.
 
 These promises live with their machinery rather than in `test/contract/`: the
 timeout kill and grandchild reaping in
 [`src/orchestrator/__tests__/orchestrator.test.ts`](../src/orchestrator/__tests__/orchestrator.test.ts),
+the output cap and the wait on a check's streams in
+[`src/orchestrator/__tests__/spawn-limits.test.ts`](../src/orchestrator/__tests__/spawn-limits.test.ts),
+the signals and the closed pipe in
+[`test/e2e/interrupt.e2e.test.ts`](../test/e2e/interrupt.e2e.test.ts),
 crash consistency in
 [`src/__tests__/atomic.test.ts`](../src/__tests__/atomic.test.ts), and the
 ratchet's preserve-the-unobserved rule in

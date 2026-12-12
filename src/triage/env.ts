@@ -13,7 +13,7 @@
 
 import { spawn } from 'node:child_process';
 
-import { killGroupEscalating } from '../proc.js';
+import { KILL_GRACE_SECONDS, killGroupEscalating, trackGroup } from '../proc.js';
 
 /**
  * A finished (or failed) child process. `code` is `null` when the process died
@@ -60,6 +60,9 @@ const DEFAULT_GATE_TIMEOUT_MS = 20 * 60 * 1000;
  */
 const MAX_CAPTURE_CHARS = 256 * 1024;
 
+/** How long the streams may stay open after the command itself has exited. */
+const DRAIN_GRACE_MS = 2000;
+
 function appendCapped(buffer: string, chunk: string): string {
   const next = buffer + chunk;
   return next.length > MAX_CAPTURE_CHARS ? next.slice(next.length - MAX_CAPTURE_CHARS) : next;
@@ -88,10 +91,13 @@ export function spawnCapture(
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, ...opts.env, FORCE_COLOR: '0', NO_COLOR: '1' },
     });
+    // Tracked, so a signal to the reader reaps the run it started (`../proc.ts`).
+    const untrack = trackGroup(proc.pid);
     let stdout = '';
     let stderr = '';
     let settled = false;
     let escalation: ReturnType<typeof setTimeout> | null = null;
+    let drain: ReturnType<typeof setTimeout> | null = null;
     const timer = setTimeout(() => { escalation = killGroupEscalating(proc.pid); }, opts.timeoutMs);
     const settle = (outcome: SpawnOutcome): void => {
       if (settled) return;
@@ -99,6 +105,8 @@ export function spawnCapture(
       clearTimeout(timer);
       // A pending SIGKILL timer would hold the event loop open past the run.
       if (escalation !== null) clearTimeout(escalation);
+      if (drain !== null) clearTimeout(drain);
+      untrack();
       resolve(outcome);
     };
     // Decoded string streams: the internal StringDecoder holds a partial
@@ -109,6 +117,18 @@ export function spawnCapture(
     proc.stdout.on('data', (chunk: string) => { stdout = appendCapped(stdout, chunk); });
     proc.stderr.on('data', (chunk: string) => { stderr = appendCapped(stderr, chunk); });
     proc.on('error', (err) => { settle({ code: null, signal: null, stdout, stderr, error: err.message }); });
+    // The command is done when it exits. `close` normally follows at once; a
+    // process it left behind that holds the streams gets a grace and no more.
+    // A group already being killed keeps its SIGKILL and waits that out too.
+    proc.on('exit', (code, signal) => {
+      const killing = escalation !== null;
+      if (!killing) clearTimeout(timer);
+      drain = setTimeout(() => {
+        proc.stdout.destroy();
+        proc.stderr.destroy();
+        settle({ code, signal, stdout, stderr, error: null });
+      }, killing ? KILL_GRACE_SECONDS * 1000 + DRAIN_GRACE_MS : DRAIN_GRACE_MS);
+    });
     proc.on('close', (code, signal) => { settle({ code, signal, stdout, stderr, error: null }); });
   });
 }

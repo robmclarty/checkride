@@ -51,11 +51,11 @@ them with tests, so a promise can't drift without the build going red:
   importable from `checkride` is semver-bound; everything else is internal by
   definition, even if it's technically reachable.
 
-The payoff of writing this down is a credible path to 1.0. The version number
-is itself a trust signal — an engineering manager reads "0.x" as "may break
-under me." checkride reaches 1.0 not by adding features but by letting the
-contract survive contact with real consumers across a few releases, then
-declaring what already held.
+The payoff of writing this down is a 1.0 that means something. The version
+number is itself a trust signal — an engineering manager reads "0.x" as "may
+break under me." checkride's 1.0.0 adds no feature: the contract survived
+contact with real consumers across the last 0.x releases, and 1.0.0 declares
+what already held.
 
 ### Pinning
 

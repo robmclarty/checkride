@@ -60,6 +60,7 @@ import {
   markerAt,
   presetProblem,
   show,
+  outputFileProblem,
   skipExitCodeProblem,
   unreadWarnings,
 } from './targets/index.js';
@@ -591,12 +592,13 @@ function readOptIn(entry: { optIn?: unknown }, context: string): boolean | undef
 }
 
 /**
- * Read (and validate) a custom check's `skipExitCode`. Returns `undefined` when
+ * Read (and validate) a custom check's `skipExitCode`, and validate its
+ * `outputFile` beside it, since both are read as the check resolves. Returns `undefined` when
  * absent; throws the friendly error on anything but an integer from 1 to 255
  * (see `skipExitCodeProblem`). `context` names the offending check.
  */
 function readSkipExitCode(entry: CustomCheck, context: string): number | undefined {
-  const problem = skipExitCodeProblem(entry, context);
+  const problem = skipExitCodeProblem(entry, context) ?? outputFileProblem(entry, context);
   if (problem !== null) invalidConfig(problem);
   return entry.skipExitCode;
 }
@@ -2021,6 +2023,8 @@ function resolveObjectEntry(
   explicit: boolean,
 ): ResolvedCheck | null {
   checkNote(entry, slot.name);
+  const escapes = outputFileProblem(entry, slot.name);
+  if (escapes !== null) invalidConfig(escapes);
   if ('use' in entry) {
     const problem = skipExitCodeProblem(entry, slot.name);
     if (problem !== null) invalidConfig(problem);

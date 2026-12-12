@@ -221,6 +221,16 @@ describe('generated scripts', () => {
     expect(said).toBe('a quoted C:path next');
   });
 
+  /** A raw control character in a JSON string is a parse error, so the whole body is lost with it. */
+  test('a preflight’s tabs fold to spaces and its other control characters go, so the JSON body still parses', () => {
+    const script = gateScript('pnpm', { harness: 'cursor', preflight: 'scripts/pre.sh' });
+    const say = /^say\(\) \{\n.*\n\}$/m.exec(script)?.[0] ?? '';
+    const printed = 'toolchain missing:\tnode 22\r\nsee \u001B[31mred\u001B[0m \u0007\u007F';
+    const said = execFileSync('sh', ['-c', `${say}\nsay "$1"`, 'sh', printed], { encoding: 'utf8' });
+    expect(said).toBe('toolchain missing: node 22 see [31mred[0m ');
+    expect(JSON.parse(`{"followup_message":"${said}"}`)).toEqual({ followup_message: said });
+  });
+
   /** A bare name would resolve against PATH, which is never what a repo path means. */
   test('a preflight with no directory is anchored to the repo root', () => {
     expect(gateScript('pnpm', { harness: 'claude', preflight: 'pre.sh' })).toContain("'./pre.sh'");
@@ -1574,8 +1584,9 @@ describe('protect script behavior (live)', () => {
         shellCall('rm checkride.evals.baseline.json', dir),
         // A suite's config is the repo's to edit, as the default suite's is.
         call({ file_path: join(dir, 'checkride.evals.config.json') }),
-        // Not a suite's name, so not a baseline checkride reads.
+        // A suite's baseline in another case, which a filesystem that ignores case opens as the same file.
         call({ file_path: join(dir, 'checkride.Evals.baseline.json') }),
+        // Not a suite's name, so not a baseline checkride reads.
         call({ file_path: join(dir, 'checkride.a.b.baseline.json') }),
         shellCall('cat checkride.evals.baseline.json', dir),
         // A local target's file for the suite, at its own root.
@@ -1584,7 +1595,7 @@ describe('protect script behavior (live)', () => {
         // A suite's config at a target's root is that team's to edit.
         call({ file_path: join(dir, 'web', 'checkride.evals.config.json') }),
       ]),
-    ).toEqual([true, true, true, true, true, false, false, false, false, true, true, false]);
+    ).toEqual([true, true, true, true, true, false, true, false, false, true, true, false]);
   }, 30000);
 
   test('fails open on input it cannot read', async () => {

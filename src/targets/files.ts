@@ -128,7 +128,12 @@ function starPiece(glob: string, at: number): Piece {
   if (glob.charAt(at + 1) !== '*') return { source: '[^/]*', next: at + 1 };
   const segment = (at === 0 || glob.charAt(at - 1) === '/') && (at + 2 === glob.length || glob.charAt(at + 2) === '/');
   if (!segment) return { source: '[^/]*', next: at + 2 };
-  return glob.charAt(at + 2) === '/' ? { source: '(?:[^/]*/)*', next: at + 3 } : { source: '.*', next: at + 2 };
+  if (glob.charAt(at + 2) !== '/') return { source: '.*', next: at + 2 };
+  // A run of `**/` matches what one does. Each one translated on its own would
+  // stack a group the regex backtracks through, and a dozen of them never finish.
+  let next = at + 3;
+  while (glob.startsWith('**/', next)) next += 3;
+  return { source: '(?:[^/]*/)*', next };
 }
 
 /** The glob piece at `at`: a wildcard, a brace group, or one literal character. */
