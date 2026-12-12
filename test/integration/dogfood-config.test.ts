@@ -90,6 +90,7 @@ describe("this repo's checkride.config.json", () => {
     'test/fixtures/', // frozen test subjects, such as the invariance golden's 0.13 polyglot example
     'CHANGELOG.md', // generated from commits at release (cspell skips it too)
     'CLAUDE.md', // a pointer at AGENTS.md, not standalone prose
+    'keyframes.md', // the plan agents work from, in its own item format; the `intent` check holds it against the repo
   ];
 
   /** The file sits under one of the configured prose paths. */
