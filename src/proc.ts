@@ -115,6 +115,13 @@ export function signalLiveGroups(signal: NodeJS.Signals): void {
 const FATAL_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const;
 
 /**
+ * How long after the first fatal signal a repeat counts as the same stop. A
+ * forwarded copy lands within milliseconds; a person pressing Ctrl-C again
+ * takes longer than this.
+ */
+const REPEAT_GRACE_MS = 500;
+
+/**
  * Die clean on a signal. Every spawned tree runs in its own detached group, so
  * the timeout kill can reach grandchildren, which also means a terminal's
  * SIGINT, or the SIGHUP of a closed terminal or a dropped SSH session, never
@@ -122,8 +129,16 @@ const FATAL_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const;
  * flight running as orphans. Each handler runs `reap`, then removes the
  * handlers and re-raises, so the process still dies by the signal's default
  * disposition and the shell sees the conventional 128 + n; the 0/1/2 exit
- * contract never learns about signals. `once`, so a second Ctrl-C during the
- * grace kills at once without queueing another cleanup.
+ * contract never learns about signals.
+ *
+ * The handlers stay installed while `reap` runs. Without one, a second signal
+ * meets the default disposition and kills the process mid-reap, which leaves
+ * every tree in flight orphaned. That second signal is routine: a package
+ * manager that runs its script in its own process group and also passes
+ * signals on (pnpm 11.17 does) delivers one stop twice. A repeat inside
+ * {@link REPEAT_GRACE_MS} is that same stop, and the reap under way answers
+ * it. A later one is an impatient second Ctrl-C: it kills at once, but
+ * SIGKILLs every group in flight first, so nothing is left running.
  *
  * The `exit` listener covers every other way out, an uncaught exception
  * included: it signals whatever is still in flight, which on an ordinary exit
@@ -132,16 +147,25 @@ const FATAL_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const;
  */
 export function dieCleanOnSignals(reap: () => Promise<void> = killLiveGroups): void {
   const handlers = new Map<NodeJS.Signals, () => void>();
-  const forward = (signal: NodeJS.Signals): void => {
-    void reap().finally(() => {
-      for (const [sig, handler] of handlers) process.removeListener(sig, handler);
-      process.kill(process.pid, signal);
-    });
+  let stoppingSince: number | null = null;
+  const die = (signal: NodeJS.Signals): void => {
+    for (const [sig, handler] of handlers) process.removeListener(sig, handler);
+    process.kill(process.pid, signal);
+  };
+  const onSignal = (signal: NodeJS.Signals): void => {
+    if (stoppingSince === null) {
+      stoppingSince = Date.now();
+      void reap().finally(() => { die(signal); });
+      return;
+    }
+    if (Date.now() - stoppingSince < REPEAT_GRACE_MS) return;
+    signalLiveGroups('SIGKILL');
+    die(signal);
   };
   for (const signal of FATAL_SIGNALS) {
-    const handler = (): void => { forward(signal); };
+    const handler = (): void => { onSignal(signal); };
     handlers.set(signal, handler);
-    process.once(signal, handler);
+    process.on(signal, handler);
   }
   process.on('exit', () => { signalLiveGroups('SIGTERM'); });
 }

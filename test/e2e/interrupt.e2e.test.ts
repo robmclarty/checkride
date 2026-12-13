@@ -188,6 +188,59 @@ describe('signal forwarding (SIGINT, SIGTERM, SIGHUP, SIGQUIT)', () => {
   }
 });
 
+/** After the run is gone, its check must be too: wait for a SIGKILL to land, then probe. */
+async function expectReaped(checkPid: number): Promise<void> {
+  await new Promise((r) => setTimeout(r, 300));
+  const alive = isAlive(checkPid);
+  if (alive) process.kill(checkPid, 'SIGKILL'); // never leak the orphan if this regresses
+  expect(alive).toBe(false);
+}
+
+/**
+ * One stop can arrive twice: a package manager that keeps its script in its
+ * own process group and also passes signals on (pnpm 11.17) delivers the
+ * group's SIGTERM and then its own copy. The check below ignores SIGTERM, so
+ * only a finished reap (the grace, then SIGKILL) or the repeat's SIGKILL
+ * stops it. A CLI that died at the second signal would leave it running.
+ */
+describe('a fatal signal that arrives twice', () => {
+  let dir: string;
+  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-e2e-twice-')); });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  async function startStubbornRun(): Promise<{ proc: ReturnType<typeof spawn>; exited: Promise<string | null>; checkPid: number }> {
+    const pidFile = join(dir, 'stubborn.pid');
+    await writeFile(join(dir, 'stubborn.js'), `process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'victim' }));
+    await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({
+      checks: { links: false, stubborn: { command: 'node', args: [join(dir, 'stubborn.js')] } },
+    }));
+    const proc = spawn(process.execPath, [CLI], { cwd: dir, stdio: 'ignore' });
+    const exited = new Promise<string | null>((resolve) => { proc.on('close', (_code, sig) => { resolve(sig); }); });
+    return { proc, exited, checkPid: await pidIn(pidFile) };
+  }
+
+  test('a forwarded copy is the same stop: the reap runs to its end, and the check is gone', async () => {
+    const { proc, exited, checkPid } = await startStubbornRun();
+    proc.kill('SIGTERM');
+    await new Promise((r) => setTimeout(r, 50));
+    proc.kill('SIGTERM');
+    expect(await exited).toBe('SIGTERM');
+    await expectReaped(checkPid);
+  }, 30_000);
+
+  test('a later repeat is an impatient stop: the run dies at once, and SIGKILLs the check first', async () => {
+    const { proc, exited, checkPid } = await startStubbornRun();
+    const start = Date.now();
+    proc.kill('SIGINT');
+    await new Promise((r) => setTimeout(r, 1000));
+    proc.kill('SIGINT');
+    expect(await exited).toBe('SIGINT');
+    expect(Date.now() - start).toBeLessThan(4000); // well inside the 5 s grace the first stop would wait out
+    await expectReaped(checkPid);
+  }, 30_000);
+});
+
 /** Poll for `file`, and read the pid a script wrote into it. */
 async function pidIn(file: string): Promise<number> {
   const deadline = Date.now() + 20_000;
