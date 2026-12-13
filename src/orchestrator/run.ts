@@ -22,12 +22,14 @@ import { changedPaths, DEFAULT_BASE, GIT_STATE_TIMEOUT_MS, readGitState, realGit
 import type { Suite } from '../suite.js';
 import { suiteCommand } from '../suite.js';
 import type { Target } from '../targets/index.js';
-import { declaredNote, discoverRun, findUnreached, unreachedLine } from '../targets/index.js';
+import { checkName, declaredNote, discoverRun, findUnreached, unreachedLine } from '../targets/index.js';
 import type { RedCheck } from './annotate.js';
 import { annotateScope, annotationLines } from './annotate.js';
 import type { RunContext } from './context.js';
 import { resolveRunContext } from './context.js';
 import { executeChecks } from './execute.js';
+import type { BoardRow, Progress } from './progress.js';
+import { progressOn, SILENT_PROGRESS } from './progress.js';
 import { writeStepSummary } from './step-summary.js';
 import type { BlankAwareOut } from './report.js';
 import { blankAware, buildSummary, computeExitCode, nameWidth, narrowedEntries, reportSummary, writeLine } from './report.js';
@@ -256,6 +258,27 @@ function suiteName(ctx: RunContext): string | null {
 }
 
 /** What the `Running` line adds for a named suite's run, and nothing for the default suite's. */
+/**
+ * Print what a run says before its checks start, and open the progress they
+ * report to. The progress opens last: a live board draws its rows as it
+ * opens, and nothing else may print between them and the checks.
+ */
+function openProgress(base: RunContext, selected: readonly ResolvedCheck[], width: number, options: RunOptions): Progress {
+  if (base.json) return SILENT_PROGRESS;
+  writeLine(base.stderr, `\nRunning ${selected.length} check(s)${suiteWords(base)}...\n`);
+  // `--bail` is fail-fast sequential; a `--concurrency > 1` passed alongside
+  // is safe but moot, so say so once — not a usage error, the run just goes slow.
+  if (base.bail && (options.concurrency ?? 0) > 1) {
+    writeLine(base.stderr, '--concurrency ignored under --bail (fail-fast runs sequentially).');
+  }
+  return progressOn(base.stderr, options.progress ?? 'auto', boardRows(selected), width);
+}
+
+/** Each selected check as the progress lists it: the name its status line prints, and what it is. */
+function boardRows(selected: readonly ResolvedCheck[]): BoardRow[] {
+  return selected.map((r) => ({ name: checkName(r), description: r.adapter?.description ?? r.slot }));
+}
+
 function suiteWords(ctx: RunContext): string {
   return ctx.suite.name === undefined ? '' : ` of suite ${ctx.suite.name}`;
 }
@@ -402,14 +425,8 @@ export async function runChecks(options: RunOptions): Promise<RunResult> {
 
   // The status-line column is sized once the selection is known, so a long
   // custom-check name widens the column instead of overflowing it.
-  const ctx: RunContext = { ...base, nameWidth: nameWidth(selected), changedBase };
-  if (!ctx.json) writeLine(ctx.stderr, `\nRunning ${selected.length} check(s)${suiteWords(ctx)}...\n`);
-
-  // `--bail` is fail-fast sequential; a `--concurrency > 1` passed alongside
-  // is safe but moot, so say so once — not a usage error, the run just goes slow.
-  if (ctx.bail && (options.concurrency ?? 0) > 1 && !ctx.json) {
-    writeLine(ctx.stderr, '--concurrency ignored under --bail (fail-fast runs sequentially).');
-  }
+  const width = nameWidth(selected);
+  const ctx: RunContext = { ...base, nameWidth: width, progress: openProgress(base, selected, width, options), changedBase };
 
   // `total_duration_ms` is wall-clock of the execution phase, so measure
   // around it rather than summing per-check durations (which diverge under

@@ -433,7 +433,7 @@ export function shaped(line: string): string {
 }
 
 /** `text` held to `max` UTF-16 units, the last of them a `…` where it's cut, never splitting a surrogate pair. */
-function cutAt(text: string, max: number): string {
+export function cutAt(text: string, max: number): string {
   if (text.length <= max) return text;
   const end = max - 1;
   const code = text.charCodeAt(end - 1);

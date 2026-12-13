@@ -14,6 +14,7 @@ import type { PinSourceName } from '../packs/index.js';
 import type { Suite } from '../suite.js';
 import type { AnnotateFormat } from './annotate.js';
 import type { StepSummaryOption } from './step-summary.js';
+import type { ProgressMode } from './progress.js';
 
 /** Minimal writable sink (satisfied by `process.stdout`/`process.stderr`). */
 export type Out = { write(text: string): unknown };
@@ -390,6 +391,13 @@ export type RunOptions = RunFlags & {
    * writes none. Omitted, a run writes none.
    */
   annotate?: AnnotateFormat;
+  /**
+   * How the run shows its checks' progress on stderr (`--progress`,
+   * `CHECKRIDE_PROGRESS`): `auto`, the default, draws a live board where
+   * stderr is an interactive terminal that takes one and logs elsewhere;
+   * `log` logs always (see `./progress.ts`). A `--json` run shows none.
+   */
+  progress?: ProgressMode;
   /**
    * Append the run's verdict as a step summary (`--summary`,
    * `CHECKRIDE_SUMMARY`): `github` writes a Markdown table to `file`, the

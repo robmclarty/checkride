@@ -7,13 +7,40 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 **Upgrading from 0.x: change the pin.** Nothing else moves. Every surface in
-`docs/contract.md` is as the last 0.x release left it, so a repo that is green
-there is green on 1.0.0 with the same config and baseline. In a `package.json`, replace
+`docs/contract.md` is as the last 0.x release left it or changed by additive
+changes only, so a repo that is green there is green on 1.0.0 with the same
+config and baseline. In a `package.json`, replace
 the exact version with a caret range, `"checkride": "^1.0.0"`, and install, so
 the lockfile takes the release. In a `mise.toml`, change the version on the
 `github:robmclarty/checkride` or `npm:checkride` entry to `"1.0.0"` and run
 `mise install`. A repo on an older 0.x release reads the entries between its
 version and this one first, since a 0.x minor could break.
+
+### Changed
+
+- **On a terminal, each check keeps one line.** A run whose stderr is an
+  interactive terminal lists every selected check up front and changes each
+  line's mark in place as the check waits (`·`), runs (`▸`, counting the
+  seconds it has run) and settles (`✔`, `✘` or `○`). What a check found prints
+  once beneath the list when the checks are done, in the list's order, and a
+  check `--bail` never reached says `not run`. A pipe, a file, CI (`CI` set), `TERM=dumb`, a window too short for the list
+  and a `--json` run keep the line-per-event log, so a gate, an agent and a CI
+  log read the same output they did.
+
+### Added
+
+- **`--progress <auto|log>` and `CHECKRIDE_PROGRESS`.** `log` keeps the
+  line-per-event log on a terminal too; `auto`, the default, draws the list
+  where it can. Any other value is exit 2, and `fix` and `doctor` refuse the
+  flag, as they do `--annotate` and `--summary`.
+
+### Contract
+
+#### Additive
+
+- The run flag `--progress <auto|log>` and its variable `CHECKRIDE_PROGRESS`.
+- On an interactive terminal, a run's stderr draws the checks as a board
+  updated in place. Every other stream reads as it did.
 
 ## [0.26.0] - 2026-12-12
 

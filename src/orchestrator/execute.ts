@@ -26,7 +26,7 @@ import type { Failure } from './excerpt.js';
 import { failureExcerpt, plain, shownOf, visibleKey } from './excerpt.js';
 import type { Place } from './place.js';
 import { placeOf } from './place.js';
-import { checkIdentity, formatStatusLine, provenanceFields, REPORT_INDENT, skippedEntry, writeLine } from './report.js';
+import { checkIdentity, formatStatusLine, provenanceFields, REPORT_INDENT, skippedEntry } from './report.js';
 import { killLiveChecks, runtimeArgs } from './spawn.js';
 import type { CheckRun, CheckRunner, Drift, RunnerOutcome, SummaryCheck } from './types.js';
 
@@ -281,7 +281,7 @@ function handleSkip(r: ResolvedCheck, unavailable: string | null, ctx: RunContex
     unavailable !== null ? { ...r, skip: `'${r.adapter?.command} ${r.adapter?.args[0]}' is unavailable under ${unavailable}` } : r,
     ctx.targets !== null,
   );
-  if (!ctx.json) writeLine(ctx.stderr, `  ○ ${entry.name.padEnd(ctx.nameWidth)}      skip  ${entry.reason ?? ''}`);
+  ctx.progress.settled(checkName(r), `  ○ ${entry.name.padEnd(ctx.nameWidth)}      skip  ${entry.reason ?? ''}`, []);
   return entry;
 }
 
@@ -296,13 +296,12 @@ function handleSkip(r: ResolvedCheck, unavailable: string | null, ctx: RunContex
  * printable character, and shows a control character as the baseline file
  * writes it (`visibleKey`).
  */
-function reportCheckResult(ctx: Pick<RunContext, 'stderr' | 'nameWidth'>, entry: SummaryCheck, mask: MaskResult, red: RedCheck | null): void {
-  const { stderr } = ctx;
-  writeLine(stderr, formatStatusLine(entry, ctx.nameWidth));
-  if (mask.baselined > 0) writeLine(stderr, `${REPORT_INDENT}${mask.baselined} baselined (grandfathered)`);
-  if (red === null) return;
-  if (red.reason !== null) writeLine(stderr, `${REPORT_INDENT}${plain(red.reason)}`);
-  for (const line of [...newFindingsList(mask), ...failureExcerpt(red.failure, red.shown)]) writeLine(stderr, line);
+function reportCheckResult(ctx: Pick<RunContext, 'progress' | 'nameWidth'>, name: string, entry: SummaryCheck, mask: MaskResult, red: RedCheck | null): void {
+  const baselined = mask.baselined > 0 ? [`${REPORT_INDENT}${mask.baselined} baselined (grandfathered)`] : [];
+  const found = red === null
+    ? []
+    : [...(red.reason !== null ? [`${REPORT_INDENT}${plain(red.reason)}`] : []), ...newFindingsList(mask), ...failureExcerpt(red.failure, red.shown)];
+  ctx.progress.settled(name, formatStatusLine(entry, ctx.nameWidth), [...baselined, ...found]);
 }
 
 /**
@@ -515,7 +514,7 @@ function maskFields(mask: MaskResult): Pick<SummaryCheck, 'baselined' | 'new_cou
  */
 async function runOneCheck(r: ResolvedCheck, adapter: Adapter, place: Place, ctx: RunContext): Promise<CheckResult> {
   const name = checkName(r);
-  if (!ctx.json) writeLine(ctx.stderr, `  ▸ ${name}  ${adapter.description}`);
+  ctx.progress.started(name);
   // A target's directory is made as its first check starts, since its tools
   // may write their own reports there through `{out}`.
   if (place.dir !== ctx.out) await mkdir(place.dir, { recursive: true });
@@ -542,7 +541,7 @@ async function runOneCheck(r: ResolvedCheck, adapter: Adapter, place: Place, ctx
   const drift = driftOf(ctx.baseline, { name, tool: adapter.name, ran, ...toolchainOf(r) }, mask);
   const entry = { ...executedEntry(r, run, mask, { file, place, durationMs, reason }, ctx.targets !== null), ...driftField(drift) };
   const red = redCheck(ctx, entry, mask, { run, read: readingOf(adapter, scope) });
-  if (!ctx.json) reportCheckResult(ctx, entry, mask, red);
+  reportCheckResult(ctx, name, entry, mask, red);
   const observed = ratchetFeed(name, mask, drift, sawWhole(r, adapter, scope.base));
   return { entry, run, observed, newKeys: mask.newKeys, ...(drift !== null ? { drift } : {}), ...redField(red, ctx.annotate) };
 }
@@ -806,6 +805,11 @@ async function executeWaves(selected: readonly ResolvedCheck[], ctx: RunContext)
  * `--bail` state. `--bail` takes the flat sequential path; every other run waves
  * on the effective `order` through a bounded pool.
  */
-export function executeChecks(selected: readonly ResolvedCheck[], ctx: RunContext): Promise<Execution> {
-  return ctx.bail ? executeBail(selected, ctx) : executeWaves(selected, ctx);
+export async function executeChecks(selected: readonly ResolvedCheck[], ctx: RunContext): Promise<Execution> {
+  try {
+    return await (ctx.bail ? executeBail(selected, ctx) : executeWaves(selected, ctx));
+  } finally {
+    // A live board's rows stop counting and its held lines print however the checks ended.
+    ctx.progress.close();
+  }
 }

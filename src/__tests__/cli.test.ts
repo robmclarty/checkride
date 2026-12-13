@@ -630,3 +630,55 @@ describe('runCli --annotate / CHECKRIDE_ANNOTATE', () => {
     }
   }, 30_000);
 });
+
+/** Whether a run's stderr redrew a board row (an escape sequence), or printed only lines. */
+function redrew(text: string): boolean {
+  return text.includes(`${String.fromCodePoint(27)}[`);
+}
+
+describe('runCli --progress / CHECKRIDE_PROGRESS', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'checkride-cli-progress-'));
+    await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({
+      checks: { links: false, probe: { command: process.execPath, args: ['-e', ''] } },
+    }));
+  });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  /** A run on a stderr that is a terminal 40 rows tall, with `env` as its environment. */
+  async function onTerminal(argv: string[], env: Record<string, string> = {}): Promise<{ code: number; stderr: string }> {
+    const err = sink();
+    const stderr = { write: err.write, isTTY: true, rows: 40, columns: 120 };
+    const code = await runCli(argv, { cwd: dir, stdout: sink(), stderr, env });
+    return { code, stderr: err.text() };
+  }
+
+  test('--progress <value> parses to its raw value, and is absent when not passed', () => {
+    expect(parseCliArgs(['--progress', 'log']).progress).toBe('log');
+    expect(parseCliArgs([])).not.toHaveProperty('progress');
+  });
+
+  test('a terminal gets the board; --progress log, the variable, CI and TERM=dumb get the log', async () => {
+    expect(redrew((await onTerminal([])).stderr)).toBe(true);
+    expect(redrew((await onTerminal(['--progress', 'auto'])).stderr)).toBe(true);
+    for (const [argv, env] of [[['--progress', 'log'], {}], [[], { CHECKRIDE_PROGRESS: 'log' }], [[], { CI: 'true' }], [[], { TERM: 'dumb' }]] as const) {
+      const run = await onTerminal([...argv], { ...env });
+      expect(run.code).toBe(0);
+      expect(redrew(run.stderr)).toBe(false);
+      expect(run.stderr).toContain('  ▸ probe  ');
+    }
+  });
+
+  test('the flag wins over the variable, and an empty variable counts as unset', async () => {
+    expect(redrew((await onTerminal(['--progress', 'auto'], { CHECKRIDE_PROGRESS: 'log' })).stderr)).toBe(true);
+    expect(redrew((await onTerminal([], { CHECKRIDE_PROGRESS: '' })).stderr)).toBe(true);
+  });
+
+  test('a value other than auto or log is a usage error, and fix and doctor refuse the flag', async () => {
+    expect(await onTerminal(['--progress', 'board'])).toEqual({ code: 2, stderr: "checkride: invalid --progress 'board' (expected auto | log)\n" });
+    expect(await onTerminal([], { CHECKRIDE_PROGRESS: 'quiet' })).toEqual({ code: 2, stderr: "checkride: invalid CHECKRIDE_PROGRESS 'quiet' (expected auto | log)\n" });
+    expect(await onTerminal(['fix', '--progress', 'log'])).toEqual({ code: 2, stderr: "checkride: fix doesn't take --progress: only a run draws its checks' progress\n" });
+    expect((await onTerminal(['doctor', '--progress', 'log'])).code).toBe(2);
+  });
+});

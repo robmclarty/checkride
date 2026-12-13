@@ -896,7 +896,7 @@ The command set — `checkride` (run), `init`, `doctor`, `fix`, `baseline`,
 --only <a,b>  --skip <a,b>  --include <a,b>  --all  --changed  --base <ref>
 --bail  --json  --digest  --strict  --concurrency <n>  --config <path>
 --out <dir>  --defaults <path>  --discover  --pins <mise.toml>  --static-only
---suite <name>  --annotate github  --summary github
+--suite <name>  --annotate github  --summary github  --progress <auto|log>
 ```
 
 are promised. New commands and flags are additive; removing or repurposing one
@@ -924,7 +924,7 @@ of for itself.
 `--suite` as a run does, and `CHECKRIDE_CONFIG` and `CHECKRIDE_SUITE` too. It refuses, with exit 2 before
 anything runs, the flags that would change which files its fixers rewrite
 or with which tool: `--static-only`, `--discover`, `--base`, `--out`,
-`--defaults`, `--pins`, `--annotate` and `--summary`, each named with why, as in `fix doesn't take
+`--defaults`, `--pins`, `--annotate`, `--summary` and `--progress`, each named with why, as in `fix doesn't take
 --static-only: fixers rewrite files and can load the repo's code`. It
 accepts the other run flags 0.14 accepted, `--changed`, `--bail`, `--json`,
 `--digest` and `--strict`, without acting on any of them, and it never reads
@@ -2186,6 +2186,23 @@ each rule, its message and its exit code.
 **Stream discipline:** stdout carries machine output only (the summary JSON
 under `--json`; otherwise nothing). Human-readable progress and warnings go to
 stderr. `checkride --json | jq .` is safe.
+
+**`--progress <auto|log>` and `CHECKRIDE_PROGRESS` pick how a run shows its
+checks' progress on stderr.** The flag, else the variable, as `--annotate`
+takes them: an empty variable counts as unset, the flag wins, and any value
+but `auto` or `log` is exit 2 (`invalid --progress 'board' (expected auto |
+log)`). `fix` and `doctor` refuse the flag with exit 2 (`fix doesn't take
+--progress: only a run draws its checks' progress`). `log`, and `auto`
+wherever stderr is not an interactive terminal, the window is too short to
+hold every check, `CI` is set or `TERM` is `dumb`, print the log: a `▸` line as
+each check starts, then its status line and what it found as it settles.
+`auto` on a terminal draws a board instead: each check is one line, listed
+before any starts, whose mark changes in place as it waits (`·`), runs (`▸`,
+with the whole seconds it has run) and settles, and what each check found
+prints once beneath the board when the checks are done, in the board's order.
+A check a run never reached, as `--bail` leaves them, says `not run`. Either
+way, every status line, the lines beneath it, and the report after them read
+as this page says. A `--json` run prints neither.
 
 **The channel.** checkride ships as the npm package and as a
 [standalone binary](./distribution.md#the-standalone-binary), and the CLI is

@@ -22,6 +22,8 @@ import type { Target } from '../targets/index.js';
 import { configuredTargets } from '../targets/index.js';
 import { defaultConcurrency, defaultRunner } from './spawn.js';
 import type { CheckRunner, Out, RunOptions } from './types.js';
+import type { Progress } from './progress.js';
+import { SILENT_PROGRESS } from './progress.js';
 
 /** Options shared by every command entry point (`runChecks`/`runFix`/`runDoctor`). */
 type CommonOptions = {
@@ -130,6 +132,8 @@ export type RunContext = CommonContext & {
   concurrency: number;
   /** Slot-name column width for this run's status lines (see `nameWidth` in `report.ts`). */
   nameWidth: number;
+  /** Where each check's progress prints: a live board on a terminal, the log elsewhere, nothing under `--json` (`./progress.ts`). */
+  progress: Progress;
 };
 
 /**
@@ -217,6 +221,7 @@ export function resolveRunContext(options: RunOptions): RunContext {
     discovered: false,
     overrides: options.pins?.tools ?? null,
     nameWidth: 8,
+    progress: SILENT_PROGRESS,
     changedBase: null,
     pm: options.pm ?? detectPackageManager({ cwd: common.cwd }),
     pmAt: packageManagerAt(options.pm, common.cwd),

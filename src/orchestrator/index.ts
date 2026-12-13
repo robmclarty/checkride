@@ -17,6 +17,8 @@
 
 export type { AnnotateFormat } from './annotate.js';
 export { ANNOTATE_ENV, annotateFormat } from './annotate.js';
+export type { ProgressMode } from './progress.js';
+export { PROGRESS_ENV, progressIn, progressMode } from './progress.js';
 export type { StepSummaryOption } from './step-summary.js';
 export { STEP_SUMMARY_FILE_ENV, stepSummaryFormat, SUMMARY_ENV } from './step-summary.js';
 export { resolveCommonOptions } from './context.js';

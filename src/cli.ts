@@ -33,9 +33,9 @@ import type { NamedBase } from './git.js';
 import { BASE_ENV, realGit, repoTopLevel } from './git.js';
 import type { AgentSetupOptions, InitOptions, Lang, Shape } from './init.js';
 import { LANG_SHAPES, runAgentSetup, runInit } from './init.js';
-import type { AnnotateFormat, Out, RunFlags, StepSummaryOption } from './orchestrator/index.js';
+import type { AnnotateFormat, Out, ProgressMode, RunFlags, StepSummaryOption } from './orchestrator/index.js';
 import { loadPinsFile, PINS_ENV } from './launch/index.js';
-import { ANNOTATE_ENV, annotateFormat, killLiveChecks, runChecks, runFix, STEP_SUMMARY_FILE_ENV, stepSummaryFormat, SUMMARY_ENV } from './orchestrator/index.js';
+import { ANNOTATE_ENV, annotateFormat, killLiveChecks, PROGRESS_ENV, progressIn, progressMode, runChecks, runFix, STEP_SUMMARY_FILE_ENV, stepSummaryFormat, SUMMARY_ENV } from './orchestrator/index.js';
 import { qaExtract, renderQa } from './qa/index.js';
 import { dieCleanOnSignals, exitWhenFlushed, survivePipeClose } from './proc.js';
 import { runRecover } from './recover.js';
@@ -74,6 +74,7 @@ const RUN_OPTIONS = {
   suite: { type: 'string' },
   annotate: { type: 'string' },
   summary: { type: 'string' },
+  progress: { type: 'string' },
 } as const;
 
 /** `baseline` takes only `--versions`, `--only`, `--skip`, `--config`, `--out` and `--suite`; anything else is a usage error. */
@@ -167,7 +168,7 @@ Commands:
   fix              Run every active adapter's fix command. Takes --only, --skip,
                    --include, --all, --concurrency, --config and --suite; refuses
                    --static-only, --discover, --base, --out, --defaults,
-                   --pins, --annotate and --summary (exit 2).
+                   --pins, --annotate, --summary and --progress (exit 2).
   baseline         Record current diagnostics as a committed baseline.
                    --only/--skip <a,b> capture just the checks they select and
                    keep every other check's entry. \`baseline --versions\`
@@ -238,6 +239,11 @@ Run options:
                    CHECKRIDE_SUMMARY). GITHUB_STEP_SUMMARY unset warns and
                    writes nothing; neither changes the exit code. github is
                    the only value, and any other is exit 2. Run only.
+  --progress log   Print each check's progress as a line per event even on a
+                   terminal, where a run otherwise keeps one line per check
+                   and updates it in place (or set CHECKRIDE_PROGRESS). auto,
+                   the default, logs wherever stderr is not a terminal; any
+                   other value is exit 2. Run only.
   --config <path>  Read this config file instead of ./checkride.config.json
                    (also on doctor, fix, baseline and recover; or set
                    CHECKRIDE_CONFIG).
@@ -668,7 +674,7 @@ function detectCommand(argv: string[]): { command: string; rest: string[] } {
 
 /**
  * Parse argv into a command name, the run flags, and the raw `--config`,
- * `--base`, `--out`, `--defaults`, `--pins`, `--suite`, `--annotate` and `--summary` values (each absent when not
+ * `--base`, `--out`, `--defaults`, `--pins`, `--suite`, `--annotate`, `--summary` and `--progress` values (each absent when not
  * passed; {@link namedConfig}, {@link namedBase}, `namedOut`,
  * {@link namedDefaults} and {@link namedPins} resolve them against their
  * variables).
@@ -684,6 +690,7 @@ export function parseCliArgs(argv: string[]): {
   suite?: string;
   annotate?: string;
   summary?: string;
+  progress?: string;
 } {
   const { command, rest } = detectCommand(argv);
   const { values } = parseArgs({ args: rest, allowPositionals: true, options: RUN_OPTIONS });
@@ -715,6 +722,7 @@ export function parseCliArgs(argv: string[]): {
     ...(values.suite !== undefined ? { suite: values.suite } : {}),
     ...(values.annotate !== undefined ? { annotate: values.annotate } : {}),
     ...(values.summary !== undefined ? { summary: values.summary } : {}),
+    ...(values.progress !== undefined ? { progress: values.progress } : {}),
   };
 }
 
@@ -943,6 +951,17 @@ function annotateOption(flag: string | undefined, deps: CliDeps): { annotate?: A
 }
 
 /**
+ * How a run shows its progress, as the option it takes: `--progress`, else
+ * `CHECKRIDE_PROGRESS` (an empty variable counts as unset), and `log` where
+ * the environment says the terminal can't redraw ({@link progressIn}). A
+ * value it doesn't accept is a usage error.
+ */
+function progressOption(flag: string | undefined, deps: CliDeps): { progress: ProgressMode } {
+  const env = deps.env ?? process.env;
+  return { progress: progressIn(progressMode(flagOrVariable('--progress', flag, PROGRESS_ENV, env)), env) };
+}
+
+/**
  * The step summary a run appends, as the option it takes: `--summary`, else
  * `CHECKRIDE_SUMMARY` (an empty variable counts as unset), with the file
  * `GITHUB_STEP_SUMMARY` names, or nothing when neither asks. A value it
@@ -1044,7 +1063,7 @@ function narrowedOnly(only: readonly string[] | null | undefined, claim: Claim, 
 }
 
 async function dispatchRun(argv: string[], deps: CliDeps): Promise<number> {
-  const { flags, config, base, out, defaults, pins, suite, annotate, summary } = parseCliArgs(argv);
+  const { flags, config, base, out, defaults, pins, suite, annotate, summary, progress } = parseCliArgs(argv);
   const home = await homeOf(deps, { suite, config });
   const picked = pickConfig({ suite, config, defaults, discover: flags.discover === true }, home.deps, true);
   const changedBase = namedBase(base, deps);
@@ -1064,6 +1083,7 @@ async function dispatchRun(argv: string[], deps: CliDeps): Promise<number> {
     ...outOption(out, deps),
     ...annotateOption(annotate, deps),
     ...stepSummaryOption(summary, deps),
+    ...progressOption(progress, deps),
     cwd: home.deps.cwd,
     stdout: deps.stdout,
     stderr: deps.stderr,
@@ -1123,13 +1143,14 @@ async function dispatchDoctor(argv: string[], deps: CliDeps): Promise<number> {
 /**
  * The flags only a run takes, though `fix` and `doctor` parse a run's flags:
  * each with the value it parsed to and why no other command takes it. The
- * variable behind each (`CHECKRIDE_ANNOTATE`, `CHECKRIDE_SUMMARY`) is the run's alone too: no other
+ * variable behind each (`CHECKRIDE_ANNOTATE`, `CHECKRIDE_SUMMARY`, `CHECKRIDE_PROGRESS`) is the run's alone too: no other
  * command reads it, so one a CI job sets for every step is ignored there
  * without a word.
  */
 const RUN_ONLY: readonly (readonly [flag: string, given: (parsed: ReturnType<typeof parseCliArgs>) => boolean, why: string])[] = [
   ['--annotate', (parsed) => parsed.annotate !== undefined, 'only a run has findings to annotate'],
   ['--summary', (parsed) => parsed.summary !== undefined, 'only a run has a verdict to summarize'],
+  ['--progress', (parsed) => parsed.progress !== undefined, "only a run draws its checks' progress"],
 ];
 
 /** Why `command` refuses the run-only flag `parsed` carries, or `null` when it carries none. */

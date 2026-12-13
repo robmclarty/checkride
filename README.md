@@ -53,6 +53,11 @@ report: .check/summary.json
 digest: .check/digest.md
 ```
 
+That is the log a pipe, a CI job or an agent reads. On an interactive
+terminal the run draws the same checks as a list instead, one line each, and
+changes each line's mark in place as its check runs and settles, then prints
+what the red checks found beneath it.
+
 It exits 1. Fixing one of the two defects leaves it at 1, because the exit
 code judges the whole job and not the last edit. Exit 2 means the run itself
 couldn't reach a verdict, such as a config it can't read, so a gate never
