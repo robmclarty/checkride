@@ -15,7 +15,7 @@ import { detectPackageManager } from '../../launch/index.js';
 import { PACKS } from '../../packs/index.js';
 import type { Target } from '../../targets/index.js';
 import { resolveRunContext } from '../context.js';
-import { executeChecks } from '../execute.js';
+import { executeChecks, waveIndexes } from '../execute.js';
 import { fixInvocation } from '../fix.js';
 import type { CheckRunner, Out, RunFlags, RunOptions, RunResult, Summary, SummaryCheck } from '../index.js';
 import { enableEntry, runChecks, runFix, selectChecks } from '../index.js';
@@ -3012,5 +3012,18 @@ describe('the default runner fails terraform validate before init (F42)', () => 
     expect(missing.stderr).toContain('terraform-validate reads state/tf/');
     await mkdir(join(repo, 'state', 'tf'), { recursive: true });
     expect(await defaultRunner(resolved, at())).toMatchObject({ ok: true });
+  });
+});
+
+/** A bare resolved check at `order`, all `waveIndexes` reads. */
+function checkAt(order: ResolvedCheck['order']): ResolvedCheck {
+  return { slot: 'x', optIn: false, adapter: null, skip: null, ...(order !== undefined ? { order } : {}) };
+}
+
+describe('waveIndexes', () => {
+  test('numbers each check by the wave it runs in: firsts, each order value, each single alone, then lasts', () => {
+    expect(waveIndexes([checkAt('first'), checkAt('first'), checkAt(1), checkAt(1), checkAt(2), checkAt('single'), checkAt('single'), checkAt('last')])).toEqual([0, 0, 1, 1, 2, 3, 4, 5]);
+    expect(waveIndexes([checkAt(undefined), checkAt('any')])).toEqual([0, 0]);
+    expect(waveIndexes([])).toEqual([]);
   });
 });

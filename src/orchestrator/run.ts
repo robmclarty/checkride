@@ -27,7 +27,7 @@ import type { RedCheck } from './annotate.js';
 import { annotateScope, annotationLines } from './annotate.js';
 import type { RunContext } from './context.js';
 import { resolveRunContext } from './context.js';
-import { executeChecks } from './execute.js';
+import { executeChecks, waveIndexes } from './execute.js';
 import type { BoardRow, Progress } from './progress.js';
 import { progressOn, SILENT_PROGRESS } from './progress.js';
 import { writeStepSummary } from './step-summary.js';
@@ -271,12 +271,21 @@ function openProgress(base: RunContext, selected: readonly ResolvedCheck[], widt
   if (base.bail && (options.concurrency ?? 0) > 1) {
     writeLine(base.stderr, '--concurrency ignored under --bail (fail-fast runs sequentially).');
   }
-  return progressOn(base.stderr, options.progress ?? 'auto', boardRows(selected), width);
+  return progressOn(base.stderr, options.progress ?? 'auto', boardRows(selected, base.bail), width);
 }
 
-/** Each selected check as the progress lists it: the name its status line prints, and what it is. */
-function boardRows(selected: readonly ResolvedCheck[]): BoardRow[] {
-  return selected.map((r) => ({ name: checkName(r), description: r.adapter?.description ?? r.slot }));
+/**
+ * Each selected check as the progress lists it: the name its status line
+ * prints, what it is, and the wave it runs in. A `--bail` run takes its checks
+ * one at a time, not in waves, so its rows carry none.
+ */
+function boardRows(selected: readonly ResolvedCheck[], bail: boolean): BoardRow[] {
+  const waves = bail ? null : waveIndexes(selected);
+  return selected.map((r, i) => ({
+    name: checkName(r),
+    description: r.adapter?.description ?? r.slot,
+    ...(waves?.[i] !== undefined ? { wave: waves[i] } : {}),
+  }));
 }
 
 function suiteWords(ctx: RunContext): string {

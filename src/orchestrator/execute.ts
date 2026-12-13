@@ -686,6 +686,19 @@ function partitionWaves<T extends { r: ResolvedCheck }>(items: readonly T[]): T[
   return waves;
 }
 
+/**
+ * The wave each of `selected` runs in, by its index: 0 for the first wave, as
+ * {@link partitionWaves} splits them. A `--bail` run doesn't wave, so it has
+ * no use for these.
+ */
+export function waveIndexes(selected: readonly ResolvedCheck[]): number[] {
+  const indexes = Array.from<number>({ length: selected.length }).fill(0);
+  partitionWaves(selected.map((r, i) => ({ r, i }))).forEach((wave, w) => {
+    for (const { i } of wave) indexes[i] = w;
+  });
+  return indexes;
+}
+
 /** The placeholder in an adapter's `lock` that expands to the check's target root. */
 const ROOT_PLACEHOLDER = '{root}';
 

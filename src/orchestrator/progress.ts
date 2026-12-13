@@ -4,7 +4,9 @@
  * seconds it has run, and a line counting the checks still waiting. As a check
  * settles, its status line and what it found print above the board for good,
  * so the board only ever holds the checks running now, and fits any window.
- * Anywhere else (a pipe, a file, CI, an agent's tool call, a `--json`
+ * A run of more than one wave prints a `// wave N ////` line above each wave's
+ * results, and the board's last line names the wave running and the checks in
+ * the next. Anywhere else (a pipe, a file, CI, an agent's tool call, a `--json`
  * run, or a run asked for it with `--progress log`) it is the log every run
  * printed before: a `▸` line as a check starts, then its status line and what
  * it found as it settles.
@@ -51,8 +53,8 @@ export type Progress = {
   close: () => void;
 };
 
-/** A check as the board lists it: its name and what it is. */
-export type BoardRow = { name: string; description: string };
+/** A check as the board lists it: its name, what it is, and the wave it runs in (0 first), when the run waves. */
+export type BoardRow = { name: string; description: string; wave?: number };
 
 /** A stream that may be a terminal, as `process.stderr` is: whether it is one, and its size. */
 type TerminalOut = Out & { isTTY?: boolean; columns?: number; rows?: number };
@@ -135,6 +137,52 @@ function withinRoom(lines: readonly string[], room: number): string[] {
 }
 
 /**
+ * The line above a wave's results, `// wave N ////…`, its slashes running on
+ * to the column where a status line's duration ends, so the divide lines up
+ * with the times beneath it.
+ */
+export function waveHeader(wave: number, width: number): string {
+  const start = `// wave ${wave + 1} `;
+  // A status line is `<mark> <name> <duration>`: 1 + 1 + width + 1 + 8 columns after its indent.
+  return `  ${start}${'/'.repeat(Math.max(2, width + 11 - start.length))}`;
+}
+
+/** How many waves `rows` run in: one more than the highest wave a row names, and 0 when none names one. */
+function waveCount(rows: readonly BoardRow[]): number {
+  return rows.reduce((n, r) => Math.max(n, (r.wave ?? -1) + 1), 0);
+}
+
+/**
+ * The board's last line: in a run of more than one wave, which wave runs now
+ * (`headed`, 0-based, -1 before any) and the checks in the one after it, then
+ * how many checks wait. A waved run keeps the line until the board closes, the
+ * last wave included, where nothing waits; a run of one wave shows it only
+ * while something waits, and `null` once nothing does.
+ */
+function footer(rows: readonly BoardRow[], waves: number, headed: number, waiting: number): string | null {
+  const count = waiting > 0 ? [`${waiting} waiting`] : [];
+  if (waves < 2) return count.length > 0 ? `  · ${count.join('')}` : null;
+  const next = rows.filter((r) => r.wave === headed + 1).map((r) => r.name);
+  const parts = [
+    ...(headed >= 0 ? [`wave ${headed + 1} of ${waves}`] : [`${waves} waves`]),
+    ...(next.length > 0 ? [`next: ${next.join(', ')}`] : []),
+    ...count,
+  ];
+  return `  · ${parts.join(' · ')}`;
+}
+
+/**
+ * The board's last line, `last`, with a blank line above it so it stands apart
+ * from the rows and the output above them, in a board `room` lines tall at
+ * most. A window too short for both keeps the line and drops the blank, and
+ * one with room for a single row keeps that row instead.
+ */
+function footerLines(last: string | null, room: number): string[] {
+  if (last === null || room < 2) return [];
+  return room >= 3 ? ['', last] : [last];
+}
+
+/**
  * The live board: the checks running now, then how many still wait. Every
  * write moves up over the board it drew last, clears to the end of the screen,
  * prints what settled since above, and draws the board again, so the cursor
@@ -149,16 +197,22 @@ export function boardProgress(out: TerminalOut, rows: readonly BoardRow[], width
   // Kept in the order the checks started, so a row never jumps as others start and settle.
   const running = new Map<string, number>();
   const settled = new Set<string>();
+  const waves = waveCount(rows);
+  // The wave whose header printed last, 0-based; -1 before any.
+  let headed = -1;
   let drawn = 0;
+  let closed = false;
   const board = (): string[] => {
+    // A closed board draws nothing, so closing it clears it and leaves no line behind.
+    if (closed) return [];
     const lines = [...running].map(([name, since]) => {
       const row = byName.get(name) ?? { name, description: '' };
       return pendingRow('▸', row, width, `${Math.floor((clock.now() - since) / 1000)}s`);
     });
     const waiting = rows.filter((r) => !running.has(r.name) && !settled.has(r.name)).length;
-    if (waiting > 0) lines.push(`  · ${waiting} waiting`);
     const room = Math.max(1, (out.rows ?? 0) - BOARD_MARGIN);
-    return withinRoom(lines, room).map((line) => fitted(line, out.columns ?? 80));
+    const tail = footerLines(footer(rows, waves, headed, waiting), room);
+    return [...withinRoom(lines, Math.max(1, room - tail.length)), ...tail].map((line) => fitted(line, out.columns ?? 80));
   };
   const paint = (above: readonly string[]): void => {
     const lines = board();
@@ -166,20 +220,28 @@ export function boardProgress(out: TerminalOut, rows: readonly BoardRow[], width
     out.write(`${back}\r\u001b[J${[...above, ...lines].map((line) => `${line}\n`).join('')}`);
     drawn = lines.length;
   };
+  // The header for `name`'s wave when it is the first of that wave to start or settle, else nothing.
+  const header = (name: string): string[] => {
+    const wave = byName.get(name)?.wave;
+    if (waves < 2 || wave === undefined || wave <= headed) return [];
+    headed = wave;
+    return [waveHeader(wave, width)];
+  };
   paint([]);
   const stop = clock.every(TICK_MS, () => { if (running.size > 0) paint([]); });
-  let closed = false;
   return {
     started: (name) => {
       if (closed || !byName.has(name)) return;
+      const above = header(name);
       running.set(name, clock.now());
-      paint([]);
+      paint(above);
     },
     settled: (name, status, details) => {
       if (closed || !byName.has(name)) return;
+      const above = header(name);
       running.delete(name);
       settled.add(name);
-      paint([status, ...details]);
+      paint([...above, status, ...details]);
     },
     close: () => {
       if (closed) return;

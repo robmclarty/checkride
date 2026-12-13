@@ -17,6 +17,12 @@ moving the pin.
   now, counting their seconds, and a `· N waiting` line. Each status line,
   and what the check found, prints above it for good as the check settles. A
   board that still outgrows the window shows the rows that fit and `… N more`.
+- **The board shows the waves.** A run of more than one wave prints a
+  `// wave N ////` divider above each wave's results, its slashes running to
+  the end of the durations column, and the board's last line reads
+  `· wave 3 of 6 · next: docs, spell, prose · 9 waiting`, so the schedule
+  `order` sets is visible as it runs. A `--bail` run, which takes its checks
+  one at a time, shows none.
 - **A status line's tag appears only when checkride chose the check.**
   `[detected: <file>]` and `[defaults]` still end the line, since they explain
   a check the config never named. `[config]`, `[custom]` and `[built-in]` are
@@ -35,8 +41,8 @@ moving the pin.
 #### Additive
 
 - On an interactive terminal, the board holds only the running checks and
-  a waiting count, and settled checks print above it in the order they
-  settle. The log every other stream reads is unchanged.
+  a waiting line naming the current and next wave, and settled checks print
+  above it, under a `// wave N ////` divider per wave, in the order they settle. The log every other stream reads is unchanged.
 
 ## [0.27.0] - 2026-12-13
 

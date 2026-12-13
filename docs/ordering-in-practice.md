@@ -113,9 +113,9 @@ Running 8 check(s)...
 
 That is the log, which a run prints wherever its stderr is not an interactive
 terminal: a pipe, a CI job, an agent's tool call. On a terminal the `▸`
-lines stay on a live board at the bottom instead, and a wave shows as a set of
-rows appearing on it together and settling into `✔` lines above it before the
-next set starts.
+lines stay on a live board at the bottom instead, and the schedule is printed
+outright: each wave's results sit under a `// wave N ////` divider, and the board's last
+line names the wave running and the checks waiting in the next one.
 
 A reviewer who has never seen the config can read the schedule off the terminal.
 That legibility is the primary win, and it costs nothing to keep.

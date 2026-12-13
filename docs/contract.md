@@ -2201,7 +2201,12 @@ status line and what it found as it settles. `auto` on a terminal draws a live
 board at the bottom instead: a `▸` row for each check running now, with the
 whole seconds it has run, then a `· N waiting` line. As a check settles, its
 status line and what it found print above the board for good, in the order
-checks settle, as the log prints them. The board holds only the running
+checks settle, as the log prints them. A run of more than one wave (any run
+but `--bail`'s, whose checks run one at a time) prints a `// wave N ////`
+line above each wave's first result, its slashes running to the column where
+the status lines' durations end, and its last line reads `· wave N of M · next:
+<the next wave's checks> · K waiting` until the board closes, the last wave
+included, which drops the parts it has nothing for. The board holds only the running
 checks, so it fits any window, and one with more rows than the window has
 room for shows the rows that fit and a `… N more` line. A check a run never
 reached, as `--bail` leaves them, gets a `○ … not run` line when the board
