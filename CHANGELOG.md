@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.27.3] - 2026-12-13
+
+### Fixed
+
+- **A fatal signal that arrives twice no longer orphans a check.** The run used to stop listening after the first SIGINT, SIGTERM, SIGHUP or SIGQUIT, so a second one arriving while it was stopping its checks killed it outright and left them running. pnpm 11.17 sends a script each stop twice (it keeps the script in its own process group and also passes the signal on), so `pnpm run check`, `checkride gate` and `checkride triage` could all leave a check behind on Ctrl-C or a harness kill. A repeat within 500 ms now counts as the same stop. A later one, an impatient second Ctrl-C, still ends the run at once, but SIGKILLs every running check first. This was the cause of the macOS CI failure 0.27.2 instrumented.
+
 ## [0.27.2] - 2026-12-13
 
 ### Internal
@@ -5497,6 +5503,7 @@ The first real release. (`0.0.0` was a name-claim placeholder.)
 - Flags: `--only`, `--skip`, `--bail`, `--json`, `--changed`, `--all`,
   `--include`.
 
+[0.27.3]: https://www.npmjs.com/package/checkride/v/0.27.3
 [0.27.2]: https://www.npmjs.com/package/checkride/v/0.27.2
 [0.27.1]: https://www.npmjs.com/package/checkride/v/0.27.1
 [0.27.0]: https://www.npmjs.com/package/checkride/v/0.27.0
