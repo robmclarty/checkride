@@ -55,9 +55,9 @@ digest: .check/digest.md
 
 That is the log a pipe, a CI job or an agent reads. On an interactive
 terminal the `▸` lines don't pile up: the checks running now share a live
-board at the bottom, counting their seconds, with the wave running and the
-checks in the next one beneath them. Each status line prints above it, under
-a `// wave N ////` divider, as its check settles.
+board at the bottom, counting their time, over a progress line
+(`▰▰▰▱ wave 4 · 13/20 · 9s`). Each status line prints above it as its check
+settles, under a light rule per wave that counts the wave's time.
 
 It exits 1. Fixing one of the two defects leaves it at 1, because the exit
 code judges the whole job and not the last edit. Exit 2 means the run itself

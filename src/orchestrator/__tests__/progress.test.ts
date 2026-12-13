@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import type { Clock } from '../progress.js';
-import { boardProgress, fitted, waveHeader, logProgress, progressIn, progressMode, progressOn, takesBoard } from '../progress.js';
+import { boardProgress, boardStatus, fitted, logProgress, progressIn, progressLine, progressMode, progressOn, takesBoard, waveRule } from '../progress.js';
 
 const ROWS = [
   { name: 'types', description: 'TypeScript' },
@@ -18,7 +18,8 @@ function terminal(size: { columns?: number; rows?: number } = {}): { out: { isTT
 
 /**
  * What a terminal shows after `text`, for the writes a board makes: it moves
- * up (`ESC[nA`) to the start of a row and clears to the end of the screen
+ * up (`ESC[nA`) and down (`ESC[nB`), clears a row (`ESC[2K`) to rewrite a wave's
+ * rule, and from the start of a row clears to the end of the screen
  * (`ESC[J`) before it writes, so writing appends to the row the cursor is on.
  * The last entry is the empty line the cursor rests on.
  */
@@ -26,15 +27,21 @@ function screen(text: string): string[] {
   const lines: string[] = [''];
   let row = 0;
   // Each escape stands in as `~`, so the patterns need no control character.
-  const tokens = text.replaceAll(String.fromCodePoint(27), '~').split(/(~\[\d+A|~\[J|\r|\n)/u);
+  const tokens = text.replaceAll(String.fromCodePoint(27), '~').split(/(~\[\d+[AB]|~\[2K|~\[J|\r|\n)/u);
   for (const token of tokens.filter((t) => t !== '' && t !== '\r')) {
-    const move = /^~\[(\d+)A$/u.exec(token);
-    if (move) row -= Number(move[1]);
+    const move = /^~\[(\d+)([AB])$/u.exec(token);
+    if (move) row += Number(move[1]) * (move[2] === 'A' ? -1 : 1);
+    else if (token === '~[2K') lines[row] = '';
     else if (token === '~[J') lines.splice(row, lines.length - row, '');
     else if (token === '\n') { row += 1; lines[row] ??= ''; }
     else lines[row] = `${lines[row] ?? ''}${token}`;
   }
   return lines;
+}
+
+/** `text` as a board draws it faint. */
+function faintText(text: string): string {
+  return `\u001b[2m${text}\u001b[22m`;
 }
 
 /** A clock a test moves by hand: `advance` moves the time and fires the ticks. */
@@ -90,24 +97,31 @@ describe('the log', () => {
 });
 
 describe('the live board', () => {
-  test('holds only the running checks and a waiting count; each settled check prints above it for good, as it settles', () => {
+  test('holds only the running checks and the run\'s progress; each settled check prints above it for good, as it settles', () => {
     const t = terminal();
-    const p = boardProgress(t.out, ROWS, 8, handClock());
-    expect(screen(t.text())).toEqual(['', '  · 2 waiting', '']);
+    const clock = handClock();
+    const p = boardProgress(t.out, ROWS, 8, clock);
+    expect(screen(t.text())).toEqual(['', '  0/2 · 0s', '']);
     p.started('lint');
-    expect(screen(t.text())).toEqual(['  ▸ lint           0s  Oxlint', '', '  · 1 waiting', '']);
+    expect(screen(t.text())).toEqual(['  ▸ lint        0.0s   Oxlint', '', '  0/2 · 0s', '']);
     p.started('types');
     p.settled('lint', '  ✘ lint  10ms', ['           lint finding']);
-    expect(screen(t.text())).toEqual(['  ✘ lint  10ms', '           lint finding', '  ▸ types          0s  TypeScript', '']);
+    expect(screen(t.text())).toEqual(['  ✘ lint  10ms', '           lint finding', '  ▸ types       0.0s   TypeScript', '', '  1/2 · 0s', '']);
     p.settled('types', '  ✘ types 20ms', ['           types finding']);
     p.close();
-    expect(screen(t.text())).toEqual([
-      '  ✘ lint  10ms',
-      '           lint finding',
-      '  ✘ types 20ms',
-      '           types finding',
-      '',
-    ]);
+    expect(screen(t.text())).toEqual(['  ✘ lint  10ms', '           lint finding', '  ✘ types 20ms', '           types finding', '']);
+  });
+
+  test('draws a settled check in seconds from its outcome, its decimal point under a running check\'s', () => {
+    const t = terminal();
+    const p = boardProgress(t.out, ROWS, 8, handClock());
+    p.started('lint');
+    p.started('types');
+    p.settled('lint', '  ✔ lint      1419ms  Oxlint', [], { mark: '✔', ms: 1419, text: 'Oxlint', tag: '' });
+    const [settledLine, runningLine] = screen(t.text());
+    expect(settledLine).toBe('  ✔ lint        1.42s  Oxlint');
+    expect(runningLine).toBe('  ▸ types       0.0s   TypeScript');
+    expect(settledLine?.indexOf('.')).toBe(runningLine?.indexOf('.'));
   });
 
   test('marks a check --bail never reached as not run, and leaves no board behind', () => {
@@ -119,19 +133,17 @@ describe('the live board', () => {
     expect(screen(t.text())).toEqual(['  ✘ types', '  ○ lint      not run  Oxlint', '']);
   });
 
-  test('counts the seconds a running check has run, and stops counting once the board closes', () => {
+  test('counts the time a running check and the run have taken, and stops counting once the board closes', () => {
     const t = terminal();
     const clock = handClock();
     const p = boardProgress(t.out, ROWS, 8, clock);
     p.started('types');
     clock.advance(2500);
-    expect(screen(t.text())[0]).toBe('  ▸ types          2s  TypeScript');
+    expect(screen(t.text())).toEqual(['  ▸ types       2.5s   TypeScript', '', '  0/2 · 2s', '']);
     p.started('lint');
     clock.advance(1000);
-    expect(screen(t.text())).toEqual(['  ▸ types          3s  TypeScript', '  ▸ lint           1s  Oxlint', '']);
+    expect(screen(t.text()).slice(0, 2)).toEqual(['  ▸ types       3.5s   TypeScript', '  ▸ lint        1.0s   Oxlint']);
     p.settled('types', '  ✔ types 3500ms', []);
-    clock.advance(1000);
-    expect(screen(t.text())).toEqual(['  ✔ types 3500ms', '  ▸ lint           2s  Oxlint', '']);
     p.settled('lint', '  ✔ lint  2000ms', []);
     p.close();
     expect(clock.ticking()).toBe(false);
@@ -142,80 +154,102 @@ describe('the live board', () => {
     const many = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => ({ name, description: name.toUpperCase() }));
     const p = boardProgress(t.out, many, 8, handClock());
     for (const r of many.slice(0, 5)) p.started(r.name);
-    expect(screen(t.text())).toEqual(['  ▸ a              0s  A', '  ▸ b              0s  B', '  ▸ c              0s  C', '  … 2 more', '', '  · 1 waiting', '']);
+    expect(screen(t.text())).toEqual(['  ▸ a           0.0s   A', '  ▸ b           0.0s   B', '  ▸ c           0.0s   C', '  … 2 more', '', '  0/6 · 0s', '']);
   });
 
   test('a window too short for the blank line keeps the last line, and one shorter still keeps a row', () => {
     const four = terminal({ rows: 4 });
     boardProgress(four.out, ROWS, 8, handClock()).started('types');
-    expect(screen(four.text())).toEqual(['  ▸ types          0s  TypeScript', '  · 1 waiting', '']);
+    expect(screen(four.text())).toEqual(['  ▸ types       0.0s   TypeScript', '  0/2 · 0s', '']);
     const three = terminal({ rows: 3 });
     boardProgress(three.out, ROWS, 8, handClock()).started('types');
-    expect(screen(three.text())).toEqual(['  ▸ types          0s  TypeScript', '']);
+    expect(screen(three.text())).toEqual(['  ▸ types       0.0s   TypeScript', '']);
   });
 
-  test('heads each wave above its results, and names the running wave and the next one beneath the board', () => {
+  test('heads each wave with a rule whose time counts up in place and settles on the wave\'s whole time', () => {
     const t = terminal();
+    const clock = handClock();
     const waved = [
       { name: 'types', description: 'TypeScript', wave: 0 },
       { name: 'lint', description: 'Oxlint', wave: 0 },
       { name: 'dead', description: 'Fallow', wave: 1 },
       { name: 'test', description: 'Vitest', wave: 2 },
     ];
-    const p = boardProgress(t.out, waved, 8, handClock());
-    expect(screen(t.text())).toEqual(['', '  · 3 waves · next: types, lint · 4 waiting', '']);
+    const p = boardProgress(t.out, waved, 8, clock);
+    expect(screen(t.text())).toEqual(['', '  ▱▱▱ wave 1 · 0/4 · 0s', '']);
     p.started('types');
     p.started('lint');
-    expect(screen(t.text()).slice(-3)).toEqual(['', '  · wave 1 of 3 · next: dead · 2 waiting', '']);
+    expect(screen(t.text())[0]).toBe('  ── wave 1 ─── 0.00s');
+    clock.advance(1000);
     p.settled('types', '  ✔ types', []);
-    p.settled('lint', '  ✔ lint', []);
+    // The rule counts on in place, above the results already printed beneath it.
+    expect(screen(t.text()).slice(0, 2)).toEqual(['  ── wave 1 ─── 1.00s', '  ✔ types']);
+    clock.advance(420);
+    p.settled('lint', '  ✘ lint', ['           a finding']);
+    clock.advance(5000);
     p.started('dead');
     expect(screen(t.text())).toEqual([
-      '  // wave 1 /////////',
+      '  ── wave 1 ─── 1.42s',
       '  ✔ types',
-      '  ✔ lint',
-      '  // wave 2 /////////',
-      '  ▸ dead           0s  Fallow',
+      '  ✘ lint',
+      '           a finding',
+      '  ── wave 2 ─── 0.00s',
+      '  ▸ dead        0.0s   Fallow',
       '',
-      '  · wave 2 of 3 · next: test · 1 waiting',
+      '  ▰▱▱ wave 2 · 2/4 · 6s',
       '',
     ]);
-    p.settled('dead', '  ✔ dead', []);
-    p.started('test');
-    // The last wave keeps its line though nothing waits any more.
-    expect(screen(t.text()).slice(-4)).toEqual(['  ▸ test           0s  Vitest', '', '  · wave 3 of 3', '']);
-    p.settled('test', '  ○ test  skip', []);
-    p.close();
-    expect(screen(t.text()).slice(-3)).toEqual(['  // wave 3 /////////', '  ○ test  skip', '']);
-  });
-
-  test('a check that skips without starting still heads its wave', () => {
-    const t = terminal();
-    const p = boardProgress(t.out, [{ name: 'dead', description: 'Fallow', wave: 0 }, { name: 'test', description: 'Vitest', wave: 1 }], 8, handClock());
+    clock.advance(250);
     p.settled('dead', '  ✔ dead', []);
     // A check that skips settles without starting, and still heads its wave.
     p.settled('test', '  ○ test  skip', []);
     p.close();
-    expect(screen(t.text())).toEqual(['  // wave 1 /////////', '  ✔ dead', '  // wave 2 /////////', '  ○ test  skip', '']);
+    expect(screen(t.text())).toEqual([
+      '  ── wave 1 ─── 1.42s',
+      '  ✔ types',
+      '  ✘ lint',
+      '           a finding',
+      '  ── wave 2 ─── 0.25s',
+      '  ✔ dead',
+      '  ── wave 3 ─── 0.00s',
+      '  ○ test  skip',
+      '',
+    ]);
   });
 
-  test('a wave header runs its slashes to where a status line\'s duration ends', () => {
-    const header = waveHeader(0, 15);
-    const status = `  ✔ ${'schema'.padEnd(15)} ${'156ms'.padStart(8)}`;
-    expect(header).toBe('  // wave 1 ////////////////');
-    expect(header).toHaveLength(status.length);
-    expect(waveHeader(9, 8)).toBe('  // wave 10 ////////');
-    expect(waveHeader(0, 0)).toBe('  // wave 1 //');
+  test('stops rewriting a rule once it has scrolled off the screen, and keeps the time it last showed', () => {
+    const t = terminal({ rows: 6 });
+    const clock = handClock();
+    const waved = [{ name: 'a', description: 'A', wave: 0 }, { name: 'b', description: 'B', wave: 0 }, { name: 'c', description: 'C', wave: 1 }];
+    const p = boardProgress(t.out, waved, 8, clock);
+    p.started('a');
+    p.started('b');
+    clock.advance(1000);
+    p.settled('a', '  ✔ a', ['           1', '           2', '           3', '           4', '           5']);
+    clock.advance(1000);
+    p.settled('b', '  ✔ b', []);
+    // Six lines printed under it in a six-row window: the rule is out of reach and stays at what it last showed.
+    expect(screen(t.text())[0]).toBe('  ── wave 1 ─── 1.00s');
+    p.close();
   });
 
-  test('prints no wave lines for a run of one wave, or one that does not wave, as --bail runs', () => {
+  test('prints no rules and no bar for a run of one wave, or one that does not wave, as --bail runs', () => {
     const one = terminal();
     const p = boardProgress(one.out, ROWS.map((r) => ({ ...r, wave: 0 })), 8, handClock());
     p.started('types');
-    expect(screen(one.text())).toEqual(['  ▸ types          0s  TypeScript', '', '  · 1 waiting', '']);
+    p.settled('types', '  ✔ types', []);
+    expect(screen(one.text())).toEqual(['  ✔ types', '', '  1/2 · 0s', '']);
     const none = terminal();
     boardProgress(none.out, ROWS, 8, handClock()).started('types');
-    expect(screen(none.text())).toEqual(['  ▸ types          0s  TypeScript', '', '  · 1 waiting', '']);
+    expect(screen(none.text())).toEqual(['  ▸ types       0.0s   TypeScript', '', '  0/2 · 0s', '']);
+  });
+
+  test('draws its secondary text faint when asked, and cuts a row before styling it', () => {
+    const t = terminal({ columns: 30 });
+    const p = boardProgress(t.out, ROWS, 8, handClock(), { faint: true });
+    p.started('types');
+    expect(t.text()).toContain(`  ▸ types    ${faintText('   0.0s   TypeS…')}`);
+    expect(t.text()).toContain(faintText('  0/2 · 0s'));
   });
 
   test('cuts a row to the window, so it never wraps', () => {
@@ -224,6 +258,31 @@ describe('the live board', () => {
     expect((screen(t.text())[0] ?? '').length).toBeLessThan(20);
     expect(fitted('abcdef', 5)).toBe('abc…');
     expect(fitted('abc', 5)).toBe('abc');
+  });
+});
+
+describe('the board\'s pieces', () => {
+  test('a wave rule ends where a status line\'s time ends, its time under theirs', () => {
+    const status = `  ✔ ${'schema'.padEnd(15)} ${'0.14s'.padStart(8)}`;
+    expect(waveRule(1, 1419, 15)).toBe('  ── wave 2 ────────── 1.42s');
+    expect(waveRule(1, 1419, 15)).toHaveLength(status.length);
+    expect(waveRule(0, 50, 0)).toBe('  ── wave 1 ── 0.05s');
+    expect(waveRule(0, 50, 8, { faint: true })).toBe('  \u001b[2m── wave 1 ─── 0.05s\u001b[22m');
+  });
+
+  test('a board status line times in seconds, and a skip says so in the time column', () => {
+    const plain = { faint: false };
+    expect(boardStatus('lint', { mark: '✔', ms: 1419, text: 'Oxlint', tag: '' }, 8, plain)).toBe('  ✔ lint        1.42s  Oxlint');
+    expect(boardStatus('types', { mark: '✘', ms: 40, text: 'tsc', tag: '[detected: tsconfig.json]' }, 8, plain)).toBe('  ✘ types       0.04s  tsc  [detected: tsconfig.json]');
+    expect(boardStatus('test', { mark: '○', ms: null, text: 'no tool', tag: '' }, 8, plain)).toBe('  ○ test         skip  no tool');
+    expect(boardStatus('lint', { mark: '✔', ms: 5, text: 'Oxlint', tag: '' }, 8, { faint: true })).toBe('  ✔ lint     \u001b[2m   0.01s  Oxlint\u001b[22m');
+  });
+
+  test('the last line: a bar and the running wave only when the run waves, then done of total and the time taken', () => {
+    expect(progressLine({ waves: 7, finishedWaves: 6, done: 19, total: 20, ms: 38_400 })).toBe('  ▰▰▰▰▰▰▱ wave 7 · 19/20 · 38s');
+    expect(progressLine({ waves: 7, finishedWaves: 7, done: 20, total: 20, ms: 65_000 })).toBe('  ▰▰▰▰▰▰▰ 20/20 · 1m 05s');
+    expect(progressLine({ waves: 1, finishedWaves: 0, done: 3, total: 9, ms: 999 })).toBe('  3/9 · 0s');
+    expect(progressLine({ waves: 0, finishedWaves: 0, done: 0, total: 2, ms: 0 })).toBe('  0/2 · 0s');
   });
 });
 

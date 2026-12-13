@@ -2199,14 +2199,21 @@ wherever stderr is not an interactive terminal of known height, `CI` is set or
 `TERM` is `dumb`, print the log: a `▸` line as each check starts, then its
 status line and what it found as it settles. `auto` on a terminal draws a live
 board at the bottom instead: a `▸` row for each check running now, with the
-whole seconds it has run, then a `· N waiting` line. As a check settles, its
-status line and what it found print above the board for good, in the order
-checks settle, as the log prints them. A run of more than one wave (any run
-but `--bail`'s, whose checks run one at a time) prints a `// wave N ////`
-line above each wave's first result, its slashes running to the column where
-the status lines' durations end, and its last line reads `· wave N of M · next:
-<the next wave's checks> · K waiting` until the board closes, the last wave
-included, which drops the parts it has nothing for. The board holds only the running
+time it has run, then, after a blank line, the run's progress, `<done>/<total>
+· <time taken>`. As a check settles, its status line and what it found print
+above the board for good, in the order checks settle. The board's status lines
+time in seconds to two places (`1.42s`), so their decimal points line up, and
+its running rows to one place, lined up with them; the log's status lines keep
+`ms`. A run of more than one wave (any run but `--bail`'s, whose checks run one
+at a time) heads each wave's results with a light rule, `── wave N ───
+1.42s`, its time set in the column the status lines' times end in. The board
+rewrites the rule in place as the wave runs, counting from its first start,
+and leaves it at the wave's whole time once its last check settles; a rule
+that has scrolled off the screen keeps the time it last showed. Its progress line then opens with a bar of one segment per wave,
+filled as each wave finishes, and the wave running: `▰▰▱▱ wave 3 · 7/10 ·
+3s`. The board draws its times, descriptions, rules and progress line faint
+(SGR 2), so the marks and names stand out, unless `NO_COLOR` is set to
+anything but empty; the log never styles. The board holds only the running
 checks, so it fits any window, and one with more rows than the window has
 room for shows the rows that fit and a `… N more` line. A check a run never
 reached, as `--bail` leaves them, gets a `○ … not run` line when the board

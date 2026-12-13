@@ -26,7 +26,7 @@ import type { Failure } from './excerpt.js';
 import { failureExcerpt, plain, shownOf, visibleKey } from './excerpt.js';
 import type { Place } from './place.js';
 import { placeOf } from './place.js';
-import { checkIdentity, formatStatusLine, provenanceFields, REPORT_INDENT, skippedEntry } from './report.js';
+import { checkIdentity, formatStatusLine, provenanceFields, REPORT_INDENT, skippedEntry, statusOutcome } from './report.js';
 import { killLiveChecks, runtimeArgs } from './spawn.js';
 import type { CheckRun, CheckRunner, Drift, RunnerOutcome, SummaryCheck } from './types.js';
 
@@ -281,7 +281,7 @@ function handleSkip(r: ResolvedCheck, unavailable: string | null, ctx: RunContex
     unavailable !== null ? { ...r, skip: `'${r.adapter?.command} ${r.adapter?.args[0]}' is unavailable under ${unavailable}` } : r,
     ctx.targets !== null,
   );
-  ctx.progress.settled(checkName(r), `  ○ ${entry.name.padEnd(ctx.nameWidth)}      skip  ${entry.reason ?? ''}`, []);
+  ctx.progress.settled(checkName(r), `  ○ ${entry.name.padEnd(ctx.nameWidth)}      skip  ${entry.reason ?? ''}`, [], { mark: '○', ms: null, text: entry.reason ?? '', tag: '' });
   return entry;
 }
 
@@ -301,7 +301,7 @@ function reportCheckResult(ctx: Pick<RunContext, 'progress' | 'nameWidth'>, name
   const found = red === null
     ? []
     : [...(red.reason !== null ? [`${REPORT_INDENT}${plain(red.reason)}`] : []), ...newFindingsList(mask), ...failureExcerpt(red.failure, red.shown)];
-  ctx.progress.settled(name, formatStatusLine(entry, ctx.nameWidth), [...baselined, ...found]);
+  ctx.progress.settled(name, formatStatusLine(entry, ctx.nameWidth), [...baselined, ...found], statusOutcome(entry));
 }
 
 /**

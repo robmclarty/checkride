@@ -14,15 +14,22 @@ moving the pin.
 - **The terminal board fits any window.** 0.27.0's board listed every check,
   so a run with more checks than the window had rows (20 checks need 22)
   quietly fell back to the log. The board now holds only the checks running
-  now, counting their seconds, and a `· N waiting` line. Each status line,
-  and what the check found, prints above it for good as the check settles. A
-  board that still outgrows the window shows the rows that fit and `… N more`.
-- **The board shows the waves.** A run of more than one wave prints a
-  `// wave N ////` divider above each wave's results, its slashes running to
-  the end of the durations column, and the board's last line reads
-  `· wave 3 of 6 · next: docs, spell, prose · 9 waiting`, so the schedule
-  `order` sets is visible as it runs. A `--bail` run, which takes its checks
-  one at a time, shows none.
+  now, counting their time, and a progress line, `19/20 · 38s`. Each status
+  line, and what the check found, prints above it for good as the check
+  settles. A board that still outgrows the window shows the rows that fit and
+  `… N more`.
+- **The board shows the waves.** A run of more than one wave heads each
+  wave's results with a light rule, `── wave 2 ───── 1.42s`, its time set in
+  the column the check times end in. The rule counts up in place as the wave
+  runs and settles on the wave's whole time, so a reader sees what each
+  barrier cost. The progress line opens with a bar of one segment per
+  wave and the wave running, `▰▰▰▰▰▰▱ wave 7 · 19/20 · 38s`. A `--bail` run,
+  which takes its checks one at a time, shows neither.
+- **The board times in seconds and recedes what's secondary.** Its status
+  lines read `1.42s`, two places so the decimal points line up, and a running
+  check `3.0s`; the log keeps `ms`. Times, descriptions, rules and the
+  progress line draw faint, so the marks and names stand out. `NO_COLOR` turns
+  the styling off.
 - **A status line's tag appears only when checkride chose the check.**
   `[detected: <file>]` and `[defaults]` still end the line, since they explain
   a check the config never named. `[config]`, `[custom]` and `[built-in]` are
@@ -40,9 +47,11 @@ moving the pin.
 
 #### Additive
 
-- On an interactive terminal, the board holds only the running checks and
-  a waiting line naming the current and next wave, and settled checks print
-  above it, under a `// wave N ////` divider per wave, in the order they settle. The log every other stream reads is unchanged.
+- On an interactive terminal, the board holds only the running checks and a
+  progress line, settled checks print above it in seconds in the order they
+  settle, each wave opens with a rule timed in place, and secondary text is faint
+  unless `NO_COLOR` is set. The log every other stream reads is unchanged.
+- `RunOptions.faint`, whether a programmatic run's board may draw faint text.
 
 ## [0.27.0] - 2026-12-13
 

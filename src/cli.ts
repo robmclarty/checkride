@@ -956,9 +956,10 @@ function annotateOption(flag: string | undefined, deps: CliDeps): { annotate?: A
  * the environment says the terminal can't redraw ({@link progressIn}). A
  * value it doesn't accept is a usage error.
  */
-function progressOption(flag: string | undefined, deps: CliDeps): { progress: ProgressMode } {
+function progressOption(flag: string | undefined, deps: CliDeps): { progress: ProgressMode; faint: boolean } {
   const env = deps.env ?? process.env;
-  return { progress: progressIn(progressMode(flagOrVariable('--progress', flag, PROGRESS_ENV, env)), env) };
+  // https://no-color.org: a NO_COLOR set to anything but empty asks for no styling.
+  return { progress: progressIn(progressMode(flagOrVariable('--progress', flag, PROGRESS_ENV, env)), env), faint: (env['NO_COLOR'] ?? '') === '' };
 }
 
 /**

@@ -13,6 +13,7 @@ import { DIGEST_FILE } from '../digest/index.js';
 import { chainCanRun } from '../launch/index.js';
 import { packNamed, TOOLS } from '../packs/index.js';
 import { checkName, selectedBy } from '../targets/index.js';
+import type { Outcome } from './progress.js';
 import { selectChecks } from './select.js';
 import type { Out, RunFlags, Summary, SummaryCheck, SummaryGit, SummaryRun, SummaryTarget } from './types.js';
 
@@ -113,6 +114,11 @@ export function formatStatusLine(check: SummaryCheck, width: number): string {
   const duration = `${check.duration_ms}ms`.padStart(8);
   const tag = statusTag(check.origin, check.detected_by);
   return `  ${mark} ${name} ${duration}  ${check.description}${tag ? `  ${tag}` : ''}`;
+}
+
+/** A settled check's status line in parts, for a board to draw its own ({@link formatStatusLine} is the log's). */
+export function statusOutcome(check: SummaryCheck): Outcome {
+  return { mark: check.ok ? '✔' : '✘', ms: check.duration_ms, text: check.description, tag: statusTag(check.origin, check.detected_by) };
 }
 
 export function skippedEntry(resolved: ResolvedCheck, multiTarget: boolean): SummaryCheck {

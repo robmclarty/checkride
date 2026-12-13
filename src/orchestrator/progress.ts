@@ -1,12 +1,12 @@
 /**
  * How a run shows its checks' progress on stderr. On an interactive terminal
  * it is a live board: a row for each check that is running, counting the
- * seconds it has run, and a line counting the checks still waiting. As a check
+ * seconds it has run, and a last line with the run's progress. As a check
  * settles, its status line and what it found print above the board for good,
  * so the board only ever holds the checks running now, and fits any window.
- * A run of more than one wave prints a `// wave N ////` line above each wave's
- * results, and the board's last line names the wave running and the checks in
- * the next. Anywhere else (a pipe, a file, CI, an agent's tool call, a `--json`
+ * The board times in seconds, its decimal points lined up, and a run of more
+ * than one wave heads each wave's results with a light rule whose time counts
+ * up in place and settles on the wave's whole time. Secondary text is faint where the run allows it. Anywhere else (a pipe, a file, CI, an agent's tool call, a `--json`
  * run, or a run asked for it with `--progress log`) it is the log every run
  * printed before: a `▸` line as a check starts, then its status line and what
  * it found as it settles.
@@ -47,11 +47,24 @@ export function progressMode(asked: Named | null): ProgressMode | null {
 export type Progress = {
   /** The check started its tool. */
   started: (name: string) => void;
-  /** The check settled: its status line, and what it found beneath it. */
-  settled: (name: string, status: string, details: readonly string[]) => void;
+  /**
+   * The check settled: its status line, what it found beneath it, and the
+   * parts of the status line, from which a board draws its own (in seconds,
+   * its secondary text faint). Without them a board prints `status` as given.
+   */
+  settled: (name: string, status: string, details: readonly string[], outcome?: Outcome) => void;
   /** The run's checks are done, or it stopped short: clear the board and name the checks it never reached. */
   close: () => void;
 };
+
+/**
+ * A settled check's status line in parts: its mark, its duration in ms (`null`
+ * for a check that skipped), what it is (or why it skipped), and its tag.
+ */
+export type Outcome = { mark: '✔' | '✘' | '○'; ms: number | null; text: string; tag: string };
+
+/** How a live board draws: `faint`, whether secondary text may be drawn faint (`NO_COLOR` unset). */
+export type BoardStyle = { faint: boolean };
 
 /** A check as the board lists it: its name, what it is, and the wave it runs in (0 first), when the run waves. */
 export type BoardRow = { name: string; description: string; wave?: number };
@@ -102,8 +115,8 @@ export function takesBoard(out: TerminalOut): boolean {
 }
 
 /** The progress a run prints on `out`: a live board under `auto` where `out` takes one ({@link takesBoard}), else the log. */
-export function progressOn(out: TerminalOut, mode: ProgressMode, rows: readonly BoardRow[], width: number): Progress {
-  return mode === 'auto' && takesBoard(out) ? boardProgress(out, rows, width) : logProgress(out, rows);
+export function progressOn(out: TerminalOut, mode: ProgressMode, rows: readonly BoardRow[], width: number, style: BoardStyle = { faint: false }): Progress {
+  return mode === 'auto' && takesBoard(out) ? boardProgress(out, rows, width, REAL_CLOCK, style) : logProgress(out, rows);
 }
 
 /** The log: each line as it happens, in the order checks start and settle. */
@@ -114,6 +127,24 @@ export function logProgress(out: Out, rows: readonly BoardRow[]): Progress {
     settled: (_name, status, details) => { out.write([status, ...details].map((line) => `${line}\n`).join('')); },
     close: () => {},
   };
+}
+
+/** `text` drawn faint (SGR 2, closed by 22) when `faint`, else as it is. */
+function faintIf(faint: boolean, text: string): string {
+  return faint && text !== '' ? `\u001b[2m${text}\u001b[22m` : text;
+}
+
+/** A duration in seconds to two places, `1.42s`, so a column of them lines up on the decimal point. */
+function boardSeconds(ms: number): string {
+  return `${(ms / 1000).toFixed(2)}s`;
+}
+
+/**
+ * A running check's time, to one place and a space, `3.0s `, so its decimal
+ * point lines up with {@link boardSeconds} above it while it counts.
+ */
+function runningSeconds(ms: number): string {
+  return `${(ms / 1000).toFixed(1)}s `;
 }
 
 /** A board row before its check settles, its columns aligned with the status line it becomes. */
@@ -127,6 +158,22 @@ export function fitted(line: string, columns: number): string {
 }
 
 /**
+ * A line already cut to the window, its first `keep` characters as they are
+ * and the rest faint: a row's mark and name stand out, its time and what it is
+ * recede. Cutting first means an escape sequence never counts toward the width.
+ */
+function faintTail(line: string, keep: number, faint: boolean): string {
+  return `${line.slice(0, keep)}${faintIf(faint, line.slice(keep))}`;
+}
+
+/** The status line a board prints for a settled check: its time in seconds, its time and what it is faint. */
+export function boardStatus(name: string, outcome: Outcome, width: number, style: BoardStyle): string {
+  const time = outcome.ms === null ? 'skip' : boardSeconds(outcome.ms);
+  const tag = outcome.tag === '' ? '' : `  ${outcome.tag}`;
+  return `  ${outcome.mark} ${name.padEnd(width)} ${faintIf(style.faint, `${time.padStart(8)}  ${outcome.text}`)}${tag}`;
+}
+
+/**
  * `lines` cut to `room` lines at most: the first `room - 1` and a line
  * counting the rest, so a board never grows past the window.
  */
@@ -137,14 +184,24 @@ function withinRoom(lines: readonly string[], room: number): string[] {
 }
 
 /**
- * The line above a wave's results, `// wave N ////…`, its slashes running on
- * to the column where a status line's duration ends, so the divide lines up
- * with the times beneath it.
+ * The light rule that heads a wave's results, `── wave N ───── 1.42s`: the
+ * wave's time so far, from its first start, set in the column the status
+ * lines' times end in, so it lines up with the times beneath it. The board
+ * rewrites it as the wave runs and leaves it at the wave's whole time.
  */
-export function waveHeader(wave: number, width: number): string {
-  const start = `// wave ${wave + 1} `;
-  // A status line is `<mark> <name> <duration>`: 1 + 1 + width + 1 + 8 columns after its indent.
-  return `  ${start}${'/'.repeat(Math.max(2, width + 11 - start.length))}`;
+export function waveRule(wave: number, ms: number, width: number, style: BoardStyle = { faint: false }): string {
+  const label = `── wave ${wave + 1} `;
+  const time = ` ${boardSeconds(ms)}`;
+  // A status line is `<mark> <name> <time>`: 1 + 1 + width + 1 + 8 columns after its indent.
+  const fill = '─'.repeat(Math.max(2, width + 11 - label.length - time.length));
+  return `  ${faintIf(style.faint, `${label}${fill}${time}`)}`;
+}
+
+/** The rows `line` takes on a terminal `columns` wide, once it wraps; its escape sequences take none. */
+function screenRows(line: string, columns: number): number {
+  // oxlint-disable-next-line no-control-regex -- matching the SGR sequences the board itself writes, to measure the text without them.
+  const visible = line.replaceAll(/\u001b\[[0-9;]*m/gu, '');
+  return Math.max(1, Math.ceil(visible.length / Math.max(1, columns)));
 }
 
 /** How many waves `rows` run in: one more than the highest wave a row names, and 0 when none names one. */
@@ -152,23 +209,23 @@ function waveCount(rows: readonly BoardRow[]): number {
   return rows.reduce((n, r) => Math.max(n, (r.wave ?? -1) + 1), 0);
 }
 
+/** Time since a run began, `38s`, or `1m 05s` from a minute on. */
+function elapsed(ms: number): string {
+  const total = Math.floor(ms / 1000);
+  return total < 60 ? `${total}s` : `${Math.floor(total / 60)}m ${String(total % 60).padStart(2, '0')}s`;
+}
+
 /**
- * The board's last line: in a run of more than one wave, which wave runs now
- * (`headed`, 0-based, -1 before any) and the checks in the one after it, then
- * how many checks wait. A waved run keeps the line until the board closes, the
- * last wave included, where nothing waits; a run of one wave shows it only
- * while something waits, and `null` once nothing does.
+ * The board's last line: in a run of more than one wave, a bar of one segment
+ * per wave, filled as each wave finishes, and the wave running now; then how
+ * many checks are done of the run's, and how long the run has taken. It names
+ * only what the screen doesn't already show, and guesses at no time left.
  */
-function footer(rows: readonly BoardRow[], waves: number, headed: number, waiting: number): string | null {
-  const count = waiting > 0 ? [`${waiting} waiting`] : [];
-  if (waves < 2) return count.length > 0 ? `  · ${count.join('')}` : null;
-  const next = rows.filter((r) => r.wave === headed + 1).map((r) => r.name);
-  const parts = [
-    ...(headed >= 0 ? [`wave ${headed + 1} of ${waves}`] : [`${waves} waves`]),
-    ...(next.length > 0 ? [`next: ${next.join(', ')}`] : []),
-    ...count,
-  ];
-  return `  · ${parts.join(' · ')}`;
+export function progressLine(progress: { waves: number; finishedWaves: number; done: number; total: number; ms: number }): string {
+  const { waves, finishedWaves, done, total, ms } = progress;
+  const bar = waves < 2 ? [] : [`${'▰'.repeat(finishedWaves)}${'▱'.repeat(waves - finishedWaves)} `];
+  const wave = waves < 2 || finishedWaves >= waves ? [] : [`wave ${finishedWaves + 1}`];
+  return `  ${bar.join('')}${[...wave, `${done}/${total}`, elapsed(ms)].join(' · ')}`;
 }
 
 /**
@@ -177,71 +234,114 @@ function footer(rows: readonly BoardRow[], waves: number, headed: number, waitin
  * most. A window too short for both keeps the line and drops the blank, and
  * one with room for a single row keeps that row instead.
  */
-function footerLines(last: string | null, room: number): string[] {
-  if (last === null || room < 2) return [];
+function footerLines(last: string, room: number): string[] {
+  if (room < 2) return [];
   return room >= 3 ? ['', last] : [last];
 }
 
 /**
- * The live board: the checks running now, then how many still wait. Every
- * write moves up over the board it drew last, clears to the end of the screen,
- * prints what settled since above, and draws the board again, so the cursor
- * always rests at the start of the line beneath it and anything printed after
- * it, or a Ctrl-C mid-run, lands below. Rows are cut to the window's width so
- * none wraps, and the board to its height, so its top row is always on screen
- * to move back up to. Each tick of `clock` redraws it with the whole seconds
- * each running check has run.
+ * The wave whose rule the board printed last: which wave, when its first check
+ * began, when its last settled (`null` while it runs), how many of its checks
+ * have settled of how many, the screen rows printed beneath its rule since,
+ * and whether the board may still rewrite it, which it can only while the
+ * rule is on screen.
  */
-export function boardProgress(out: TerminalOut, rows: readonly BoardRow[], width: number, clock: Clock = REAL_CLOCK): Progress {
+type WaveHead = { wave: number; since: number; until: number | null; settled: number; size: number; below: number; live: boolean };
+
+/**
+ * The live board: the checks running now, then the run's progress. Every
+ * write moves up over the board it drew last, rewrites the running wave's rule
+ * above it with the wave's time so far, clears to the end of the screen,
+ * prints what settled since, and draws the board again, so the cursor always
+ * rests at the start of the line beneath it and anything printed after it, or
+ * a Ctrl-C mid-run, lands below. Rows are cut to the window's width so none
+ * wraps, and the board to its height, so its top row is always on screen to
+ * move back up to. A rule that has scrolled off screen keeps the time it last
+ * showed. Each tick of `clock` redraws the board and the rule with the time
+ * each running check, the wave and the run have taken.
+ */
+export function boardProgress(out: TerminalOut, rows: readonly BoardRow[], width: number, clock: Clock = REAL_CLOCK, style: BoardStyle = { faint: false }): Progress {
   const byName = new Map(rows.map((r) => [r.name, r]));
   // Kept in the order the checks started, so a row never jumps as others start and settle.
   const running = new Map<string, number>();
   const settled = new Set<string>();
   const waves = waveCount(rows);
-  // The wave whose header printed last, 0-based; -1 before any.
-  let headed = -1;
+  const began = clock.now();
+  let head: WaveHead | null = null;
+  let finishedWaves = 0;
   let drawn = 0;
   let closed = false;
+  const columns = (): number => out.columns ?? 80;
   const board = (): string[] => {
     // A closed board draws nothing, so closing it clears it and leaves no line behind.
     if (closed) return [];
     const lines = [...running].map(([name, since]) => {
       const row = byName.get(name) ?? { name, description: '' };
-      return pendingRow('▸', row, width, `${Math.floor((clock.now() - since) / 1000)}s`);
+      return faintTail(fitted(pendingRow('▸', row, width, runningSeconds(clock.now() - since)), columns()), width + 5, style.faint);
     });
-    const waiting = rows.filter((r) => !running.has(r.name) && !settled.has(r.name)).length;
     const room = Math.max(1, (out.rows ?? 0) - BOARD_MARGIN);
-    const tail = footerLines(footer(rows, waves, headed, waiting), room);
-    return [...withinRoom(lines, Math.max(1, room - tail.length)), ...tail].map((line) => fitted(line, out.columns ?? 80));
+    const last = progressLine({ waves, finishedWaves, done: settled.size, total: rows.length, ms: clock.now() - began });
+    const tail = footerLines(faintIf(style.faint, fitted(last, columns())), room);
+    return [...withinRoom(lines, Math.max(1, room - tail.length)), ...tail];
+  };
+  /** The running wave's rule redrawn in place, from the top of the board, when it is still on screen; else nothing. */
+  const rewriteHead = (): string => {
+    // A rule not yet printed (it is in this very write) has nothing to rewrite.
+    if (head === null || !head.live || head.below < 0) return '';
+    const up = head.below + 1;
+    // The cursor sits at the board's top; the screen holds `rows - 1` rows above the line it ends on.
+    if (up + drawn > (out.rows ?? 0) - 1) {
+      head.live = false;
+      return '';
+    }
+    const rule = waveRule(head.wave, (head.until ?? clock.now()) - head.since, width, style);
+    // A finished wave's rule is final once written.
+    if (head.until !== null) head.live = false;
+    return `\u001b[${up}A\r\u001b[2K${rule}\u001b[${up}B\r`;
   };
   const paint = (above: readonly string[]): void => {
     const lines = board();
-    const back = drawn > 0 ? `\u001b[${drawn}A` : '';
-    out.write(`${back}\r\u001b[J${[...above, ...lines].map((line) => `${line}\n`).join('')}`);
+    const back = drawn > 0 ? `\u001b[${drawn}A\r` : '\r';
+    out.write(`${back}${rewriteHead()}\u001b[J${[...above, ...lines].map((line) => `${line}\n`).join('')}`);
     drawn = lines.length;
+    if (head !== null) head.below += above.reduce((n, line) => n + screenRows(line, columns()), 0);
   };
-  // The header for `name`'s wave when it is the first of that wave to start or settle, else nothing.
-  const header = (name: string): string[] => {
+  /**
+   * The rule for `name`'s wave when `name` is the first of it to start or
+   * settle, else nothing. The new rule is the one the board keeps rewriting.
+   */
+  const opening = (name: string): string[] => {
     const wave = byName.get(name)?.wave;
-    if (waves < 2 || wave === undefined || wave <= headed) return [];
-    headed = wave;
-    return [waveHeader(wave, width)];
+    if (waves < 2 || wave === undefined || (head !== null && wave <= head.wave)) return [];
+    const now = clock.now();
+    // `below` starts at -1: the rule is itself the first line printed above the board.
+    head = { wave, since: now, until: null, settled: 0, size: rows.filter((r) => r.wave === wave).length, below: -1, live: true };
+    return [waveRule(wave, 0, width, style)];
+  };
+  /** Count `name` settled in the running wave, and stop that wave's clock when it was the last. */
+  const tally = (name: string): void => {
+    if (head === null || byName.get(name)?.wave !== head.wave) return;
+    head.settled += 1;
+    if (head.settled < head.size) return;
+    head.until = clock.now();
+    finishedWaves += 1;
   };
   paint([]);
-  const stop = clock.every(TICK_MS, () => { if (running.size > 0) paint([]); });
+  const stop = clock.every(TICK_MS, () => { paint([]); });
   return {
     started: (name) => {
       if (closed || !byName.has(name)) return;
-      const above = header(name);
+      const above = opening(name);
       running.set(name, clock.now());
       paint(above);
     },
-    settled: (name, status, details) => {
+    settled: (name, status, details, outcome) => {
       if (closed || !byName.has(name)) return;
-      const above = header(name);
+      const above = opening(name);
       running.delete(name);
       settled.add(name);
-      paint([...above, status, ...details]);
+      tally(name);
+      paint([...above, outcome === undefined ? status : boardStatus(name, outcome, width, style), ...details]);
     },
     close: () => {
       if (closed) return;

@@ -271,7 +271,7 @@ function openProgress(base: RunContext, selected: readonly ResolvedCheck[], widt
   if (base.bail && (options.concurrency ?? 0) > 1) {
     writeLine(base.stderr, '--concurrency ignored under --bail (fail-fast runs sequentially).');
   }
-  return progressOn(base.stderr, options.progress ?? 'auto', boardRows(selected, base.bail), width);
+  return progressOn(base.stderr, options.progress ?? 'auto', boardRows(selected, base.bail), width, { faint: options.faint ?? false });
 }
 
 /**

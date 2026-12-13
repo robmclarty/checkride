@@ -675,6 +675,15 @@ describe('runCli --progress / CHECKRIDE_PROGRESS', () => {
     expect(redrew((await onTerminal([], { CHECKRIDE_PROGRESS: '' })).stderr)).toBe(true);
   });
 
+  test('the board draws its secondary text faint, unless NO_COLOR is set to anything but empty', async () => {
+    const FAINT = '\u001b[2m';
+    expect((await onTerminal([])).stderr).toContain(FAINT);
+    expect((await onTerminal([], { NO_COLOR: '' })).stderr).toContain(FAINT);
+    const plain = await onTerminal([], { NO_COLOR: '1' });
+    expect(redrew(plain.stderr)).toBe(true);
+    expect(plain.stderr).not.toContain(FAINT);
+  });
+
   test('a value other than auto or log is a usage error, and fix and doctor refuse the flag', async () => {
     expect(await onTerminal(['--progress', 'board'])).toEqual({ code: 2, stderr: "checkride: invalid --progress 'board' (expected auto | log)\n" });
     expect(await onTerminal([], { CHECKRIDE_PROGRESS: 'quiet' })).toEqual({ code: 2, stderr: "checkride: invalid CHECKRIDE_PROGRESS 'quiet' (expected auto | log)\n" });

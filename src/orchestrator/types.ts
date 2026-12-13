@@ -399,6 +399,12 @@ export type RunOptions = RunFlags & {
    */
   progress?: ProgressMode;
   /**
+   * Whether a live board may draw its secondary text (times, descriptions,
+   * wave rules, its last line) faint. The CLI sets it unless `NO_COLOR` is
+   * set; omitted, a board draws everything plain. The log never styles.
+   */
+  faint?: boolean;
+  /**
    * Append the run's verdict as a step summary (`--summary`,
    * `CHECKRIDE_SUMMARY`): `github` writes a Markdown table to `file`, the
    * path `GITHUB_STEP_SUMMARY` names, once the summary is written: each
