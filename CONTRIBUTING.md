@@ -152,7 +152,7 @@ attested or attached. The attestation and the upload first run on a real tag.
 on; [`test/contract/`](./test/contract/) locks them. Two rules:
 
 1. A change that breaks a contract test is a **breaking change**. It needs a
-   deliberate version decision (a major bump; before 1.0.0 it was a minor), an
+   deliberate version decision (a minor bump while below 1.0.0, a major after), an
    update to `docs/contract.md`, and — never — a quiet edit that just moves
    the test.
 2. Any contract-touching change (breaking or additive) must name itself in
