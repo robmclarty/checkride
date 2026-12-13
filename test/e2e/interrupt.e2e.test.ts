@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,6 +9,27 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const CLI = join(here, '..', '..', 'dist', 'cli.js');
+
+/** One `ps` line for `pid`: pid, parent, group, state and command, or a note that it is gone. */
+function psLine(pid: string): string {
+  try {
+    return execFileSync('ps', ['-o', 'pid=,ppid=,pgid=,stat=,command=', '-p', pid], { encoding: 'utf8' }).trim();
+  } catch {
+    return `(${pid}: gone)`;
+  }
+}
+
+/**
+ * What `ps` says about `pid` and its parent, for a failure message: state (a
+ * `Z` is a zombie, which `kill(pid, 0)` still counts as alive), parent, group
+ * and command. The race this guards has failed twice on CI and never locally,
+ * so the next failure has to carry its own evidence.
+ */
+function processReport(pid: number): string {
+  const self = psLine(String(pid));
+  const parent = self.startsWith('(') ? '' : (self.split(/\s+/u)[1] ?? '');
+  return `check: ${self}${parent === '' ? '' : `\nits parent: ${psLine(parent)}`}`;
+}
 
 /**
  * True while `pid` names a live process (signal 0 probes without delivering).
@@ -255,8 +276,9 @@ describe('a signal to a command that starts a run of its own', () => {
 
       await new Promise((r) => setTimeout(r, 500)); // let the inner run forward the signal to its check
       const alive = isAlive(slowPid);
+      const report = alive ? processReport(slowPid) : '';
       if (alive) process.kill(slowPid, 'SIGKILL'); // never leak the orphan if this regresses
-      expect(alive).toBe(false);
+      expect(alive, report).toBe(false);
     }, 60_000);
   }
 });
