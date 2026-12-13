@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.27.0] - 2026-12-13
 
 ### Changed
 
@@ -23,6 +23,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   line-per-event log on a terminal too; `auto`, the default, draws the list
   where it can. Any other value is exit 2, and `fix` and `doctor` refuse the
   flag, as they do `--annotate` and `--summary`.
+
+### Internal
+
+- `CONTRIBUTING.md` no longer reads as if 1.0.0 had shipped: a breaking change is a minor bump while below 1.0.0.
 
 ### Contract
 
@@ -5438,6 +5442,7 @@ The first real release. (`0.0.0` was a name-claim placeholder.)
 - Flags: `--only`, `--skip`, `--bail`, `--json`, `--changed`, `--all`,
   `--include`.
 
+[0.27.0]: https://www.npmjs.com/package/checkride/v/0.27.0
 [0.26.0]: https://www.npmjs.com/package/checkride/v/0.26.0
 [0.25.0]: https://www.npmjs.com/package/checkride/v/0.25.0
 [0.24.1]: https://www.npmjs.com/package/checkride/v/0.24.1
