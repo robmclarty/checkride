@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.27.2] - 2026-12-13
+
+### Internal
+
+- The end-to-end test that SIGTERM to `checkride triage` stops the run it started, and that run's check, now reports the surviving check's process state (state, parent, process group) when it fails, since the race it guards has failed twice on macOS CI and never locally. No change to the package.
+
 ## [0.27.1] - 2026-12-13
 
 This release changes a surface: read "Not additive" under Contract before
@@ -5491,6 +5497,7 @@ The first real release. (`0.0.0` was a name-claim placeholder.)
 - Flags: `--only`, `--skip`, `--bail`, `--json`, `--changed`, `--all`,
   `--include`.
 
+[0.27.2]: https://www.npmjs.com/package/checkride/v/0.27.2
 [0.27.1]: https://www.npmjs.com/package/checkride/v/0.27.1
 [0.27.0]: https://www.npmjs.com/package/checkride/v/0.27.0
 [0.26.0]: https://www.npmjs.com/package/checkride/v/0.26.0
