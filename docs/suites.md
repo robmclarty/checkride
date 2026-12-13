@@ -95,8 +95,8 @@ $ checkride --suite evals
 
 Running 6 check(s) of suite evals...
 
-  ✔ schema            58ms  Data files satisfy their JSON Schemas  [built-in]
-  ✔ refusals          41ms  No false answer on a case that should be refused  [custom]
+  ✔ schema            58ms  Data files satisfy their JSON Schemas
+  ✔ refusals          41ms  No false answer on a case that should be refused
   ...
 
 ✔ all checks passed in 212ms

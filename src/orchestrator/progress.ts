@@ -1,11 +1,10 @@
 /**
  * How a run shows its checks' progress on stderr. On an interactive terminal
- * it is a live board: one row per selected check, printed up front as waiting
- * and rewritten in place as the check starts and settles, so each check keeps
- * one line whose mark is its state, and a running check's row counts the
- * seconds it has run. What a check found, the lines beneath its status line,
- * is held back and printed once beneath the board when the run's checks are
- * done. Anywhere else (a pipe, a file, CI, an agent's tool call, a `--json`
+ * it is a live board: a row for each check that is running, counting the
+ * seconds it has run, and a line counting the checks still waiting. As a check
+ * settles, its status line and what it found print above the board for good,
+ * so the board only ever holds the checks running now, and fits any window.
+ * Anywhere else (a pipe, a file, CI, an agent's tool call, a `--json`
  * run, or a run asked for it with `--progress log`) it is the log every run
  * printed before: a `▸` line as a check starts, then its status line and what
  * it found as it settles.
@@ -48,7 +47,7 @@ export type Progress = {
   started: (name: string) => void;
   /** The check settled: its status line, and what it found beneath it. */
   settled: (name: string, status: string, details: readonly string[]) => void;
-  /** The run's checks are done, or it stopped short: print what the board held back. */
+  /** The run's checks are done, or it stopped short: clear the board and name the checks it never reached. */
   close: () => void;
 };
 
@@ -77,7 +76,7 @@ const TICK_MS = 1000;
 /** Progress that prints nothing: a `--json` run's. */
 export const SILENT_PROGRESS: Progress = { started: () => {}, settled: () => {}, close: () => {} };
 
-/** Lines a live board keeps free below it, so a board that fills the screen falls back to the log. */
+/** Lines a live board leaves free in the window, so its top row is always still on screen to redraw. */
 const BOARD_MARGIN = 2;
 
 /**
@@ -92,17 +91,17 @@ export function progressIn(asked: ProgressMode | null, env: Readonly<Record<stri
 }
 
 /**
- * Whether `out` takes a live board: a terminal (`isTTY`) tall enough to hold
- * `rows` rows. A board can only rewrite lines still on screen, so one taller
- * than the window logs.
+ * Whether `out` takes a live board: a terminal (`isTTY`) whose height is
+ * known and leaves room for at least one row. The board never grows past the
+ * window ({@link boardProgress}), so how many checks a run has doesn't matter.
  */
-export function takesBoard(out: TerminalOut, rows: number): boolean {
-  return out.isTTY === true && rows + BOARD_MARGIN <= (out.rows ?? 0);
+export function takesBoard(out: TerminalOut): boolean {
+  return out.isTTY === true && (out.rows ?? 0) > BOARD_MARGIN;
 }
 
 /** The progress a run prints on `out`: a live board under `auto` where `out` takes one ({@link takesBoard}), else the log. */
 export function progressOn(out: TerminalOut, mode: ProgressMode, rows: readonly BoardRow[], width: number): Progress {
-  return mode === 'auto' && takesBoard(out, rows.length) ? boardProgress(out, rows, width) : logProgress(out, rows);
+  return mode === 'auto' && takesBoard(out) ? boardProgress(out, rows, width) : logProgress(out, rows);
 }
 
 /** The log: each line as it happens, in the order checks start and settle. */
@@ -125,56 +124,72 @@ export function fitted(line: string, columns: number): string {
   return cutAt(line, Math.max(1, columns - 1));
 }
 
-/** A row's state: waiting, running since a time on the board's clock, or settled. */
-type RowState = { kind: 'waiting' } | { kind: 'running'; since: number } | { kind: 'settled' };
+/**
+ * `lines` cut to `room` lines at most: the first `room - 1` and a line
+ * counting the rest, so a board never grows past the window.
+ */
+function withinRoom(lines: readonly string[], room: number): string[] {
+  if (lines.length <= room) return [...lines];
+  const kept = lines.slice(0, room - 1);
+  return [...kept, `  … ${lines.length - kept.length} more`];
+}
 
 /**
- * The live board. Every write leaves the cursor at the start of the line just
- * beneath the board, so anything printed after it, or a Ctrl-C mid-run, lands
- * below the board rather than over it. Each tick of `clock` rewrites the rows
- * of the checks still running with the whole seconds they have run.
+ * The live board: the checks running now, then how many still wait. Every
+ * write moves up over the board it drew last, clears to the end of the screen,
+ * prints what settled since above, and draws the board again, so the cursor
+ * always rests at the start of the line beneath it and anything printed after
+ * it, or a Ctrl-C mid-run, lands below. Rows are cut to the window's width so
+ * none wraps, and the board to its height, so its top row is always on screen
+ * to move back up to. Each tick of `clock` redraws it with the whole seconds
+ * each running check has run.
  */
 export function boardProgress(out: TerminalOut, rows: readonly BoardRow[], width: number, clock: Clock = REAL_CLOCK): Progress {
-  const index = new Map(rows.map((r, i) => [r.name, i]));
-  const state: RowState[] = rows.map(() => ({ kind: 'waiting' }));
-  // Held by row, so what the checks found prints in the board's order, not the order they settled in.
-  const held: (readonly string[] | undefined)[] = [];
-  const redraw = (i: number, line: string): void => {
-    const up = rows.length - i;
-    out.write(`\u001b[${up}A\r\u001b[2K${fitted(line, out.columns ?? 80)}\u001b[${up}B\r`);
+  const byName = new Map(rows.map((r) => [r.name, r]));
+  // Kept in the order the checks started, so a row never jumps as others start and settle.
+  const running = new Map<string, number>();
+  const settled = new Set<string>();
+  let drawn = 0;
+  const board = (): string[] => {
+    const lines = [...running].map(([name, since]) => {
+      const row = byName.get(name) ?? { name, description: '' };
+      return pendingRow('▸', row, width, `${Math.floor((clock.now() - since) / 1000)}s`);
+    });
+    const waiting = rows.filter((r) => !running.has(r.name) && !settled.has(r.name)).length;
+    if (waiting > 0) lines.push(`  · ${waiting} waiting`);
+    const room = Math.max(1, (out.rows ?? 0) - BOARD_MARGIN);
+    return withinRoom(lines, room).map((line) => fitted(line, out.columns ?? 80));
   };
-  const running = (i: number, since: number): void => {
-    const row = rows[i];
-    if (row !== undefined) redraw(i, pendingRow('▸', row, width, `${Math.floor((clock.now() - since) / 1000)}s`));
+  const paint = (above: readonly string[]): void => {
+    const lines = board();
+    const back = drawn > 0 ? `\u001b[${drawn}A` : '';
+    out.write(`${back}\r\u001b[J${[...above, ...lines].map((line) => `${line}\n`).join('')}`);
+    drawn = lines.length;
   };
-  out.write(rows.map((r) => `${fitted(pendingRow('·', r, width, ''), out.columns ?? 80)}\n`).join(''));
-  const stop = clock.every(TICK_MS, () => {
-    state.forEach((s, i) => { if (s.kind === 'running') running(i, s.since); });
-  });
+  paint([]);
+  const stop = clock.every(TICK_MS, () => { if (running.size > 0) paint([]); });
   let closed = false;
   return {
     started: (name) => {
-      const i = index.get(name);
-      if (i === undefined || closed) return;
-      const since = clock.now();
-      state[i] = { kind: 'running', since };
-      running(i, since);
+      if (closed || !byName.has(name)) return;
+      running.set(name, clock.now());
+      paint([]);
     },
     settled: (name, status, details) => {
-      const i = index.get(name);
-      if (i === undefined || closed) return;
-      state[i] = { kind: 'settled' };
-      redraw(i, status);
-      if (details.length > 0) held[i] = [status, ...details];
+      if (closed || !byName.has(name)) return;
+      running.delete(name);
+      settled.add(name);
+      paint([status, ...details]);
     },
     close: () => {
       if (closed) return;
       closed = true;
       stop();
-      // A check the run never reached, as `--bail` leaves them, keeps a row that says so, not one still waiting.
-      rows.forEach((r, i) => { if (state[i]?.kind !== 'settled') redraw(i, pendingRow('○', r, width, 'not run')); });
-      const found = held.filter((lines) => lines !== undefined).flat();
-      if (found.length > 0) out.write(`\n${found.map((line) => `${line}\n`).join('')}`);
+      // A check the run never reached, as `--bail` leaves them, gets a line that says so.
+      const notRun = rows.filter((r) => !settled.has(r.name)).map((r) => pendingRow('○', r, width, 'not run'));
+      running.clear();
+      rows.forEach((r) => settled.add(r.name));
+      paint(notRun);
     },
   };
 }

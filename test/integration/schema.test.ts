@@ -92,7 +92,7 @@ describe('the schema slot in a repo with several rules', () => {
   test('green: every rule matches, every file satisfies its schema, and the report counts them', async () => {
     const run = await cli();
     expect(run.code).toBe(0);
-    expect(run.stderr).toMatch(/^ {2}✔ schema +\d+ms {2}Data files satisfy their JSON Schemas {2}\[built-in\]$/m);
+    expect(run.stderr).toMatch(/^ {2}✔ schema +\d+ms {2}Data files satisfy their JSON Schemas$/m);
     expect(await report()).toEqual({
       rules: [
         { schema: 'checkride:agent-skill', files: 2 },
@@ -137,7 +137,7 @@ describe('the schema slot in a repo with several rules', () => {
         { file: 'checkride.config.json', rule: 5, instancePath: '/schemas/5/files', keyword: 'files', message: 'matches no files (evals/**/*.yaml)' },
       ],
     });
-    expect(run.stderr).toMatch(/^ {2}✘ schema +\d+ms {2}Data files satisfy their JSON Schemas {2}\[built-in\]$/m);
+    expect(run.stderr).toMatch(/^ {2}✘ schema +\d+ms {2}Data files satisfy their JSON Schemas$/m);
     expect(beneath(run.stderr)).toEqual([
       "skills/review/SKILL.md:2  /name must equal the parent directory's name, 'review'  [directory-name]",
       "config/api.json  must NOT have additional properties: 'extra'  [additionalProperties]",

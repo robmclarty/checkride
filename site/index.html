@@ -521,11 +521,11 @@ class Component extends DCLogic {
     const blank = () => line([[' ', INK]]);
 
     // The demo the terminal plays with no slot selected: a red run, then the
-    // green run after the fix. Each line ends with why the check runs: [config]
-    // for a slot the config names, as a new project's config names every one.
+    // green run after the fix. No line carries a tag: a new project's config
+    // names every slot, and only a check checkride chose on its own gets one.
     // A red check lists its findings beneath it, then the file that holds them all.
     const row = (name, ms, adapter, ok = true) => line([
-      ok ? ['✔ ', GRN] : ['✘ ', RED], [name.padEnd(7), INK], [(ms + 'ms').padStart(7), DIM], ['  ' + adapter, DIM], ['  [config]', DIM],
+      ok ? ['✔ ', GRN] : ['✘ ', RED], [name.padEnd(7), INK], [(ms + 'ms').padStart(7), DIM], ['  ' + adapter, DIM],
     ]);
     const passing = [
       row('lint', 412, 'oxlint'),

@@ -69,11 +69,11 @@ const PROBED_CHECKS = ['dead', 'docs', 'links', 'lint', 'spell', 'struct', 'test
 const SLOT_CHECKS = ['types', 'lint', 'struct', 'dead', 'test', 'docs', 'links', 'spell'];
 
 /**
- * The tag every check's status line ends with, by check name: `[config]` for
- * each slot, and `[custom]` for `typecheck-tests`, the check the config adds
- * beside them.
+ * The tag every check's status line ends with, by check name: none, since the
+ * config names each slot and adds `typecheck-tests` itself, and only a check
+ * checkride chose on its own (detected, or from `--defaults`) carries one.
  */
-const TAGS = { ...Object.fromEntries(SLOT_CHECKS.map((name) => [name, '[config]'])), 'typecheck-tests': '[custom]' };
+const TAGS = Object.fromEntries([...SLOT_CHECKS, 'typecheck-tests'].map((name) => [name, '']));
 
 /**
  * A test vitest passes, because it strips types without checking them, so
@@ -206,7 +206,7 @@ for (const { shape, homes } of SHAPES) {
     });
     afterAll(async () => { await rm(dir, { recursive: true, force: true }); });
 
-    test('init -> pnpm install -> checkride exits 0, with every slot tagged [config] and typecheck-tests [custom]', async () => {
+    test('init -> pnpm install -> checkride exits 0, with no check tagged, since the config names every one', async () => {
       expect(await check(dir)).toEqual({ code: 0, failed: [], tags: TAGS });
     });
 

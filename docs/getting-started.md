@@ -98,12 +98,13 @@ the repo is checked, and reports each slot's status (installed, opt-in,
 disabled, or no tool detected) with where its tool comes from. Exit `0` means
 you're ready.
 
-`pnpm check` runs every check, cheapest first. Each status line ends with a
-tag that says why the check ran: `[config]` when `checkride.config.json` names
-it, `[detected: <file>]` when detection found its tool, as in
-`[detected: .golangci.yml]`, and `[built-in]` or `[custom]` otherwise. A check
-you didn't expect names the file that brought it in, and `"<slot>": false` in
-the config turns it off.
+`pnpm check` runs every check, cheapest first. A check your config never
+named ends its status line with why it ran: `[detected: <file>]` when
+detection found its tool, as in `[detected: .golangci.yml]`, or `[defaults]`
+when a `--defaults` file supplied it. So a check you didn't expect names the
+file that brought it in, and `"<slot>": false` in the config turns it off. A
+check the config names, a custom check and a built-in carry no tag;
+`checkride doctor` and `.check/summary.json` show every check's origin.
 
 ## When a check fails
 

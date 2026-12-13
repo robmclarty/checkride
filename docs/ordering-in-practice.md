@@ -91,8 +91,7 @@ the config now *is* the execution plan.
 The waves are visible as the run happens. The `▸` markers show a whole wave
 launching as a set; the `✔` lines show it draining before the next wave starts.
 The output below is condensed: each wave's launches share one line here, and
-each check's description, and the `[config]` tag its `✔` line ends with, are
-trimmed.
+each check's description is trimmed.
 
 ```text
 Running 8 check(s)...
@@ -113,9 +112,10 @@ Running 8 check(s)...
 ```
 
 That is the log, which a run prints wherever its stderr is not an interactive
-terminal: a pipe, a CI job, an agent's tool call. On a terminal the run keeps
-one line per check instead, and a wave shows as a set of lines turning `▸`
-together and settling before the next set starts.
+terminal: a pipe, a CI job, an agent's tool call. On a terminal the `▸`
+lines stay on a live board at the bottom instead, and a wave shows as a set of
+rows appearing on it together and settling into `✔` lines above it before the
+next set starts.
 
 A reviewer who has never seen the config can read the schedule off the terminal.
 That legibility is the primary win, and it costs nothing to keep.

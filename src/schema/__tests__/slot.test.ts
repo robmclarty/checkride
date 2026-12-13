@@ -109,7 +109,7 @@ describe('a custom check named schema, which a repo could have before the slot e
     const run = await cli();
     expect(run.code).toBe(0);
     expect((await checks()).find((c) => c.name === 'schema')).toMatchObject({ ok: true, adapter: 'custom:schema', origin: 'custom', output_file: null, exit_code: 0 });
-    expect(run.stderr).toMatch(/✔ schema +\d+ms {2}Our own schema lint {2}\[custom\]/);
+    expect(run.stderr).toMatch(/✔ schema +\d+ms {2}Our own schema lint$/m);
     expect(await readFile(join(dir, '.check', 'schema.stdout.txt'), 'utf8')).toBe('mine\n');
     expect(existsSync(join(dir, '.check', 'schema.json'))).toBe(false);
   });

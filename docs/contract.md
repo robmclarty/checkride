@@ -131,11 +131,11 @@ status line, the run says why it failed when the check says, then what it
 found, then the file that holds all of its output:
 
 ```text
-  ✘ lint         40ms  Oxlint, type-aware with oxlint-tsgolint  [config]
+  ✘ lint         40ms  Oxlint, type-aware with oxlint-tsgolint
            src/a.ts:3:7  Variable 'x' is declared but never used.  [eslint(no-unused-vars)]
            src/b.ts:12:9  Expected === and instead saw ==  [eslint(eqeqeq)]
            full output: .check/lint.json
-  ✘ deploy        8ms  Custom deploy check  [custom]
+  ✘ deploy        8ms  Custom deploy check
            stderr:
              error: service "api" has no healthcheck
                at manifests/api.yaml:14
@@ -297,8 +297,10 @@ added a custom check of its own. A check that sat out
 keeps the `origin` of the adapter that would have run, so a slot `--only` left
 out, or a custom check that skipped itself, still says why it was selected.
 The status line each executed check prints on stderr ends with the same fact
-as a tag: `[config]`, `[detected: <detected_by>]`, `[built-in]`, `[custom]` or
-`[defaults]`, and `checkride doctor` ends its slot rows the same way.
+as a tag only when checkride chose the check on its own: `[detected:
+<detected_by>]` or `[defaults]`. A check whose origin is `config`, `custom`
+or `built-in` prints no tag, since the repo asked for it or it always runs.
+`checkride doctor` ends its slot rows with the tag for every origin.
 
 **A custom check can skip itself.** One that exits its declared
 `skipExitCode` records the same entry as a slot with no tool: `skipped: true`,
@@ -2193,14 +2195,17 @@ takes them: an empty variable counts as unset, the flag wins, and any value
 but `auto` or `log` is exit 2 (`invalid --progress 'board' (expected auto |
 log)`). `fix` and `doctor` refuse the flag with exit 2 (`fix doesn't take
 --progress: only a run draws its checks' progress`). `log`, and `auto`
-wherever stderr is not an interactive terminal, the window is too short to
-hold every check, `CI` is set or `TERM` is `dumb`, print the log: a `▸` line as
-each check starts, then its status line and what it found as it settles.
-`auto` on a terminal draws a board instead: each check is one line, listed
-before any starts, whose mark changes in place as it waits (`·`), runs (`▸`,
-with the whole seconds it has run) and settles, and what each check found
-prints once beneath the board when the checks are done, in the board's order.
-A check a run never reached, as `--bail` leaves them, says `not run`. Either
+wherever stderr is not an interactive terminal of known height, `CI` is set or
+`TERM` is `dumb`, print the log: a `▸` line as each check starts, then its
+status line and what it found as it settles. `auto` on a terminal draws a live
+board at the bottom instead: a `▸` row for each check running now, with the
+whole seconds it has run, then a `· N waiting` line. As a check settles, its
+status line and what it found print above the board for good, in the order
+checks settle, as the log prints them. The board holds only the running
+checks, so it fits any window, and one with more rows than the window has
+room for shows the rows that fit and a `… N more` line. A check a run never
+reached, as `--bail` leaves them, gets a `○ … not run` line when the board
+closes, and no board is left behind. Either
 way, every status line, the lines beneath it, and the report after them read
 as this page says. A `--json` run prints neither.
 

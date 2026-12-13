@@ -1212,7 +1212,7 @@ describe('provenance in the report (S21)', () => {
   beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-provenance-')); });
   afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
-  test('the status line ends with the tag for each origin, and no tag without one', () => {
+  test('the status line ends with a tag only for a check checkride chose on its own: detected or defaults', () => {
     const entry: SummaryCheck = {
       name: 'lint', adapter: 'oxlint', description: 'Lint', ok: true, exit_code: 0, duration_ms: 12, output_file: null,
     };
@@ -1223,15 +1223,17 @@ describe('provenance in the report (S21)', () => {
       { ...entry, origin: 'detected', detected_by: 'package.json: scripts.build' },
       { ...entry, origin: 'built-in' },
       { ...entry, origin: 'custom', ok: false },
+      { ...entry, origin: 'defaults' },
       entry,
     ];
     expect(variants.map((c) => formatStatusLine(c, 8))).toEqual([
-      '  ✔ lint         12ms  Lint  [config]',
+      '  ✔ lint         12ms  Lint',
       '  ✔ lint         12ms  Lint  [detected: .oxlintrc.json]',
       '  ✔ lint         12ms  Lint  [detected: package.json: oxlint]',
       '  ✔ lint         12ms  Lint  [detected: package.json: scripts.build]',
-      '  ✔ lint         12ms  Lint  [built-in]',
-      '  ✘ lint         12ms  Lint  [custom]',
+      '  ✔ lint         12ms  Lint',
+      '  ✘ lint         12ms  Lint',
+      '  ✔ lint         12ms  Lint  [defaults]',
       '  ✔ lint         12ms  Lint',
     ]);
   });
@@ -1266,9 +1268,8 @@ describe('provenance in the report (S21)', () => {
       probe: { origin: 'custom', detected_by: undefined },
     });
     const lines = std.lines.join('').split('\n');
-    expect(lines.find((l) => l.includes('✔ lint'))).toMatch(/ {2}\[config\]$/);
-    expect(lines.find((l) => l.includes('✔ links'))).toMatch(/ {2}\[built-in\]$/);
-    expect(lines.find((l) => l.includes('✔ probe'))).toMatch(/ {2}\[custom\]$/);
+    // The repo asked for these, or they always run, so their lines carry no tag; the summary keeps the origin.
+    for (const name of ['lint', 'links', 'probe']) expect(lines.find((l) => l.includes(`✔ ${name} `))).not.toMatch(/\]$/);
     // A skip line explains itself already and gets no tag.
     expect(lines.filter((l) => l.includes('○ ')).every((l) => !l.includes('['))).toBe(true);
   });

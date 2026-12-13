@@ -80,6 +80,18 @@ export function provenanceTag(origin: CheckOrigin | undefined, detectedBy: strin
   return `[${origin}${signal}]`;
 }
 
+/**
+ * The tag a run's status line ends with: the {@link provenanceTag} of a check
+ * checkride chose on its own, from a detection signal or a `--defaults` file,
+ * and `''` for one the repo asked for (`config`, `custom`) or that always runs
+ * (`built-in`). The tag answers "why is this check here?", and only a check the
+ * repo never named raises that question. The summary and `doctor` keep every
+ * origin.
+ */
+function statusTag(origin: CheckOrigin | undefined, detectedBy: string | undefined): string {
+  return origin === 'detected' || origin === 'defaults' ? provenanceTag(origin, detectedBy) : '';
+}
+
 /** A resolved check's provenance as the summary records it, with nothing for a check that has none. */
 export function provenanceFields(resolved: ResolvedCheck): Pick<SummaryCheck, 'origin' | 'detected_by'> {
   return {
@@ -99,7 +111,7 @@ export function formatStatusLine(check: SummaryCheck, width: number): string {
   const mark = check.ok ? '✔' : '✘';
   const name = check.name.padEnd(width);
   const duration = `${check.duration_ms}ms`.padStart(8);
-  const tag = provenanceTag(check.origin, check.detected_by);
+  const tag = statusTag(check.origin, check.detected_by);
   return `  ${mark} ${name} ${duration}  ${check.description}${tag ? `  ${tag}` : ''}`;
 }
 

@@ -40,7 +40,7 @@ Running 8 check(s)...
   ○ docs          skip  no tool detected for slot
   ▸ links  Relative markdown link targets exist on disk
   ○ spell         skip  no tool detected for slot
-  ✔ links        16ms  Relative markdown link targets exist on disk  [built-in]
+  ✔ links        16ms  Relative markdown link targets exist on disk
   ✘ types      1347ms  TypeScript type checking (incremental, via project references)  [detected: tsconfig.json]
            src/checkout.ts:19:33  Cannot find name 'shippingCents'.  [TS2304]
            full output: .check/types.stdout.txt
@@ -54,9 +54,9 @@ digest: .check/digest.md
 ```
 
 That is the log a pipe, a CI job or an agent reads. On an interactive
-terminal the run draws the same checks as a list instead, one line each, and
-changes each line's mark in place as its check runs and settles, then prints
-what the red checks found beneath it.
+terminal the `▸` lines don't pile up: the checks running now share a live
+board at the bottom, counting their seconds, and each status line prints
+above it as its check settles.
 
 It exits 1. Fixing one of the two defects leaves it at 1, because the exit
 code judges the whole job and not the last edit. Exit 2 means the run itself

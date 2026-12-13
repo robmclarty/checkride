@@ -204,9 +204,9 @@ pnpm check
   ○ web:test          skip  no tool detected for slot
   ✔ scripts:lint     22ms  ShellCheck: shell script analysis  [detected: .shellcheckrc]
   ○ docs              skip  no tool detected for slot
-  ✔ links             2ms  Relative markdown link targets exist on disk  [config]
+  ✔ links             2ms  Relative markdown link targets exist on disk
   ○ spell             skip  no tool detected for slot
-  ✔ unclaimed        30ms  Every toolchain marker sits inside a target that checks it  [built-in]
+  ✔ unclaimed        30ms  Every toolchain marker sits inside a target that checks it
   ✔ api:test        108ms  go test: Go tests  [detected: go.mod]
   ✔ infra:types     556ms  terraform validate: Terraform configuration  [detected: .terraform.lock.hcl]
   ✔ web:types       583ms  TypeScript type checking (incremental, via project references)  [detected: tsconfig.json]
@@ -216,10 +216,9 @@ pnpm check
 Those are the finished lines; the run also prints one as each check starts.
 A target's checks are named `<target>:<slot>`, while `struct`, `docs`,
 `links`, `spell`, `prose` and `unclaimed` check the repo as a whole and keep
-their bare names. Each line ends with why the check runs: `[detected: <file>]`
-when a tool's config at the target's root picked it, `[config]` when
-`checkride.config.json` names it, and `[built-in]` for a check that needs no
-tool. A slot with no tool sits out with `○`, so the repo's next step is
+their bare names. A line ends with `[detected: <file>]` when a tool's config
+at the target's root picked the check; one `checkride.config.json` names, or a
+check that needs no tool, carries no tag. A slot with no tool sits out with `○`, so the repo's next step is
 visible in the run: a `.oxlintrc.json` in `web/` turns on `web:lint`, and an
 `sgconfig.yml` at the root turns on `struct`. `doctor` names the file each one
 needs.
@@ -326,8 +325,8 @@ and the repo-wide checks still run (lines for slots with no tool trimmed):
   ○ infra:types       skip  no changes under infra
   ○ infra:lint        skip  no changes under infra
   ○ scripts:lint      skip  no changes under scripts
-  ✔ links            40ms  Relative markdown link targets exist on disk  [config]
-  ✔ unclaimed        19ms  Every toolchain marker sits inside a target that checks it  [built-in]
+  ✔ links            40ms  Relative markdown link targets exist on disk
+  ✔ unclaimed        19ms  Every toolchain marker sits inside a target that checks it
   ✔ api:types       239ms  go build: Go compilation  [detected: go.mod]
   ✔ api:lint        399ms  golangci-lint: Go linters  [detected: .golangci.yml]
   ✘ api:test        712ms  go test: Go tests  [detected: go.mod]

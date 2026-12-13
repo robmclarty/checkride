@@ -4,6 +4,40 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+This release changes a surface: read "Not additive" under Contract before
+moving the pin.
+
+### Changed
+
+- **The terminal board fits any window.** 0.27.0's board listed every check,
+  so a run with more checks than the window had rows (20 checks need 22)
+  quietly fell back to the log. The board now holds only the checks running
+  now, counting their seconds, and a `· N waiting` line. Each status line,
+  and what the check found, prints above it for good as the check settles. A
+  board that still outgrows the window shows the rows that fit and `… N more`.
+- **A status line's tag appears only when checkride chose the check.**
+  `[detected: <file>]` and `[defaults]` still end the line, since they explain
+  a check the config never named. `[config]`, `[custom]` and `[built-in]` are
+  gone: the repo asked for those checks, or they always run, and the tag on
+  nearly every line drowned out the description. `origin` and `detected_by` in
+  the summary are unchanged, and `checkride doctor` still tags every row.
+
+### Contract
+
+#### Not additive
+
+- A run's stderr status line no longer ends in `[config]`, `[custom]` or
+  `[built-in]`. A script that parsed those tags reads `origin` from
+  `.check/summary.json` instead, which carries every origin as before.
+
+#### Additive
+
+- On an interactive terminal, the board holds only the running checks and
+  a waiting count, and settled checks print above it in the order they
+  settle. The log every other stream reads is unchanged.
+
 ## [0.27.0] - 2026-12-13
 
 ### Changed

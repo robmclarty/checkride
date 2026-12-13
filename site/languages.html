@@ -494,9 +494,9 @@ class Component extends DCLogic {
       '  ✔ infra:types     515ms  terraform validate: Terraform configuration  [detected: .terraform.lock.hcl]',
       '  ✔ web:types       564ms  TypeScript type checking (incremental, via project references)  [detected: tsconfig.json]',
       '  ✔ infra:lint      128ms  tflint: Terraform lint  [detected: .tflint.hcl]',
-      '  ✔ links             3ms  Relative markdown link targets exist on disk  [config]',
-      '  ✔ unclaimed        22ms  Every toolchain marker sits inside a target that checks it  [built-in]',
-      '  ✔ scripts:lint    141ms  ShellCheck: shell script analysis  [config]',
+      '  ✔ links             3ms  Relative markdown link targets exist on disk',
+      '  ✔ unclaimed        22ms  Every toolchain marker sits inside a target that checks it',
+      '  ✔ scripts:lint    141ms  ShellCheck: shell script analysis',
       '  ✔ api:test        157ms  go test: Go tests  [detected: go.mod]',
       '  ✔ api:lint       1410ms  golangci-lint: Go linters  [detected: .golangci.yml]',
       '✔ all checks passed in 1479ms — only 9 of 16 checks ran, 7 skipped',
@@ -509,7 +509,7 @@ class Component extends DCLogic {
     ].join('\n');
 
     const pinRefusal = [
-      '  ✘ scripts:lint      0ms  ShellCheck: shell script analysis  [config]',
+      '  ✘ scripts:lint      0ms  ShellCheck: shell script analysis',
       '           shellcheck is not pinned; pin it with: mise use shellcheck@<version>',
     ].join('\n');
 

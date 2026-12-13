@@ -46,13 +46,16 @@ describe('stream discipline', () => {
     expect(stderr.text()).toContain('all checks passed');
   });
 
-  test('the status line on stderr ends with why the check runs; stdout stays empty', async () => {
+  test('the status line on stderr carries no tag for a check the config names; stdout stays empty', async () => {
     await configWithExit(0);
     const stdout = capture();
     const stderr = capture();
     await runCli([], { cwd: dir, stdout, stderr });
     expect(stdout.text()).toBe('');
-    expect(stderr.text()).toMatch(/✔ probe .* {2}\[custom\]\n/);
+    // Only a check checkride chose on its own ends in a tag ([detected: …] or [defaults]).
+    const probe = stderr.text().split('\n').find((line) => line.includes('✔ probe '));
+    expect(probe).toBeDefined();
+    expect(probe).not.toMatch(/\]$/);
   });
 
   test('a default failing run still keeps stdout empty', async () => {

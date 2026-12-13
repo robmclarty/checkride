@@ -63,8 +63,8 @@ up and the tool that runs it:
 }
 ```
 
-That file is the one place to read what runs, and each slot's check line in
-`pnpm check` ends in `[config]` to say so. Because the file, not detection,
+That file is the one place to read what runs, and each slot's line in
+`pnpm check` carries no `[detected: …]` tag to say so. Because the file, not detection,
 picks each slot's tool, two things follow. A tool you add later doesn't take a
 slot over: drop in a `knip.json` and `dead` stays on fallow until you change
 its entry. And a check stays in the run when its tool's config file goes:
@@ -78,8 +78,8 @@ runs a test without type-checking it, so without this check a type error in a
 test under `test/` would pass the run. `typecheck-tests` runs `tsc` over
 `tsconfig.test.json`, which `init` writes beside `tsconfig.json`. That file
 takes in `src/` and `test/` in every package and skips `test/fixtures/`, as
-every tool `init` configures does. The check's line ends in `[custom]`, the
-tag every custom check carries.
+every tool `init` configures does. `checkride doctor` tags its row
+`[custom]`, as it does every custom check.
 
 ## `description` vs `note`
 
