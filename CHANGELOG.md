@@ -4,7 +4,10 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.27.4] - 2026-12-20
+
+This release changes a surface: read "Not additive" under Contract before
+moving the pin.
 
 ### Changed
 
@@ -23,6 +26,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   stays in the terminal, followed by failure details, skip reasons and other
   notes. Use `--progress log` to print results as checks finish. Pipes, CI,
   `TERM=dumb` and `--json` keep their existing output.
+
+### Internal
+
+- The README opens with a 15-second demo of a red run turning green, as a
+  GIF linked to an MP4.
+- The spec records a 1.0 readiness audit against 0.27.3.
 
 ## [0.27.3] - 2026-12-13
 
@@ -5523,6 +5532,7 @@ The first real release. (`0.0.0` was a name-claim placeholder.)
 - Flags: `--only`, `--skip`, `--bail`, `--json`, `--changed`, `--all`,
   `--include`.
 
+[0.27.4]: https://www.npmjs.com/package/checkride/v/0.27.4
 [0.27.3]: https://www.npmjs.com/package/checkride/v/0.27.3
 [0.27.2]: https://www.npmjs.com/package/checkride/v/0.27.2
 [0.27.1]: https://www.npmjs.com/package/checkride/v/0.27.1
