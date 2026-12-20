@@ -1,8 +1,86 @@
 # Spec: checkride 1.0.0
 
-**Status:** draft, written 2026-11-13 against 0.22.0. Nothing here is built.
-The work ships in 0.x minors, and 1.0.0 is tagged only once all of it is built
-and has held still ([D4 (minors-then-one)](#d4)).
+**Status as of 2026-12-15.** The features have shipped. The consumer runs,
+the full fourteen days and the release checks are still outstanding.
+The [readiness audit](#readiness-audit) covers 0.27.3 (`ca3c710`). The
+original plan below dates from 2026-11-13 and describes 0.22.0.
+
+## Readiness audit
+
+**Hold the 1.0 tag.** The last [Contract entry](../CHANGELOG.md) shipped in
+[0.27.1](https://github.com/robmclarty/checkride/releases/tag/v0.27.1) on
+December 13 at 08:08:02 UTC. Neither patch since then changed the contract.
+The fourteen days end on **December 27 at 08:08:02 UTC** if no further release
+changes it. [D4](#d4) also requires a full green run in each of five repos.
+
+### Consumer evidence
+
+These are the installed versions and full runs found in local checkouts
+during the audit. A summary records the commit and whether the tree was
+dirty. It does not identify the checkride version that ran.
+
+| Consumer | Pin | Evidence from `.check/summary.json` |
+| --- | --- | --- |
+| plumbbob | 0.27.1 | Passed at the clean checkout tip `8d203e9`. |
+| runciter | 0.27.1 | Passed at `79760a1` with local edits. A later partial run cannot prove a full pass. |
+| volley | 0.25.0 | Passed at `69ccb93` with local edits, before the 0.27 minor. |
+| atis | 0.25.0 | The test check timed out after 600 seconds at `c95325d`. |
+| Work monorepo | Unknown | No pin or run available for this audit. |
+
+Record the installed version, commit and full result together for each
+consumer. Use 0.27.3 to include the fix for repeated stop signals. Check
+that `ok` is true, `checks_run` is positive and `run.partial` is false.
+Start with atis so the existing timeout can be distinguished from an
+upgrade failure.
+
+### What shipped
+
+- **Phase 1 shipped in 0.23.0.** The [baseline tests](../test/contract/baseline.contract.test.ts)
+  cover added keys, higher counts, removals and the default exit code.
+  The [CI recipe](./ci.md) runs the guard. The [exports test](../test/contract/exports.contract.test.ts)
+  matches the [public API](./contract.md#programmatic-surface). The
+  [summary test](../test/contract/step-summary.contract.test.ts) checks all
+  six columns. [CI](../.github/workflows/ci.yml) requests the table on Linux
+  with Node 24. The rendered table was not inspected.
+- **Phase 2 also shipped in 0.23.0.** The [target tests](../test/contract/targets.contract.test.ts)
+  cover precedence, invalid files, duplicate names, cycles, `doctor` and
+  running from inside a target. The baseline tests cover pruning one file
+  while the others stay byte-identical, diff, recovery and `--versions`.
+  The [edit guard tests](../test/contract/protect.contract.test.ts) cover
+  local files and suites. Both schema versions remain 1.
+- **The queue proof passed.** Runciter commit `1ac91ae` records the
+  November 20 run on a clone of `sandbox-two`. Two concurrent steps landed
+  with separate baselines. The queue verified the second candidate. With
+  one root baseline the second step stopped on a conflict in that file.
+- **Phase 3 shipped in 0.24.0.** The [README](../README.md) has 175 lines
+  and opens with the agreed pitch and two install commands. The [index](./README.md)
+  links the reference and team pages. The README and contract link
+  [SECURITY.md](../SECURITY.md). GitHub confirmed that private reporting is
+  enabled. The [docs tests](../test/integration/docs-currency.test.ts)
+  compare the team workflow with the example byte for byte and parse its
+  YAML. This replaced the proposed actionlint or snippets check. The
+  example narrows pull requests and runs the full gate on main and in the
+  merge queue.
+- **The pin policy shipped in 0.24.0.** The [init tests](../src/__tests__/init.test.ts)
+  cover exact pins below 1.0, then a caret in `package.json` and an exact
+  pin in `mise.toml`. The [contract](./contract.md#what-a-minor-may-do)
+  and [reliability guide](./reliability.md) describe the upgrade promise.
+
+### Release checks still due
+
+[CI for 0.27.3](https://github.com/robmclarty/checkride/actions/runs/49137376636)
+passed the gate and end-to-end suite on macOS and Linux with Node 22.18.0,
+24 and 26. The [binary release](https://github.com/robmclarty/checkride/actions/runs/49135195114)
+and [npm publish](https://github.com/robmclarty/checkride/actions/runs/49135195267)
+also passed.
+
+After the consumer runs and the fourteen days, open the 1.0 changelog
+entry with the [upgrade instructions](#d20). Run `pnpm check`,
+`pnpm test:e2e` and the full `pnpm mutation` on the same commit intended
+for the tag. Allow time for mutation testing. The November run stopped
+after nine hours, and the focused pin tests covered only six mutants.
+
+## Original proposal
 
 **Provenance:** two consumers are about to lean on checkride harder than any
 has so far. A team at the maintainer's work wants several developers merging

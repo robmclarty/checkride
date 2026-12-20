@@ -762,3 +762,29 @@ folder, so it rides the branch into the PR.)*
   **5.** The minor-version promise is written as D19 and Q3 decided it.
 
   A 1.x minor adds a field, a flag, an adapter or a pack, and never turns a green repo red with the same tools and config. Raising the Node floor is a minor change, announced one minor ahead, never past a Node line that still gets security fixes, and only the npm channel is affected. The changelog carries it under a Contract heading, as C3 (contract-moves-loudly) asks, and no contract test moved, since no surface a consumer reads changed.
+
+### 2026-12-15 — 1.0 readiness audit against 0.27.3 (`ca3c710`)
+
+**Hold the tag.** The [audit](../../../docs/spec-v1.md#readiness-audit)
+confirmed that the features and pin policy shipped. All six CI jobs passed
+on 0.27.3. Runciter commit `1ac91ae` records both concurrent steps landing
+with separate baselines. GitHub confirmed private reporting is enabled.
+
+The local checkouts showed green full runs for plumbbob and runciter
+(pinned to 0.27.1) and volley (0.25.0). On atis (0.25.0), tests timed out
+after 600 seconds. The work monorepo was unverified. The summaries do not
+record the running version. No consumer checkout was changed.
+
+Linked [S2 (adopt-with-debt)] in [keyframes.md](../../../keyframes.md)
+to the Go adoption test in `test/e2e/existing.e2e.test.ts`. It failed twice
+at different assertions, then passed three times with isolated Go and
+golangci-lint caches. The cause remains unconfirmed. `pnpm check --only intent`
+passed. After allowing npm to write its cache, `pnpm check` passed all
+20 checks and 4,192 tests.
+
+Before tagging, record full green runs with the commit and installed version
+for all five consumers on 0.27.3, starting with the atis timeout. The
+fourteen days since 0.27.1 end on December 27 at 08:08:02 UTC if no further
+contract change ships. Open the 1.0 changelog entry with upgrade instructions
+and run `pnpm check`, `pnpm test:e2e` and the full `pnpm mutation` on the
+commit to tag. The November mutation run stopped after nine hours.
