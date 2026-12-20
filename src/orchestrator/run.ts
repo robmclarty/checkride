@@ -10,6 +10,7 @@ import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 
+import type { SummaryRead } from '../artifacts/index.js';
 import { isInside, pruneDroppedTargets, SUMMARY_FILE } from '../artifacts/index.js';
 import { writeFileAtomic } from '../atomic.js';
 import type { ShardChange, Tally } from '../baseline/index.js';
@@ -19,8 +20,9 @@ import { configChangedBase, resolveChecks, targetsDeclaredAt, tsTargets } from '
 import { digestOf, writeDigest } from '../digest/index.js';
 import type { ChangedBase, GitState } from '../git.js';
 import { changedPaths, DEFAULT_BASE, GIT_STATE_TIMEOUT_MS, readGitState, realGit, repoTopLevel, resolveChangedBase } from '../git.js';
+import { entryTextWith, resolveEntry } from '../launch/index.js';
 import type { Suite } from '../suite.js';
-import { suiteCommand } from '../suite.js';
+import { suiteCommand, suiteFlags } from '../suite.js';
 import type { Target } from '../targets/index.js';
 import { checkName, declaredNote, discoverRun, findUnreached, unreachedLine } from '../targets/index.js';
 import type { RedCheck } from './annotate.js';
@@ -28,8 +30,8 @@ import { annotateScope, annotationLines } from './annotate.js';
 import type { RunContext } from './context.js';
 import { resolveRunContext } from './context.js';
 import { executeChecks, waveIndexes } from './execute.js';
-import type { BoardRow, Progress } from './progress.js';
-import { progressOn, SILENT_PROGRESS } from './progress.js';
+import type { BoardRow, BoardStyle, Progress } from './progress.js';
+import { progressOn, SILENT_PROGRESS, takesBoard } from './progress.js';
 import { writeStepSummary } from './step-summary.js';
 import type { BlankAwareOut } from './report.js';
 import { blankAware, buildSummary, computeExitCode, nameWidth, narrowedEntries, reportSummary, writeLine } from './report.js';
@@ -257,13 +259,26 @@ function suiteName(ctx: RunContext): string | null {
   return ctx.suite.name ?? null;
 }
 
-/** What the `Running` line adds for a named suite's run, and nothing for the default suite's. */
+/**
+ * A previous test run should not set the scale for today's lint-only run.
+ * Match by full check name so two targets using the same tool stay separate.
+ */
+export function longestPreviousCheck(selected: readonly ResolvedCheck[], checks: readonly Pick<SummaryCheck, 'name' | 'skipped' | 'duration_ms'>[]): number {
+  const names = new Set(selected.filter((r) => r.skip === null && r.adapter !== null).map(checkName));
+  let longest = 0;
+  for (const check of checks) {
+    if (check.skipped || !names.has(check.name)) continue;
+    if (Number.isSafeInteger(check.duration_ms) && check.duration_ms > longest) longest = check.duration_ms;
+  }
+  return longest;
+}
+
 /**
  * Print what a run says before its checks start, and open the progress they
  * report to. The progress opens last: a live board draws its rows as it
  * opens, and nothing else may print between them and the checks.
  */
-function openProgress(base: RunContext, selected: readonly ResolvedCheck[], width: number, options: RunOptions): Progress {
+function openProgress(base: RunContext, selected: readonly ResolvedCheck[], width: number, options: RunOptions, previous: SummaryRead): Progress {
   if (base.json) return SILENT_PROGRESS;
   writeLine(base.stderr, `\nRunning ${selected.length} check(s)${suiteWords(base)}...\n`);
   // `--bail` is fail-fast sequential; a `--concurrency > 1` passed alongside
@@ -271,7 +286,26 @@ function openProgress(base: RunContext, selected: readonly ResolvedCheck[], widt
   if (base.bail && (options.concurrency ?? 0) > 1) {
     writeLine(base.stderr, '--concurrency ignored under --bail (fail-fast runs sequentially).');
   }
-  return progressOn(base.stderr, options.progress ?? 'auto', boardRows(selected, base.bail), width, { faint: options.faint ?? false });
+  const style: BoardStyle = { faint: options.faint ?? false };
+  if (previous.state === 'ok' && usesBoard(base, options)) {
+    style.previousMs = longestPreviousCheck(selected, previous.summary.checks);
+  }
+  return progressOn(base.stderr, options.progress ?? 'auto', boardRows(selected, base.bail), width, style);
+}
+
+function usesBoard(base: RunContext, options: RunOptions): boolean {
+  return !base.json && options.progress !== 'log' && takesBoard(base.stderr);
+}
+
+/** A focused retry for the board. Leave it out when a short command would
+ * lose a custom configuration or name something other than the checks that failed. */
+function reportRetry(ctx: RunContext, options: RunOptions, checks: readonly SummaryCheck[]): void {
+  if (!usesBoard(ctx, options)) return;
+  if (options.configPath || options.out || options.fingerprintableOnly) return;
+  const failed = checks.filter((check) => !check.ok).map((check) => check.name);
+  if (!failed.length || !failed.every((name) => /^[a-zA-Z0-9_][a-zA-Z0-9_.:-]*$/u.test(name))) return;
+  const command = entryTextWith(resolveEntry(ctx.cwd, ctx.pm), [...suiteFlags(ctx.suite), '--only', failed.join(',')]);
+  writeLine(ctx.stderr, `  rerun  ${command}`);
 }
 
 /**
@@ -288,6 +322,7 @@ function boardRows(selected: readonly ResolvedCheck[], bail: boolean): BoardRow[
   }));
 }
 
+/** What the `Running` line adds for a named suite's run, and nothing for the default suite's. */
 function suiteWords(ctx: RunContext): string {
   return ctx.suite.name === undefined ? '' : ` of suite ${ctx.suite.name}`;
 }
@@ -430,12 +465,12 @@ export async function runChecks(options: RunOptions): Promise<RunResult> {
   await mkdir(base.out, { recursive: true });
   // A target the config dropped leaves a directory no run refreshes again;
   // clear it, and nothing the previous summary didn't list as a target (R9).
-  await pruneDroppedTargets(base.out, base.cwd, (base.targets ?? []).map((t) => t.name));
+  const previous = await pruneDroppedTargets(base.out, base.cwd, (base.targets ?? []).map((t) => t.name));
 
   // The status-line column is sized once the selection is known, so a long
   // custom-check name widens the column instead of overflowing it.
   const width = nameWidth(selected);
-  const ctx: RunContext = { ...base, nameWidth: width, progress: openProgress(base, selected, width, options), changedBase };
+  const ctx: RunContext = { ...base, nameWidth: width, progress: openProgress(base, selected, width, options, previous), changedBase };
 
   // `total_duration_ms` is wall-clock of the execution phase, so measure
   // around it rather than summing per-check durations (which diverge under
@@ -486,6 +521,7 @@ export async function runChecks(options: RunOptions): Promise<RunResult> {
   if (ctx.json) {
     reportMachine(ctx, summary, annotations);
   } else {
+    if (!summary.ok && consumer === null) reportRetry(ctx, options, checks);
     await reportHuman({ ...ctx, stderr: blankAware(ctx.stderr) }, { summary, reported, digest, drifts, selected, newKeys, annotations, run: { partial, consumer } });
   }
 

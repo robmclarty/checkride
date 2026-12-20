@@ -240,8 +240,8 @@ Run options:
                    writes nothing; neither changes the exit code. github is
                    the only value, and any other is exit 2. Run only.
   --progress log   Print each check's progress as a line per event even on a
-                   terminal, where a run otherwise keeps the running checks
-                   on a live board (or set CHECKRIDE_PROGRESS). auto,
+                   terminal, where a run otherwise shows live timing bars
+                   for the checks (or set CHECKRIDE_PROGRESS). auto,
                    the default, logs wherever stderr is not a terminal; any
                    other value is exit 2. Run only.
   --config <path>  Read this config file instead of ./checkride.config.json

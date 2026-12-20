@@ -54,10 +54,12 @@ digest: .check/digest.md
 ```
 
 That is the log a pipe, a CI job or an agent reads. On an interactive
-terminal the `▸` lines don't pile up: the checks running now share a live
-board at the bottom, counting their time, over a progress line
-(`▰▰▰▱ wave 4 · 13/20 · 9s`). Each status line prints above it as its check
-settles, under a light rule per wave that counts the wave's time.
+terminal each check has a row with a spinner while it runs and a bar showing
+its elapsed time. When the longest bar reaches the right edge, it stays
+there and the others shrink in proportion. A strip below the chart shows
+one mark per check, grouped by wave. When space allows, the first failure
+stays in view while the other checks finish. The final chart and failure
+details stay in the terminal. Use `--progress log` for the log above.
 
 It exits 1. Fixing one of the two defects leaves it at 1, because the exit
 code judges the whole job and not the last edit. Exit 2 means the run itself

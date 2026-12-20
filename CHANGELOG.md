@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **The terminal shows where the time goes.** Each check keeps a row with
+  a bar showing elapsed time. The bars share a scale that starts from the
+  previous run's timings when available and grows with the longest check.
+  A strip groups the checks by wave. When space allows, the board keeps a
+  failure in view while the remaining checks run.
+
+### Contract
+
+#### Not additive
+
+- The default interactive board replaces the timed wave headings and
+  results in completion order with a chart in check order. The final chart
+  stays in the terminal, followed by failure details, skip reasons and other
+  notes. Use `--progress log` to print results as checks finish. Pipes, CI,
+  `TERM=dumb` and `--json` keep their existing output.
+
 ## [0.27.3] - 2026-12-13
 
 ### Fixed

@@ -20,6 +20,7 @@ import { fixInvocation } from '../fix.js';
 import type { CheckRunner, Out, RunFlags, RunOptions, RunResult, Summary, SummaryCheck } from '../index.js';
 import { enableEntry, runChecks, runFix, selectChecks } from '../index.js';
 import { formatStatusLine } from '../report.js';
+import { longestPreviousCheck } from '../run.js';
 import { defaultConcurrency, defaultRunner, missingExemplarsOutcome, runtimeArgs } from '../spawn.js';
 
 /** One `go test -json` event of a test in package `example.com/a`. */
@@ -225,6 +226,29 @@ function overlapped(events: readonly string[], a: string, b: string): boolean {
 function targetCheck(target: Target, adapter: Adapter): ResolvedCheck {
   return { slot: adapter.slot, optIn: false, adapter, skip: null, target: target.name, root: target.root, pack: target.pack };
 }
+
+describe('longestPreviousCheck', () => {
+  const lint = { ...mkResolved('lint'), adapter: fakeAdapter({ name: 'oxlint', slot: 'lint' }) };
+
+  test('only matching checks that ran last time and are in scope now set the scale', () => {
+    const selected = [{ ...lint, target: 'web' }, { ...lint, target: 'api', skip: 'no changes' }, lint];
+    expect(longestPreviousCheck(selected, [
+      { name: 'web:lint', duration_ms: 1400 },
+      { name: 'lint', duration_ms: 600 },
+      { name: 'api:lint', duration_ms: 6000 },
+      { name: 'other:lint', duration_ms: 9000 },
+      { name: 'test', duration_ms: 30_000 },
+    ])).toBe(1400);
+  });
+
+  test('no history, skipped checks and invalid durations leave the initial scale unset', () => {
+    expect(longestPreviousCheck([lint], [])).toBe(0);
+    expect(longestPreviousCheck([lint], [{ name: 'lint', skipped: true, duration_ms: 6000 }])).toBe(0);
+    for (const ms of [-1, 0, 1.25, Number.MAX_SAFE_INTEGER + 1, Infinity]) {
+      expect(longestPreviousCheck([lint], [{ name: 'lint', duration_ms: ms }])).toBe(0);
+    }
+  });
+});
 
 describe('selectChecks', () => {
   const resolved = [mkResolved('types'), mkResolved('lint'), mkResolved('mutation', true)];

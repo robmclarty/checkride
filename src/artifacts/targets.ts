@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import type { JsonRecord } from './json.js';
 import { asRecordArray, asStringOrNull } from './json.js';
 import { isInside } from './out.js';
+import type { SummaryRead } from './summary.js';
 import { readSummary } from './summary.js';
 
 /**
@@ -51,9 +52,8 @@ function checkFiles(check: JsonRecord, target: string): string[] {
   return names.filter(isEntryName);
 }
 
-/** The targets the summary in `out` lists, or none when there's no summary there that checkride wrote. */
-async function listedTargets(out: string): Promise<Listed[]> {
-  const read = await readSummary(out);
+/** The targets the previous summary lists, or none without a readable checkride summary. */
+function listedTargets(read: SummaryRead): Listed[] {
   if (read.state !== 'ok') return [];
   const checks = asRecordArray(read.summary.checks);
   return asRecordArray(read.summary.targets).flatMap((t) => {
@@ -100,10 +100,12 @@ async function removeIfEmpty(dir: string): Promise<void> {
  * the config declares now) leaves out, the files its checks wrote there, then
  * its directory once nothing else is in it. `repo` is the repo the run checks.
  * A run in implicit mode keeps none, so converting a repo back from targets
- * clears what its targets left.
+ * clears what its targets left. Return the same read so the progress board
+ * can use the previous timings without opening the summary again.
  */
-export async function pruneDroppedTargets(out: string, repo: string, kept: readonly string[]): Promise<void> {
-  const dropped = (await listedTargets(out)).filter((t) => !kept.includes(t.name));
+export async function pruneDroppedTargets(out: string, repo: string, kept: readonly string[]): Promise<SummaryRead> {
+  const read = await readSummary(out);
+  const dropped = listedTargets(read).filter((t) => !kept.includes(t.name));
   await Promise.all(
     dropped.map(async (t) => {
       const dir = join(out, t.name);
@@ -112,4 +114,5 @@ export async function pruneDroppedTargets(out: string, repo: string, kept: reado
       await removeIfEmpty(dir);
     }),
   );
+  return read;
 }

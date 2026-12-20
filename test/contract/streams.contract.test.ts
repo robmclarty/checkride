@@ -7,7 +7,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -32,10 +32,60 @@ describe('stream discipline', () => {
     await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({
       checks: {
         links: false,
-        probe: { command: 'node', args: ['-e', `process.exit(${code})`] },
+        probe: { command: process.execPath, args: ['-e', `process.exitCode = ${code}; if (process.exitCode) console.error("probe failed")`] },
       },
     }));
   }
+
+  /** Capture redraws without styling so the live text can be read directly. */
+  async function onTerminal(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+    const stdout = capture();
+    const stderr = { ...capture(), isTTY: true, rows: 24, columns: 80 };
+    const code = await runCli(['--only', 'probe', ...args], { cwd: dir, stdout, stderr, env: { NO_COLOR: '1' } });
+    return { code, stdout: stdout.text(), stderr: stderr.text() };
+  }
+
+  test('a terminal shows the timing board from a two-second start through the failure and its full output pointer', async () => {
+    await configWithExit(1);
+    const { code, stdout, stderr } = await onTerminal([]);
+    expect(code).toBe(1);
+    expect(stdout).toBe('');
+    expect(stderr).not.toMatch(/\[\d+m/u);
+    expect(stderr).toMatch(/Check +0s ─+ 2\.00s +Elapsed/u);
+    expect(stderr).toMatch(/◉ +0\/1 done/u);
+    expect(stderr).toMatch(/✘ probe +[█▏▎▍▌▋▊▉]+ *│ +\d+\.\d{2}s/u);
+    expect(stderr).toMatch(/× +1\/1 done/u);
+    expect(stderr).toMatch(/Custom probe check\n +probe failed\n +full output: \.check\/probe\.stderr\.txt/u);
+    expect(stderr).toContain('--only probe');
+    expect(stderr).toContain('one or more checks failed');
+  });
+
+  test('the time axis adds a quarter to the longest matching duration in the chosen output directory', async () => {
+    await configWithExit(0);
+    const out = join(dir, 'reports');
+    await mkdir(out);
+    const check = { adapter: 'custom:probe', description: 'Probe', ok: true, exit_code: 0, output_file: null };
+    await writeFile(join(out, 'summary.json'), JSON.stringify({
+      schema_version: 1, timestamp: new Date().toISOString(), ok: true, checks_run: 2, total_duration_ms: 24_000, run: { partial: false },
+      checks: [{ ...check, name: 'probe', duration_ms: 4000 }, { ...check, name: 'other', duration_ms: 20_000 }],
+    }));
+    const { code, stderr } = await onTerminal(['--out', 'reports']);
+    expect(code).toBe(0);
+    expect(stderr).toMatch(/Check +0s ─+ 5\.00s +Elapsed/u);
+    expect(stderr).toMatch(/● +1\/1 done/u);
+  });
+
+  test('on a terminal --progress log stays plain and --json emits only the summary', async () => {
+    await configWithExit(0);
+    const log = await onTerminal(['--progress', 'log']);
+    expect(log.stdout).toBe('');
+    expect(log.stderr).toContain('▸ probe  Custom probe check');
+    expect(log.stderr).toMatch(/✔ probe +\d+ms/u);
+    expect(log.stderr).not.toContain(String.fromCodePoint(27));
+    const machine = await onTerminal(['--json']);
+    expect(machine.stderr).toBe('');
+    expect(JSON.parse(machine.stdout)).toMatchObject({ ok: true, checks_run: 1 });
+  });
 
   test('a default run writes nothing to stdout; the human report goes to stderr', async () => {
     await configWithExit(0);

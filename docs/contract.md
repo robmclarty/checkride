@@ -2194,32 +2194,52 @@ checks' progress on stderr.** The flag, else the variable, as `--annotate`
 takes them: an empty variable counts as unset, the flag wins, and any value
 but `auto` or `log` is exit 2 (`invalid --progress 'board' (expected auto |
 log)`). `fix` and `doctor` refuse the flag with exit 2 (`fix doesn't take
---progress: only a run draws its checks' progress`). `log`, and `auto`
-wherever stderr is not an interactive terminal of known height, `CI` is set or
-`TERM` is `dumb`, print the log: a `▸` line as each check starts, then its
-status line and what it found as it settles. `auto` on a terminal draws a live
-board at the bottom instead: a `▸` row for each check running now, with the
-time it has run, then, after a blank line, the run's progress, `<done>/<total>
-· <time taken>`. As a check settles, its status line and what it found print
-above the board for good, in the order checks settle. The board's status lines
-time in seconds to two places (`1.42s`), so their decimal points line up, and
-its running rows to one place, lined up with them; the log's status lines keep
-`ms`. A run of more than one wave (any run but `--bail`'s, whose checks run one
-at a time) heads each wave's results with a light rule, `── wave N ───
-1.42s`, its time set in the column the status lines' times end in. The board
-rewrites the rule in place as the wave runs, counting from its first start,
-and leaves it at the wave's whole time once its last check settles; a rule
-that has scrolled off the screen keeps the time it last showed. Its progress line then opens with a bar of one segment per wave,
-filled as each wave finishes, and the wave running: `▰▰▱▱ wave 3 · 7/10 ·
-3s`. The board draws its times, descriptions, rules and progress line faint
-(SGR 2), so the marks and names stand out, unless `NO_COLOR` is set to
-anything but empty; the log never styles. The board holds only the running
-checks, so it fits any window, and one with more rows than the window has
-room for shows the rows that fit and a `… N more` line. A check a run never
-reached, as `--bail` leaves them, gets a `○ … not run` line when the board
-closes, and no board is left behind. Either
-way, every status line, the lines beneath it, and the report after them read
-as this page says. A `--json` run prints neither.
+--progress: only a run draws its checks' progress`). A `--json` run prints
+neither the board nor the log.
+
+`log` prints a `▸` line as each check starts, then its status line with the
+time in milliseconds and what it found as it settles. The log uses no
+styling. `auto` prints the same log on a pipe, a file or a terminal without
+enough rows to redraw. It also logs when `CI` is set to anything but empty
+or `TERM` is `dumb`.
+
+On an interactive terminal of known height with room to redraw, `auto`
+draws a live timing chart. Each selected check has a row in check order.
+A spinner marks a running check, with its elapsed time in seconds to one
+decimal place (`3.0s`). When it finishes, the time shows two places
+(`3.02s`). The board updates as checks start and finish and every 100 ms.
+Setting `NO_COLOR` to anything but empty turns off color and faint text.
+
+The bars share a scale. The right edge starts at two seconds unless the
+previous `summary.json` in the same output directory has usable timings.
+Among the checks selected to run now, checkride takes the longest positive
+duration of a check that ran last time and adds 25%. It matches by full
+check name, including the target. Once a check reaches the right edge,
+the scale grows with the longest time seen so far. Every bar uses the new
+scale, including those for checks that finished earlier or start later.
+
+Below the chart, a strip shows one mark per check, with spaces between
+waves. The marks mean waiting (`·`), running (`◉`), passed (`●`) or
+failed (`×`). A hollow circle (`○`) covers both skips and checks the run
+never reached. A `--bail` run has no wave gaps.
+The count next to the strip includes skips and excludes checks the run
+never reached. It ends with the run's elapsed time. When space allows, a
+line below it previews the first failing check in chart order.
+
+In a short window, running checks take priority and an `… N more` line
+counts hidden rows when it fits. A narrow window can drop the bars and
+show the count without the strip. The smallest windows keep the check
+mark and as much of the name as fits.
+
+The final chart stays in the terminal and lists every selected check.
+A check that skipped says `skip`. One the run never reached says `not run`.
+Below the chart, checkride prints the full status lines for checks that
+failed, skipped or never ran, checks whose names the chart cut short
+and checks with tags or details. These keep the `[detected: …]` and
+`[defaults]` tags, skip reasons, baselined counts and
+[failure excerpts](#reading-a-red-run). Where a short command can select
+the failed checks, the board suggests a retry with `--only`. The usual
+report follows.
 
 **The channel.** checkride ships as the npm package and as a
 [standalone binary](./distribution.md#the-standalone-binary), and the CLI is

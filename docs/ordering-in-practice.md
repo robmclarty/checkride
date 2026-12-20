@@ -111,13 +111,15 @@ Running 8 check(s)...
 ✔ all checks passed in 40803ms — only 7 of 8 checks ran, 1 skipped
 ```
 
-That is the log, which a run prints wherever its stderr is not an interactive
-terminal: a pipe, a CI job, an agent's tool call. On a terminal the `▸`
-lines stay on a live board at the bottom instead, and the schedule is printed
-outright: each wave's results sit under a light rule that counts the wave's
-time, `── wave 2 ───── 1.42s`, set in the column the check times end in. Read
-down that column and you see what each barrier cost, which is what the knobs
-below tune.
+That is the log a pipe, a CI job or an agent's tool call gets. Use
+`--progress log` to see it on a terminal too.
+
+On an interactive terminal, each check has a row and a bar showing how
+long it has run. The strip below the chart groups checks by wave. Watch
+the four marks for `lint`, `struct`, `dead` and `links` turn from `◉` to
+`●` as they pass. Only then do `types` and `docs` start. When `test` runs
+alone, its bar soon overtakes every other bar. The scale grows with it,
+so the earlier bars shrink while their times stay put.
 
 A reviewer who has never seen the config can read the schedule off the terminal.
 That legibility is the primary win, and it costs nothing to keep.

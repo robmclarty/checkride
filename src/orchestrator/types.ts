@@ -399,8 +399,8 @@ export type RunOptions = RunFlags & {
    */
   progress?: ProgressMode;
   /**
-   * Whether a live board may draw its secondary text (times, descriptions,
-   * wave rules, its last line) faint. The CLI sets it unless `NO_COLOR` is
+   * Whether a live board may use faint text and status colors.
+   * The CLI sets it unless `NO_COLOR` is
    * set; omitted, a board draws everything plain. The log never styles.
    */
   faint?: boolean;
