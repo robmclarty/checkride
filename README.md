@@ -23,7 +23,12 @@ are each in [Getting started](./docs/getting-started.md) and
 
 ## What a run prints
 
-This is a real run of [`examples/agent-loop`](./examples/agent-loop/), a repo
+[![Eight checks run in the terminal. TypeScript flags a quoted tax rate in checkout.ts. Removing the quotes and running pnpm check again turns all eight checks green.](./docs/media/checkride.gif)](./docs/media/checkride.mp4)
+
+[Watch the 15-second demo (MP4)](./docs/media/checkride.mp4) of two
+terminal runs, sped up to show the error, the fix and the green rerun.
+
+Here's the plain log from [`examples/agent-loop`](./examples/agent-loop/), a repo
 left red on purpose, with one unused variable and one call to a function that
 was never written:
 
