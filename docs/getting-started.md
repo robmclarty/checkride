@@ -25,7 +25,7 @@ the repo, and checkride runs the copy the repo has.
 
 ## Install it
 
-In a repo with a `package.json`:
+In an existing repo with a `package.json`:
 
 ```bash
 pnpm add -D checkride

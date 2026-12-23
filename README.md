@@ -6,7 +6,7 @@ checkride runs every check your repo has as one command. Exit 0 means the work
 is done. An agent keeps going until it's green, and a reviewer starts from
 green.
 
-In a repo that has a `package.json`:
+In an existing repo that has a `package.json`:
 
 ```bash
 pnpm add -D checkride
@@ -16,9 +16,25 @@ pnpm exec checkride init
 `init` adopts the tools the repo already has, writes a `checkride.config.json`
 naming each one, and adds a `check` script, so the gate is `pnpm check` from
 then on. A check that already fails is set aside so the first run is green;
-`init --baseline` keeps it on and grandfathers today's findings instead. npm,
-yarn and bun, a new project, a repo with no Node, and the standalone binary
-are each in [Getting started](./docs/getting-started.md) and
+`init --baseline` keeps it on and grandfathers today's findings instead.
+
+For a new project, start in an empty directory, without `pnpm init`:
+
+```bash
+mkdir my-app && cd my-app
+pnpm dlx checkride init --shape flat --name my-app
+pnpm install
+pnpm check
+```
+
+This scaffolds a TypeScript project with every tool set up, so the first run
+is green with no check skipped. Where a `package.json` already exists, `init`
+adopts the repo instead and sets up no tools.
+[Starting a new project](./docs/distribution.md#starting-a-new-project) has
+the monorepo and hybrid shapes, and Go and Rust.
+
+npm, yarn and bun, a repo with no Node, and the standalone binary are each in
+[Getting started](./docs/getting-started.md) and
 [Installing checkride](./docs/distribution.md).
 
 ## What a run prints

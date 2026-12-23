@@ -245,11 +245,14 @@ Confirm each site by name against HEAD before editing.
 ### Docs
 
 - <a id="d13"></a>**D13 (readme-is-the-happy-path)**: the README holds the
-  pitch, one install for a repo that exists, what a run prints, what an agent
-  gets from it, and links. Under 200 lines. Every other install path moves to
-  `docs/getting-started.md` and `docs/distribution.md`, which hold them
-  already. *Because* a reader decides in the first screen, and today that
-  screen is four package managers.
+  pitch, one install for a repo that exists, then one for a new project, what a
+  run prints, what an agent gets from it, and links. Under 200 lines. Every
+  other install path moves to `docs/getting-started.md` and
+  `docs/distribution.md`, which hold them already. *Because* a reader decides
+  in the first screen, and today that screen is four package managers. The
+  new-project install was added on 2026-12-22, *because* a project fresh from
+  `pnpm init` that followed the existing-repo one passed with one of eight
+  checks run.
 - <a id="d14"></a>**D14 (the-pitch)**: the first lines read as follows, and
   the hero image stays.
 
