@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.27.5] - 2026-12-23
+
+The CLI is unchanged from 0.27.4.
+
+### Internal
+
+- The README now gives the commands for a new project, after the ones for an
+  existing repo, and says to skip `pnpm init` there. A project fresh from
+  `pnpm init` that followed the existing-repo commands went green with one of
+  eight checks run, since `init` found no tools to adopt.
+- The Rust example commits its `Cargo.lock`. The `target/` a Cargo run leaves
+  in an example is now gitignored, and the end-to-end test no longer copies it.
+
 ## [0.27.4] - 2026-12-20
 
 This release changes a surface: read "Not additive" under Contract before
@@ -5532,6 +5545,7 @@ The first real release. (`0.0.0` was a name-claim placeholder.)
 - Flags: `--only`, `--skip`, `--bail`, `--json`, `--changed`, `--all`,
   `--include`.
 
+[0.27.5]: https://www.npmjs.com/package/checkride/v/0.27.5
 [0.27.4]: https://www.npmjs.com/package/checkride/v/0.27.4
 [0.27.3]: https://www.npmjs.com/package/checkride/v/0.27.3
 [0.27.2]: https://www.npmjs.com/package/checkride/v/0.27.2
