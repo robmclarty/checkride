@@ -27,3 +27,8 @@ __pycache__/
 # The providers and modules `tofu init` installs when a Terraform example is
 # run by hand; its committed .terraform.lock.hcl pins what they are.
 .terraform/
+
+# What Cargo builds when the Rust example is run by hand; its Cargo.lock is
+# committed. Only under examples/, since a test fixture may hold a directory
+# named target.
+examples/*/target/
