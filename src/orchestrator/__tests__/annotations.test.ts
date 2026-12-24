@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
+import { stopClock } from '../../../test/helpers/still-clock.js';
 import type { Adapter } from '../../adapters.js';
 import type { Baseline } from '../../baseline/index.js';
 import type { CheckrideConfig } from '../../config.js';
@@ -66,16 +67,6 @@ function many(count: number): Finding[] {
 /** The annotation lines in what a run wrote to stderr. */
 function annotations(stderr: string): string[] {
   return stderr.split('\n').filter((line) => line.startsWith('::'));
-}
-
-/** A summary without the two fields that differ between any two runs. */
-function stable(summary: Summary): unknown {
-  return { ...summary, timestamp: '', total_duration_ms: 0, checks: summary.checks.map((c) => ({ ...c, duration_ms: 0 })) };
-}
-
-/** A run's report with every duration the same, so two runs' can be compared. */
-function durations(text: string): string {
-  return text.replaceAll(/\d+ms/g, 'Nms');
 }
 
 /** The annotations a `--only lint` run from `cwd` writes. */
@@ -140,19 +131,20 @@ describe('runChecks with annotate', () => {
   });
 
   test('nothing else about the run changes: the same exit code, summary, digest and report', async () => {
+    stopClock();
     const failing = runner([A], { deploy: { ok: false, exit_code: 3, stdout: '', stderr: 'boom\n' } });
     // One check at a time, so both runs print their status lines in one order.
     const plain = await run({ runner: failing, digest: true, concurrency: 1 });
     const plainDigest = await readFile(join(dir, '.check', 'digest.md'), 'utf8');
     const asked = await run({ runner: failing, digest: true, concurrency: 1, annotate: 'github' });
     expect(asked.result.exitCode).toBe(plain.result.exitCode);
-    expect(stable(asked.result.summary)).toEqual(stable(plain.result.summary));
+    expect(asked.result.summary).toEqual(plain.result.summary);
     expect(await readFile(join(dir, '.check', 'digest.md'), 'utf8')).toBe(plainDigest);
     // The report is the plain run's, with the annotations, and the blank line that sets the digest off from them, taken out.
     const report = asked.stderr.replace(/(?:^::.*\n)+\n/m, '');
-    expect(durations(report)).toBe(durations(plain.stderr));
+    expect(report).toBe(plain.stderr);
     expect(annotations(asked.stderr)).toEqual([LINE_A, '::error title=deploy::boom']);
-  });
+  }, 30_000);
 
   test('a green run writes nothing', async () => {
     const { result, stderr } = await run({ runner: runner([], { deploy: PASSED }), annotate: 'github' });

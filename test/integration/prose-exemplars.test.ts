@@ -12,15 +12,11 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import { runCli } from '../../src/cli.js';
+import { stopClock } from '../helpers/still-clock.js';
 
 function capture(): { write: (t: string) => boolean; text: () => string } {
   let buf = '';
   return { write: (t) => { buf += t; return true; }, text: () => buf };
-}
-
-/** A run's output and artifacts without what differs between two runs of one repo: when it ran and how long it took. */
-function timeless(text: string): string {
-  return text.replaceAll(/\d+ms/g, '<ms>').replaceAll(/"(timestamp|[a-z_]*_ms|started_at|finished_at)":\s*("[^"]*"|\d+)/g, '"$1": <masked>');
 }
 
 describe('prose exemplars in a hostile repo', () => {
@@ -79,6 +75,7 @@ describe('prose exemplars in a hostile repo', () => {
     ['a directory that exists', 'private'],
     ['a directory that does not', 'no-such-directory'],
   ])('a link out to %s: the same exit code, output and artifacts', async (_name, target) => {
+    stopClock();
     await symlink(join(parent, 'private'), join(dir, 'docs', 'voice'));
     await exemplars('docs/voice');
     const exists = await run();
@@ -87,8 +84,8 @@ describe('prose exemplars in a hostile repo', () => {
     await symlink(join(parent, target), join(dir, 'docs', 'voice'));
     const other = await run();
     expect(other.code).toBe(1);
-    expect(timeless(other.everything)).toBe(timeless(exists.everything));
-  });
+    expect(other.everything).toBe(exists.everything);
+  }, 30_000);
 
   test('an exemplar file that is a symlink out of the repo is passed over, unread and unnamed', async () => {
     await mkdir(join(dir, 'docs', 'voice'));
