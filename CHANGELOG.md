@@ -4,6 +4,32 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **A raw file keeps output that isn't UTF-8.** Each stream was decoded and
+  the text written back, so `caf\xE9` reached `.check/<slot>.stdout.txt` with
+  the three bytes of U+FFFD in place of `E9`. The file, a JSON `outputFile`
+  included, now holds the bytes the tool printed, so it may hold some that a
+  strict UTF-8 reader refuses. Parsers and the report read the same text as
+  before.
+- **An `outputFile` in a folder works.** `"outputFile": "reports/lint.json"`
+  ended the run with exit 2 and no `summary.json`, because nothing made
+  `reports/`. The run now makes it.
+- **A check no longer deletes another check's `outputFile`.** Each check
+  clears `<its name>.json` as it starts, so `licenses` deleted the
+  `licenses.json` that `audit` had just written and the summary still named.
+  A file that an earlier check of the run declared is now left alone.
+- **A check that something killed says so.** One the system stopped for
+  memory had `exit_code: -1` and, unless it wrote to stderr, no `reason`. The
+  `reason` is now `killed by SIGKILL`, followed by its last stderr line, when
+  it wrote one.
+- **`checkride constructor` is an unknown command.** Every JavaScript object
+  has something of that name, so the lookup found it, and the run ended in a
+  stack trace and exit 1, which means that a check failed. It now exits 2, as
+  any other unknown command does.
+
 ## [0.27.5] - 2026-12-23
 
 The CLI is unchanged from 0.27.4.
