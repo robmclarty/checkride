@@ -59,7 +59,7 @@ Full `pnpm check` is for the final verification.
 - **A single file does not need a folder.** Each module is a named file (`src/atomic.ts`), not a one-file folder.
 - **Tests:** colocated with the module they cover, always inside a `__tests__/` folder — `src/__tests__/foo.test.ts` for a root module, `src/<module>/__tests__/bar.test.ts` for a file inside a folder module. Never beside the source file. Enforced by `rules/colocate-unit-tests.yml` and `test/integration/conventions.test.ts`.
 - **Tests spawn the running Node.** `process.execPath`, never `'node'` from `PATH`, which a version manager can make a shim. Enforced by `rules/tests-spawn-running-node.yml`.
-- **Tests outside `src/`** go in `test/integration/` when they span modules, `test/contract/` when they lock a surface consumers rely on (`docs/contract.md`), or `test/e2e/` for the slow suite. Shared test code goes in `test/helpers/` and test data in `test/fixtures/`. One suffix, `.test.ts`. Enforced by `rules/test-dir-layout.yml`, `rules/tests-dir-is-src-only.yml` and `rules/no-spec-suffix.yml`; `rules/src-never-imports-test.yml` keeps shipped code from importing any of it.
+- **Tests outside `src/`** go in `test/integration/` when they span modules, `test/contract/` when they lock a surface consumers rely on (`docs/contract.md`), `test/conformance/` when they ask the same of an executable from outside, or `test/e2e/` for the slow suite. Shared test code goes in `test/helpers/` and test data in `test/fixtures/`. One suffix, `.test.ts`. Enforced by `rules/test-dir-layout.yml`, `rules/tests-dir-is-src-only.yml` and `rules/no-spec-suffix.yml`; `rules/src-never-imports-test.yml` keeps shipped code from importing any of it, and `rules/conformance-never-imports-src.yml` keeps the conformance suite from importing shipped code.
 
 ## Repository layout
 
@@ -114,6 +114,7 @@ templates/          per-pack scaffold files (shipped): ts/ (shapes, configs, rul
 test/
   integration/      tests that span modules (run by `pnpm check`)
   contract/         locks on the surfaces in docs/contract.md (run by `pnpm check`)
+  conformance/      the same surfaces, asked of an executable (`pnpm test:conformance`)
   e2e/              the slow suite (`pnpm test:e2e`)
   fixtures/         test data
 rules/              ast-grep structural rules (dogfooded here)

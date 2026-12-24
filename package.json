@@ -71,6 +71,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "tsc --build && vitest run --config vitest.e2e.config.ts",
+    "test:conformance": "tsc --build && vitest run --config vitest.conformance.config.ts",
     "mutation": "stryker run",
     "build": "tsc --build",
     "build:clean": "tsc --build --clean",

@@ -25,7 +25,7 @@ describe('the test environment', () => {
 
   test('every vitest config lists the setup file that clears them, the stryker one through the config it merges', () => {
     const configs = readdirSync(ROOT).filter((name) => /^vitest\..*config\.ts$/.test(name) || name === 'vitest.config.ts');
-    expect(configs.toSorted()).toEqual(['vitest.config.ts', 'vitest.e2e.config.ts', 'vitest.stryker.config.ts']);
+    expect(configs.toSorted()).toEqual(['vitest.config.ts', 'vitest.conformance.config.ts', 'vitest.e2e.config.ts', 'vitest.stryker.config.ts']);
     for (const name of configs) {
       const text = readFileSync(new URL(name, ROOT), 'utf8');
       const cleared = text.includes("setupFiles: ['test/helpers/clean-env.ts']") || (text.includes("from './vitest.config.ts'") && text.includes('mergeConfig('));

@@ -1,0 +1,32 @@
+id: conformance-never-imports-src
+message: |
+  The conformance suite knows checkride as an executable and nothing else, so
+  it can hold one that isn't built from this source: nothing under
+  `test/conformance/` imports from `src/`, `dist/` or `checkride`. Ask for what
+  you need through `run` in `test/conformance/runner.ts`.
+note: |
+  Two branches, as in `src-never-imports-test`: a static import or re-export,
+  and `import()`.
+severity: error
+language: typescript
+files:
+  - '**/test/conformance/**/*.ts'
+rule:
+  any:
+    - all:
+        - kind: string
+        - regex: "^['\"]((\\.\\./)+(src|dist)/|checkride['\"/])"
+        - inside:
+            any:
+              - kind: import_statement
+              - kind: export_statement
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: import
+        - has:
+            field: arguments
+            has:
+              kind: string
+              regex: "^['\"]((\\.\\./)+(src|dist)/|checkride['\"/])"

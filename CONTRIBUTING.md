@@ -41,8 +41,9 @@ full `pnpm check`.
 Slower suites, run before a release (CI runs e2e on every push):
 
 ```bash
-pnpm test:e2e     # generates projects, installs them, runs the built CLI
-pnpm mutation     # Stryker mutation testing (incremental) — opt-in, not in `pnpm check`
+pnpm test:e2e          # generates projects, installs them, runs the built CLI
+pnpm test:conformance  # asks an executable for what docs/contract.md promises
+pnpm mutation          # Stryker mutation testing (incremental) — opt-in, not in `pnpm check`
 ```
 
 Mutation is deliberately not in the default gate: a cold run has no warm
@@ -92,6 +93,21 @@ mise settings set rust.rustup_home ~/.local/share/mise/rust/rustup
 Conventions (enforced mechanically — see [AGENTS.md](./AGENTS.md)): deep
 modules with barrel `index.ts` surfaces, named exports only, no classes, `.js`
 extensions on relative imports, tests colocated or under `test/`.
+
+### The conformance suite
+
+[`test/conformance/`](./test/conformance/) knows checkride only as the path to
+an executable. Each case makes up a project whose checks are a line of shell,
+runs the executable in it, and reads the exit code, the two streams and the
+files left behind, so it holds what a person, a CI job or an agent sees. Each
+test is one promise and is named as the promise. By default it runs
+`dist/cli.js`, and `CHECKRIDE_BIN` names any other executable to hold to the
+same promises:
+
+```bash
+pnpm test:conformance
+CHECKRIDE_BIN="$PWD/.sea/checkride" pnpm test:conformance   # the standalone binary
+```
 
 ### The standalone binary
 
