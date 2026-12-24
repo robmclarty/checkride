@@ -92,6 +92,11 @@ describe('one spawned check, at its limits', () => {
     expect(Date.now() - started).toBeLessThan(30_000);
   }, 60_000);
 
+  test('a check that something else killed names the signal, and one that timed out names its timeout alone', async () => {
+    expect(await spawnCheck('sh', ['-c', 'echo half; kill -KILL $$'], dir, 20)).toEqual({ ok: false, exit_code: -1, signal: 'SIGKILL', stdout: 'half\n', stderr: '' });
+    expect(await spawnCheck('sh', ['-c', 'sleep 30'], dir, 0.2)).toEqual({ ok: false, exit_code: -1, stdout: '', stderr: 'timed out after 0.2s\n' });
+  }, 30_000);
+
   test('the default cap is far below the length at which a string throws', () => {
     expect(OUTPUT_CAP_CHARS).toBe(128 * 1024 * 1024);
     expect(OUTPUT_CAP_CHARS * 2).toBeLessThan(2 ** 29);

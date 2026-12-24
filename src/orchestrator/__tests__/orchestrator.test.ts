@@ -13,6 +13,7 @@ import type { Baseline } from '../../baseline/index.js';
 import { resolveChecks } from '../../config.js';
 import type { ResolvedCheck } from '../../config.js';
 import { detectPackageManager } from '../../launch/index.js';
+import type { SpawnedOutcome } from '../../links.js';
 import { PACKS } from '../../packs/index.js';
 import type { Target } from '../../targets/index.js';
 import { resolveRunContext } from '../context.js';
@@ -1703,6 +1704,17 @@ describe('runChecks (baseline-aware)', () => {
       json: true, stdout: sink().out, stderr: sink().out,
     });
     expect(result.summary.checks.find((c) => c.name === 'lint')).toMatchObject({ ok: false, exit_code: -1, reason: 'timed out after 600s' });
+  });
+
+  test('a check that something killed records the signal as its reason, and prints it', async () => {
+    const std = sink();
+    const result = await runChecks({
+      cwd: dir, slots, adapters, config: null,
+      runner: () => Promise.resolve({ ok: false, exit_code: -1, signal: 'SIGKILL', stdout: '', stderr: '' } satisfies SpawnedOutcome),
+      json: false, stdout: sink().out, stderr: std.out,
+    });
+    expect(result.summary.checks.find((c) => c.name === 'lint')).toMatchObject({ ok: false, exit_code: -1, reason: 'killed by SIGKILL' });
+    expect(std.lines.join('')).toContain('           killed by SIGKILL\n');
   });
 
   test('a red go test check names its failing and unfinished tests beneath its status line', async () => {

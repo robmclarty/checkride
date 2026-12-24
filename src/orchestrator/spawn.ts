@@ -145,6 +145,7 @@ export function resetInterrupt(): void {
  * failed outcome carries a `"timed out after Ns"` note so the slot is recorded
  * failed with its elapsed duration. A check that writes more than
  * {@link OUTPUT_CAP_CHARS} is stopped the same way, with a note saying so.
+ * One that something else killed names the signal in its outcome.
  * The check is done when its process exits: its streams get a short grace to
  * close (`DRAIN_GRACE_MS`), so a process it left behind can't hold the run.
  * Output is captured with an explicit UTF-8 decoder so a multibyte character
@@ -200,12 +201,12 @@ export function spawnCheck(
       untrack();
       resolveOutcome(outcome);
     };
-    const finish = (code: number | null): void => {
+    const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
       if (killedFor !== null) {
         settle({ ok: false, exit_code: -1, stdout, stderr: stderr ? `${stderr}\n${killedFor}` : `${killedFor}\n` });
         return;
       }
-      settle({ ok: code === 0, exit_code: code ?? -1, stdout, stderr });
+      settle({ ok: code === 0, exit_code: code ?? -1, stdout, stderr, ...(signal !== null ? { signal } : {}) });
     };
     const overCap = (): void => {
       if (stdout.length + stderr.length > outputCap) kill(`output exceeded ${capLabel(outputCap)}; the check was stopped`);
@@ -232,16 +233,16 @@ export function spawnCheck(
     // something the check left behind holds the streams, the grace ends the
     // wait. A group already being killed keeps its SIGKILL, since a child that
     // ignored SIGTERM is still in it, and gets that grace on top.
-    proc.on('exit', (code) => {
+    proc.on('exit', (code, signal) => {
       if (timer) clearTimeout(timer);
       const wait = killedFor === null ? DRAIN_GRACE_MS : KILL_GRACE_SECONDS * 1000 + DRAIN_GRACE_MS;
       drainTimer = setTimeout(() => {
         proc.stdout.destroy();
         proc.stderr.destroy();
-        finish(code);
+        finish(code, signal);
       }, wait);
     });
-    proc.on('close', (code) => { finish(code); });
+    proc.on('close', (code, signal) => { finish(code, signal); });
   });
 }
 

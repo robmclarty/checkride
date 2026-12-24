@@ -101,14 +101,17 @@ export function setupHint(outcome: { stdout: string; stderr: string }): string |
  * never reached a verdict, and the reader's next move (fix the network, raise the timeout)
  * depends on why. A built-in states its cause on a `check-<slot>:` line;
  * `spawnCheck` appends its `timed out after Ns` / `Failed to spawn` note
- * *last*, after whatever the tool managed to print. A tool that exited on its
- * own prints the move a pack's download block asks for, when its output shows
- * one stopped it, or a missing piece of its setup ({@link setupHint}). Any
- * other outcome prints nothing extra.
+ * *last*, after whatever the tool managed to print. A tool that something else
+ * killed owes its `signal`, then its last stderr line, which may say why. A tool
+ * that exited on its own prints the move a pack's download block asks for, when
+ * its output shows one stopped it, or a missing piece of its setup
+ * ({@link setupHint}). Any other outcome prints nothing extra.
  */
-export function failureLine(outcome: { ok: boolean; exit_code: number; stdout: string; stderr: string }): string | null {
+export function failureLine(outcome: { ok: boolean; exit_code: number; signal?: string; stdout: string; stderr: string }): string | null {
   if (outcome.ok) return null;
   if (outcome.exit_code !== -1) return setupHint(outcome);
   const lines = outcome.stderr.split('\n').map((l) => l.trim()).filter(Boolean);
-  return lines.find((l) => /^check-[a-z-]+: /.test(l)) ?? lines.at(-1) ?? null;
+  const said = lines.find((l) => /^check-[a-z-]+: /.test(l)) ?? lines.at(-1) ?? null;
+  if (outcome.signal === undefined) return said;
+  return `killed by ${outcome.signal}${said === null ? '' : `; on stderr: ${said}`}`;
 }

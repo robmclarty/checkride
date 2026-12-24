@@ -111,7 +111,7 @@ describe('setupHint', () => {
 });
 
 /** A failed outcome, exit 1 unless `over` says otherwise. */
-function failed(over: { exit_code?: number; stdout?: string; stderr?: string }) {
+function failed(over: { exit_code?: number; signal?: string; stdout?: string; stderr?: string }) {
   return { ok: false, exit_code: 1, stdout: '', stderr: '', ...over };
 }
 
@@ -129,5 +129,10 @@ describe('failureLine', () => {
     expect(failureLine(failed({ exit_code: -1, stderr: 'noise\ncheck-links: could not reach the network\ntrailing\n' }))).toBe('check-links: could not reach the network');
     expect(failureLine(failed({ exit_code: -1, stderr: 'partial output\ntimed out after 600s\n' }))).toBe('timed out after 600s');
     expect(failureLine(failed({ exit_code: -1 }))).toBeNull();
+  });
+
+  test('one that something killed owes the signal, then what it last said on stderr', () => {
+    expect(failureLine(failed({ exit_code: -1, signal: 'SIGKILL', stdout: 'half a report' }))).toBe('killed by SIGKILL');
+    expect(failureLine(failed({ exit_code: -1, signal: 'SIGABRT', stderr: 'thread main has overflowed its stack\nfatal runtime error: stack overflow\n' }))).toBe('killed by SIGABRT; on stderr: fatal runtime error: stack overflow');
   });
 });
