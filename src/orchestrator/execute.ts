@@ -91,15 +91,22 @@ async function persistOutput(dir: string, adapter: Adapter, outcome: CheckOutcom
  * JSON `outputFile`) plus the conventional `<slot>.json` a tool may write itself
  * (for example vitest's `--outputFile={out}/test.json`, where `outputFile` is null).
  * Runs *before* the check so this run's own tool-written artifacts survive.
+ *
+ * `claimed` holds the `outputFile` of every check the run has started. A file
+ * in it is that check's, whatever this slot's name: it was cleared as that
+ * check started, and what it holds now is what the summary may name. So this
+ * one leaves it, and claims its own `outputFile` for the checks after it.
  */
-async function clearSlotOutputs(dir: string, adapter: Adapter): Promise<void> {
+async function clearSlotOutputs(dir: string, adapter: Adapter, claimed: Set<string>): Promise<void> {
   const names = new Set([
     `${adapter.slot}.stdout.txt`,
     `${adapter.slot}.stderr.txt`,
     `${adapter.slot}.json`,
   ]);
   if (adapter.outputFile) names.add(adapter.outputFile);
-  await Promise.all([...names].map((f) => rm(join(dir, f), { force: true })));
+  const stale = [...names].map((f) => join(dir, f)).filter((path) => !claimed.has(path));
+  if (adapter.outputFile) claimed.add(join(dir, adapter.outputFile));
+  await Promise.all(stale.map((path) => rm(path, { force: true })));
 }
 
 /** One slot's baseline-masked verdict, plus the tally to feed the ratchet (null = don't observe). */
@@ -525,7 +532,7 @@ function maskFields(mask: MaskResult): Pick<SummaryCheck, 'baselined' | 'new_cou
  * writes no artifact and feeds nothing to the ratchet, so the baseline keeps
  * its keys for that slot.
  */
-async function runOneCheck(r: ResolvedCheck, adapter: Adapter, place: Place, ctx: RunContext): Promise<CheckResult> {
+async function runOneCheck(r: ResolvedCheck, adapter: Adapter, place: Place, ctx: RunContext, claimed: Set<string>): Promise<CheckResult> {
   const name = checkName(r);
   ctx.progress.started(name);
   // A target's directory is made as its first check starts, since its tools
@@ -534,7 +541,7 @@ async function runOneCheck(r: ResolvedCheck, adapter: Adapter, place: Place, ctx
   // Wipe this slot's stale artifacts before it runs, so a leaner re-run
   // can't leave last run's output behind as authoritative — and so any artifact
   // the tool writes during *this* run (for example `test.json`) survives.
-  await clearSlotOutputs(place.dir, adapter);
+  await clearSlotOutputs(place.dir, adapter, claimed);
   const start = performance.now();
   const ran = await ctx.runner(r, runnerContext(r, ctx, place));
   const durationMs = Math.round(performance.now() - start);
@@ -614,10 +621,11 @@ function ratchetFeed(name: string, mask: MaskResult, drift: Drift | null, whole:
  * Run one selected check to a {@link CheckResult} — the concurrency-safe core
  * shared by the sequential (`--bail`) and wave paths. A skipped/unavailable slot
  * records a skip row and runs nothing; an active one runs, prints its status
- * line, and reports its fingerprint for the ratchet. It mutates no shared state,
- * so N of these can be in flight at once.
+ * line, and reports its fingerprint for the ratchet. All it shares with the
+ * others is `claimed` ({@link clearSlotOutputs}), which it reads and adds to in
+ * one step, so N of these can be in flight at once.
  */
-async function runSelectedCheck(r: ResolvedCheck, ctx: RunContext): Promise<CheckResult> {
+async function runSelectedCheck(r: ResolvedCheck, ctx: RunContext, claimed: Set<string>): Promise<CheckResult> {
   const place = placeOf(r, ctx);
   // Skip when unresolved, or when the adapter can't run under the check's PM —
   // for example `pnpm audit` (the `security` slot) is unavailable off pnpm.
@@ -625,7 +633,7 @@ async function runSelectedCheck(r: ResolvedCheck, ctx: RunContext): Promise<Chec
   if (r.skip || !r.adapter || unavailable !== null) {
     return { entry: handleSkip(r, unavailable, ctx), run: null, observed: null, newKeys: [] };
   }
-  return runOneCheck(r, r.adapter, place, ctx);
+  return runOneCheck(r, r.adapter, place, ctx, claimed);
 }
 
 /** The run accumulators every execution path fills. */
@@ -797,9 +805,10 @@ async function runPool<T extends { key: string | null }>(items: readonly T[], wi
  */
 async function executeBail(selected: readonly ResolvedCheck[], ctx: RunContext): Promise<Execution> {
   const acc = emptyExecution();
+  const claimed = new Set<string>();
   for (const r of selected) {
     // oxlint-disable-next-line no-await-in-loop -- --bail is fail-fast: checks run one at a time so the run can stop at the first failure.
-    const res = await runSelectedCheck(r, ctx);
+    const res = await runSelectedCheck(r, ctx, claimed);
     collect(res, acc);
     if (res.run && !res.entry.ok) return { ...acc, brokeEarly: true };
   }
@@ -817,9 +826,10 @@ async function executeBail(selected: readonly ResolvedCheck[], ctx: RunContext):
 async function executeWaves(selected: readonly ResolvedCheck[], ctx: RunContext): Promise<Execution> {
   const indexed = selected.map((r, i) => ({ r, i, key: lockKey(r) }));
   const results = Array.from<CheckResult | undefined>({ length: selected.length });
+  const claimed = new Set<string>();
   for (const wave of partitionWaves(indexed)) {
     // oxlint-disable-next-line no-await-in-loop -- the between-values barrier: a wave runs to completion before the next distinct order value begins.
-    await runPool(wave, ctx.concurrency, async ({ r, i }) => { results[i] = await runSelectedCheck(r, ctx); });
+    await runPool(wave, ctx.concurrency, async ({ r, i }) => { results[i] = await runSelectedCheck(r, ctx, claimed); });
   }
   const acc = emptyExecution();
   for (const res of results) if (res) collect(res, acc);

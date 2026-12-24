@@ -116,9 +116,7 @@ describe("a check's outputFile", () => {
     expect(await read(dir, '.check/reports/lint.json')).toBe('{ "a": 1 }');
   });
 
-  // Known defect: each check starts by deleting `<its name>.json`, whether or
-  // not another check of the run has just written it.
-  test.fails('is still there at the end of the run when a later check has the name of the file', async () => {
+  test('is still there at the end of the run when a later check has the name of the file', async () => {
     const dir = await project(checks({ audit: sh(`printf '{ "a": 1 }'`, { outputFile: 'licenses.json', order: 1 }), licenses: sh('true', { order: 2 }) }));
     await run(dir);
     const { output_file: named } = entryOf(await summaryOf(dir), 'audit');

@@ -109,6 +109,9 @@ async function waitFor(path: string): Promise<void> {
 const jsonRunner: CheckRunner = () =>
   Promise.resolve({ ok: true, exit_code: 0, stdout: JSON.stringify({ analysis: { types: true } }), stderr: '' });
 
+/** {@link jsonRunner} for the `audit` slot, and for every other one a check that prints nothing. */
+const auditRunner: CheckRunner = (r, ctx) => (r.slot === 'audit' ? jsonRunner(r, ctx) : okRunner(r, ctx));
+
 /** A runner that emits non-JSON text on stdout (persisted as `<slot>.stdout.txt`). */
 const textRunner: CheckRunner = () =>
   Promise.resolve({ ok: true, exit_code: 0, stdout: 'not json output', stderr: '' });
@@ -782,6 +785,34 @@ describe('runChecks (stale output cleanup)', () => {
 
     await runChecks({ cwd: dir, slots, adapters, config: null, runner: okRunner, json: true, stdout: sink().out, stderr: sink().out });
     expect(existsSync(join(dir, '.check', 'lint.json'))).toBe(false);
+  });
+
+  describe('a file an earlier check of the run declares as its outputFile', () => {
+    const audit = fakeAdapter({ name: 'audit', slot: 'audit', outputFile: 'licenses.json' });
+
+    /** Run `audit`, which writes `licenses.json`, then `licenses`, which prints nothing. */
+    const runBoth = (licenses: Partial<Adapter>, flags: Partial<RunOptions> = {}): Promise<RunResult> => runChecks({
+      cwd: dir, slots: [{ name: 'audit', order: 1 }, { name: 'licenses', order: 2 }], adapters: [audit, fakeAdapter({ name: 'licenses', slot: 'licenses', ...licenses })],
+      config: null, runner: auditRunner, json: true, stdout: sink().out, stderr: sink().out, ...flags,
+    });
+
+    const later: [string, Partial<Adapter>, Partial<RunOptions>][] = [
+      ['a later check of that name', {}, {}],
+      ['a later check of that name under --bail', {}, { bail: true }],
+      ['a later check that declares it too', { outputFile: 'licenses.json' }, {}],
+    ];
+    test.each(later)('is left by %s', async (_check, licenses, flags) => {
+      const result = await runBoth(licenses, flags);
+      expect(result.summary.checks[0]).toMatchObject({ name: 'audit', output_file: 'licenses.json' });
+      expect(existsSync(join(dir, '.check', 'licenses.json'))).toBe(true);
+    });
+
+    test('is cleared as before by a run without that check', async () => {
+      await runBoth({});
+      const result = await runBoth({}, { only: ['licenses'] });
+      expect(result.summary.checks.find((c) => c.name === 'audit')).toMatchObject({ skipped: true, output_file: null });
+      expect(existsSync(join(dir, '.check', 'licenses.json'))).toBe(false);
+    });
   });
 
   test('does not clobber a .check/<slot>.json the tool writes during the run', async () => {
