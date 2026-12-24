@@ -214,7 +214,10 @@ and 5; step 4 is still by hand.
    `release.yaml` run is green and the release page holds four tarballs and
    `SHA256SUMS`
    (`gh attestation verify <tarball> --repo robmclarty/checkride` checks one).
-   A red run names the target that failed; re-run it for the tag.
+   A red run names the target that failed; re-run it for the tag. When it's
+   red because GitHub had no runner for a job, wait first:
+   [.github/workflows/rerun.yaml](./.github/workflows/rerun.yaml) asks for
+   that job again, up to five attempts in all.
 
 ## Succession
 
