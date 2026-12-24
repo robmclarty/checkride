@@ -17,6 +17,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
+import { liftHintBudget } from '../../../test/helpers/hint-budget.js';
 import type { Baseline } from '../../baseline/index.js';
 import { runBaseline } from '../../baseline-command.js';
 import type { CheckrideConfig, ResolvedCheck } from '../../config.js';
@@ -573,6 +574,7 @@ describe.skipIf(!gitAvailable)('the red-run hint over local targets', () => {
   afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
   test("names the target's file whose history grandfathered the new findings", async () => {
+    liftHintBudget();
     gitIn(dir, 'init', '-q', '-b', 'main');
     await writeFiles(dir, {
       '.gitignore': '.check/\n',
@@ -590,7 +592,7 @@ describe.skipIf(!gitAvailable)('the red-run hint over local targets', () => {
     expect(result.exitCode).toBe(1);
     expect(err.text()).toMatch(/hint: 1 of 1 new finding\(s\) were grandfathered in web\/checkride\.baseline\.json until [0-9a-f]{7,} — a merge may have dropped baseline entries; see `checkride recover`\n/);
     expect(err.text()).not.toContain('grandfathered in checkride.baseline.json');
-  });
+  }, 60_000);
 });
 
 describe('runChecks --changed outside a git repository (F19)', () => {

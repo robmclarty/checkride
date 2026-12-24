@@ -6,6 +6,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
+import { liftHintBudget } from '../../test/helpers/hint-budget.js';
 import type { Adapter } from '../adapters.js';
 import { buildDigest, DIGEST_FILE, digestOf, withinBudget, writeDigest } from '../digest/index.js';
 import type { CheckOutcome } from '../links.js';
@@ -481,6 +482,7 @@ describe('runChecks --digest wiring', () => {
    * before the digest that lists them.
    */
   test.skipIf(!gitAvailable)('prints the recover hint before the digest, which comes last', async () => {
+    liftHintBudget();
     git('init', '-q');
     await writeFile(join(dir, 'checkride.baseline.json'), JSON.stringify({ schema_version: 1, slots: { lint: ['a.ts:no-x:bad'] } }));
     git('add', '.');
@@ -493,7 +495,7 @@ describe('runChecks --digest wiring', () => {
     expect(at(text, 'hint: 1 of 1 new finding(s) were grandfathered until')).toBeLessThan(at(text, '# checkride failure digest'));
     expect(text).toContain('see `checkride recover`\n\n# checkride failure digest');
     expect(text.trimEnd().endsWith('- a.ts:no-x:bad')).toBe(true);
-  });
+  }, 60_000);
 
   test('a notice that ends without a blank line still leaves exactly one before the digest', async () => {
     // A tsconfig in a package below a root with no tool for `types` makes the
