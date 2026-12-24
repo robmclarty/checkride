@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import type { Adapter } from '../../adapters.js';
+import type { SpawnedOutcome } from '../../links.js';
 import type { CheckRunner, Out, RunResult } from '../index.js';
 import { runChecks } from '../index.js';
 
@@ -37,6 +38,11 @@ function sink(): { out: Out; lines: string[] } {
 /** A runner that prints `stdout` and exits `exit_code` for every check. */
 function prints(stdout: string, exit_code = 0): CheckRunner {
   return () => Promise.resolve({ ok: exit_code === 0, exit_code, stdout, stderr: '' });
+}
+
+/** A runner that prints `bytes` on both streams, as `spawnCheck` reads what isn't UTF-8: its text, and the bytes beside it. */
+function printsBytes(bytes: Buffer): CheckRunner {
+  return () => Promise.resolve({ ok: true, exit_code: 0, stdout: bytes.toString('utf8'), stderr: bytes.toString('utf8'), raw: { stdout: bytes, stderr: bytes } } satisfies SpawnedOutcome);
 }
 
 describe('capture (R11.1)', () => {
@@ -100,6 +106,23 @@ describe('capture (R11.1)', () => {
     const { result } = await runTypes({ outputFile: 'types.jsonl' }, prints(`Already up to date\n${JSONL}`));
     expect(result.summary.checks[0]?.output_file).toBe('types.jsonl');
     expect(await read('types.jsonl')).toBe(JSONL);
+  });
+
+  test.each([
+    ['types.json', '{"note":"caf\xE9"}\n'],
+    ['types.jsonl', '{"note":"caf\xE9"}\n{"note":"\xFF"}\n'],
+  ])("%s holds the tool's own bytes where they aren't UTF-8, less the launcher's lines", async (file, json) => {
+    const { result } = await runTypes({ outputFile: file }, printsBytes(Buffer.from(`D\xE9j\xE0 install\xE9\nDone\n${json}`, 'latin1')));
+    expect(result.summary.checks[0]).toMatchObject({ ok: true, output_file: file });
+    expect(await readFile(join(dir, '.check', file))).toEqual(Buffer.from(json, 'latin1'));
+  });
+
+  test("text that isn't UTF-8 is captured byte for byte, on either stream", async () => {
+    const bytes = Buffer.from('caf\xE9\n', 'latin1');
+    const { result } = await runTypes({ outputFile: 'types.json' }, printsBytes(bytes));
+    expect(result.summary.checks[0]?.output_file).toBeNull();
+    expect(await readFile(join(dir, '.check', 'types.stdout.txt'))).toEqual(bytes);
+    expect(await readFile(join(dir, '.check', 'types.stderr.txt'))).toEqual(bytes);
   });
 
   // F13

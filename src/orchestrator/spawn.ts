@@ -11,6 +11,8 @@ import type { Dirent } from 'node:fs';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
+import type { Readable } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
 
 import type { Adapter } from '../adapters.js';
 import { SCHEMA_SLOT } from '../adapters.js';
@@ -97,8 +99,9 @@ const DRAIN_GRACE_MS = 2000;
 
 /**
  * The most output one check may write, both streams together, in UTF-16 code
- * units. A string holds about four times this, so a runaway tool is stopped
- * and its slot failed well before the capture itself throws.
+ * units. A string holds about four times this, and a stream's bytes, kept as a
+ * string too, are at most three to a unit, so a runaway tool is stopped and its
+ * slot failed well before the capture itself throws.
  */
 export const OUTPUT_CAP_CHARS = 128 * 1024 * 1024;
 
@@ -149,7 +152,9 @@ export function resetInterrupt(): void {
  * The check is done when its process exits: its streams get a short grace to
  * close (`DRAIN_GRACE_MS`), so a process it left behind can't hold the run.
  * Output is captured with an explicit UTF-8 decoder so a multibyte character
- * split across two read chunks survives intact rather than decoding to U+FFFD.
+ * split across two read chunks survives intact rather than decoding to U+FFFD
+ * ({@link readStream}), and output that isn't UTF-8 keeps its own bytes beside
+ * that text ({@link withBytes}).
  * Every spawn is tracked (`trackGroup`) until it settles, so a fatal signal
  * can reap the lot (`killLiveChecks`); after that interrupt, no new check
  * starts. `env` sets variables over the inherited environment, such as the
@@ -179,6 +184,7 @@ export function spawnCheck(
     const untrack = trackGroup(proc.pid);
     let stdout = '';
     let stderr = '';
+    const bytes = { stdout: '', stderr: '' };
     // Why the group was killed, when it was: the note the failed outcome carries.
     let killedFor: string | null = null;
     let settled = false;
@@ -199,7 +205,7 @@ export function spawnCheck(
       if (killTimer) clearTimeout(killTimer);
       if (drainTimer) clearTimeout(drainTimer);
       untrack();
-      resolveOutcome(outcome);
+      resolveOutcome(withBytes(outcome, bytes, stderr.length));
     };
     const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
       if (killedFor !== null) {
@@ -211,18 +217,20 @@ export function spawnCheck(
     const overCap = (): void => {
       if (stdout.length + stderr.length > outputCap) kill(`output exceeded ${capLabel(outputCap)}; the check was stopped`);
     };
-    // A decoded string stream (not raw Buffers): the internal StringDecoder holds
-    // a partial multibyte sequence until the continuation bytes arrive, so `+=`
-    // never concatenates a half-decoded character. Past the cap nothing more is
-    // kept: the group is already being killed, and the slot fails either way.
-    proc.stdout.setEncoding('utf8');
-    proc.stderr.setEncoding('utf8');
-    proc.stdout.on('data', (chunk: string) => {
-      if (killedFor === null) stdout += chunk;
+    // Past the cap nothing more is kept: the group is already being killed, and
+    // the slot fails either way.
+    readStream(proc.stdout, (text, own) => {
+      if (killedFor === null) {
+        stdout += text;
+        bytes.stdout += own;
+      }
       overCap();
     });
-    proc.stderr.on('data', (chunk: string) => {
-      if (killedFor === null) stderr += chunk;
+    readStream(proc.stderr, (text, own) => {
+      if (killedFor === null) {
+        stderr += text;
+        bytes.stderr += own;
+      }
       overCap();
     });
     proc.on('error', (err) => {
@@ -244,6 +252,32 @@ export function spawnCheck(
     });
     proc.on('close', (code, signal) => { finish(code, signal); });
   });
+}
+
+/**
+ * Hand `take` each piece of `stream` as it's read: its text, and the bytes it
+ * came in, one Latin-1 character to a byte. The decoder holds a character split
+ * across two reads until the rest of it arrives, so `+=` never joins two halves
+ * that were decoded apart. When the stream ends inside a character, its text
+ * ends in U+FFFD. When the stream is cut off there instead, its text ends
+ * before that character.
+ */
+function readStream(stream: Readable, take: (text: string, own: string) => void): void {
+  const decoder = new StringDecoder('utf8');
+  stream.on('data', (chunk: Buffer) => { take(decoder.write(chunk), chunk.toString('latin1')); });
+  stream.on('end', () => { take(decoder.end(), ''); });
+}
+
+/**
+ * `outcome` with the `bytes` its streams came in ({@link readStream}) when its
+ * text doesn't give them back, which is when it holds a U+FFFD. The tool wrote
+ * the first `written` characters of its stderr. What follows is the note of a
+ * check that checkride stopped, and it follows the tool's bytes too.
+ */
+function withBytes(outcome: SpawnedOutcome, bytes: { stdout: string; stderr: string }, written: number): SpawnedOutcome {
+  if (!outcome.stdout.includes('\uFFFD') && !outcome.stderr.includes('\uFFFD')) return outcome;
+  const note = Buffer.from(outcome.stderr.slice(written));
+  return { ...outcome, raw: { stdout: Buffer.from(bytes.stdout, 'latin1'), stderr: Buffer.concat([Buffer.from(bytes.stderr, 'latin1'), note]) } };
 }
 
 /** `chars` as the size a message names, in whole MiB once it reaches one. */

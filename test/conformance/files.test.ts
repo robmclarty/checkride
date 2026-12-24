@@ -41,9 +41,7 @@ describe('the raw files', () => {
     expect((await read(dir, '.check/loud.stdout.txt')) === text).toBe(true);
   });
 
-  // Known defect: each stream is decoded as UTF-8 before it's written, so a
-  // byte that isn't lands as the three bytes of U+FFFD.
-  test.fails("keep output that isn't UTF-8 byte for byte", async () => {
+  test("keep output that isn't UTF-8 byte for byte", async () => {
     const dir = await project(checks({ latin: sh(`printf 'caf\\351\\n'`) }));
     await run(dir);
     expect([...await readFile(join(dir, '.check/latin.stdout.txt'))]).toEqual([0x63, 0x61, 0x66, 0xE9, 0x0A]);

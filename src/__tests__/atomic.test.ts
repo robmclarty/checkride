@@ -18,6 +18,12 @@ describe('writeFileAtomic', () => {
     expect(await readdir(dir)).toEqual(['summary.json']);
   });
 
+  test('writes bytes as they are, UTF-8 or not', async () => {
+    const path = join(dir, 'lint.stdout.txt');
+    await writeFileAtomic(path, Buffer.from([0x63, 0x61, 0x66, 0xE9]));
+    expect(await readFile(path)).toEqual(Buffer.from([0x63, 0x61, 0x66, 0xE9]));
+  });
+
   test('two writes of one path at once both finish, each on a temp file of its own', async () => {
     const target = join(dir, 'out.json');
     await Promise.all([writeFileAtomic(target, 'first'), writeFileAtomic(target, 'second')]);

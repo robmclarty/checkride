@@ -1,8 +1,8 @@
 /**
  * The limits on one spawned check that a hostile or merely unlucky tool
  * tests: a process it leaves behind that holds its output streams, output
- * without end, a timeout too large for a timer, and a sibling still running
- * when another check throws.
+ * without end, output that isn't UTF-8, a timeout too large for a timer, and a
+ * sibling still running when another check throws.
  */
 
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -99,8 +99,28 @@ describe('one spawned check, at its limits', () => {
 
   test('the default cap is far below the length at which a string throws', () => {
     expect(OUTPUT_CAP_CHARS).toBe(128 * 1024 * 1024);
-    expect(OUTPUT_CAP_CHARS * 2).toBeLessThan(2 ** 29);
+    // A code unit of text comes in as three bytes at most, and those are held as a string too.
+    expect(OUTPUT_CAP_CHARS * 3).toBeLessThan(2 ** 29);
   });
+
+  test("output that isn't UTF-8 keeps its own bytes beside its text, and UTF-8 has no need of them", async () => {
+    const latin = await spawnCheck('sh', ['-c', String.raw`printf 'caf\351\n'; printf 'na\357f\n' >&2`], dir, 20);
+    expect(latin).toMatchObject({ ok: true, stdout: 'caf\uFFFD\n', stderr: 'na\uFFFDf\n' });
+    expect(latin.raw).toEqual({ stdout: Buffer.from('caf\xE9\n', 'latin1'), stderr: Buffer.from('na\xEFf\n', 'latin1') });
+    expect(await spawnCheck('sh', ['-c', String.raw`printf 'caf\303\251\n'`], dir, 20)).toEqual({ ok: true, exit_code: 0, stdout: 'caf\u00E9\n', stderr: '' });
+  }, 30_000);
+
+  test('a character split between two reads is whole in both, and half of one at the end is U+FFFD in the text and itself in the bytes', async () => {
+    const { stdout, raw } = await spawnCheck('sh', ['-c', String.raw`printf '\342'; sleep 0.1; printf '\202\254 \342\202'`], dir, 20);
+    expect(stdout).toBe('\u20AC \uFFFD');
+    expect(raw?.stdout).toEqual(Buffer.from([0xE2, 0x82, 0xAC, 0x20, 0xE2, 0x82]));
+  }, 30_000);
+
+  test("the note of a check that was stopped follows the tool's own bytes too", async () => {
+    const { stderr, raw } = await spawnCheck('sh', ['-c', String.raw`printf 'caf\351!' >&2; sleep 30`], dir, 60, {}, 4);
+    expect(stderr).toBe('caf\uFFFD!\noutput exceeded 4 characters; the check was stopped');
+    expect(raw?.stderr).toEqual(Buffer.from('caf\xE9!\noutput exceeded 4 characters; the check was stopped', 'latin1'));
+  }, 30_000);
 
   test('a timeout too large for a timer is no cap, not a kill a millisecond in', async () => {
     const outcome = await spawnCheck('node', ['-e', "setTimeout(() => { console.log('late'); }, 300)"], dir, 2_147_484);

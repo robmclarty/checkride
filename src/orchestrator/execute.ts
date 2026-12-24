@@ -30,14 +30,27 @@ import { checkIdentity, formatStatusLine, provenanceFields, REPORT_INDENT, skipp
 import { killLiveChecks, runtimeArgs } from './spawn.js';
 import type { CheckRun, CheckRunner, Drift, RunnerOutcome, SummaryCheck } from './types.js';
 
+/** What a raw file holds of `stream`: the tool's own bytes where its text doesn't give them back, else the text. */
+function ownBytes(outcome: SpawnedOutcome, stream: 'stdout' | 'stderr'): string | Uint8Array {
+  return outcome.raw?.[stream] ?? outcome[stream];
+}
+
 /**
- * The text a declared `outputFile` holds this run, or `null` when stdout doesn't
+ * What a declared `outputFile` holds this run, or `null` when stdout doesn't
  * take the file's form: JSON lines for a `.jsonl` file, one JSON value for any
  * other (R11.1). Either read tolerates a launcher preamble and returns the
  * tool's own bytes from the first JSON character on, so the artifact parses.
+ * They come as text, or, where the text doesn't give them back, out of `raw`: a
+ * line break is one byte in UTF-8 and part of no other character, so the two
+ * hold the same lines ahead of the JSON.
  */
-function capturedJson(outputFile: string, stdout: string): string | null {
-  return (outputFile.endsWith('.jsonl') ? parseToolJsonLines(stdout) : parseToolJson(stdout))?.text ?? null;
+function capturedJson(outputFile: string, { stdout, raw }: SpawnedOutcome): string | Uint8Array | null {
+  const text = (outputFile.endsWith('.jsonl') ? parseToolJsonLines(stdout) : parseToolJson(stdout))?.text ?? null;
+  if (text === null || raw === undefined) return text;
+  const preamble = stdout.slice(0, stdout.length - text.length).split('\n').length - 1;
+  let start = 0;
+  for (let line = 0; line < preamble; line++) start = raw.stdout.indexOf('\n', start) + 1;
+  return raw.stdout.subarray(start);
 }
 
 /**
@@ -70,16 +83,16 @@ async function makeFolderOf(outputFile: string, dir: string): Promise<void> {
  * ENOENT while the real bytes sit in `<slot>.stdout.txt` beside it.
  */
 async function persistOutput(dir: string, adapter: Adapter, outcome: SpawnedOutcome): Promise<string | null> {
-  if (outcome.stderr.trim()) await writeFileAtomic(join(dir, `${adapter.slot}.stderr.txt`), outcome.stderr);
+  if (outcome.stderr.trim()) await writeFileAtomic(join(dir, `${adapter.slot}.stderr.txt`), ownBytes(outcome, 'stderr'));
   if (adapter.outputFile && outcome.stdout.trim()) {
-    const text = capturedJson(adapter.outputFile, outcome.stdout);
+    const text = capturedJson(adapter.outputFile, outcome);
     if (text !== null) {
       await makeFolderOf(adapter.outputFile, dir);
       await writeFileAtomic(join(dir, adapter.outputFile), text);
       return adapter.outputFile;
     }
   }
-  if (outcome.stdout.trim()) await writeFileAtomic(join(dir, `${adapter.slot}.stdout.txt`), outcome.stdout);
+  if (outcome.stdout.trim()) await writeFileAtomic(join(dir, `${adapter.slot}.stdout.txt`), ownBytes(outcome, 'stdout'));
   return null;
 }
 

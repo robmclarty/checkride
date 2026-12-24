@@ -30,7 +30,7 @@ let writes = 0;
  * second fsync per artifact to also guarantee which of the two you get is not
  * worth it for a report that the next run rewrites anyway.
  */
-export async function writeFileAtomic(path: string, data: string): Promise<void> {
+export async function writeFileAtomic(path: string, data: string | Uint8Array): Promise<void> {
   // The count keeps two writes of one path in one process on temp files of their own.
   writes += 1;
   const tmp = `${path}.${process.pid}.${writes}.tmp`;
