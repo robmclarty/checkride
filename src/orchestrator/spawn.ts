@@ -21,7 +21,7 @@ import type { ResolvedCheck } from '../config.js';
 import { DEFAULT_BASE } from '../git.js';
 import type { LaunchContext, Spawn } from '../launch/index.js';
 import { commandBin, launchCheck, launchOnToolchain, packToolchain } from '../launch/index.js';
-import type { CheckOutcome } from '../links.js';
+import type { CheckOutcome, SpawnedOutcome } from '../links.js';
 import { checkLinks } from '../links.js';
 import { checkPack } from '../pack.js';
 import { KILL_GRACE_SECONDS, killGroupEscalating, killLiveGroups, timerDelay, trackGroup } from '../proc.js';
@@ -161,7 +161,7 @@ export function spawnCheck(
   timeoutSec?: number,
   env: Readonly<Record<string, string>> = {},
   outputCap: number = OUTPUT_CAP_CHARS,
-): Promise<CheckOutcome> {
+): Promise<SpawnedOutcome> {
   return new Promise((resolveOutcome) => {
     // Post-interrupt, the process is about to die by the re-raised signal —
     // starting another detached group here would orphan it (see `interrupted`).
@@ -191,7 +191,7 @@ export function spawnCheck(
     const timer = timeoutSec && timeoutSec > 0
       ? setTimeout(() => { kill(`timed out after ${timeoutSec}s`); }, timerDelay(timeoutSec))
       : null;
-    const settle = (outcome: CheckOutcome): void => {
+    const settle = (outcome: SpawnedOutcome): void => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);

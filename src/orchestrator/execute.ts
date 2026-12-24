@@ -17,7 +17,7 @@ import type { Baseline, BaselineEntry, Excess, FallowVerdict, RanWith, Tally } f
 import { applyBaseline, baselineDrift, entryFor, findingText, observedTally, printedByKey, reportVerdict, stoppedShortReason } from '../baseline/index.js';
 import type { ResolvedCheck } from '../config.js';
 import { failureLine, isAvailableUnder, packEnv, packToolchain, pinChain } from '../launch/index.js';
-import type { CheckOutcome } from '../links.js';
+import type { CheckOutcome, SpawnedOutcome } from '../links.js';
 import { checkName } from '../targets/index.js';
 import { parseToolJson, parseToolJsonLines } from '../tool-json.js';
 import type { Fresh, RedCheck } from './annotate.js';
@@ -69,7 +69,7 @@ async function makeFolderOf(outputFile: string, dir: string): Promise<void> {
  * run), and naming a file that was never written sends every consumer to an
  * ENOENT while the real bytes sit in `<slot>.stdout.txt` beside it.
  */
-async function persistOutput(dir: string, adapter: Adapter, outcome: CheckOutcome): Promise<string | null> {
+async function persistOutput(dir: string, adapter: Adapter, outcome: SpawnedOutcome): Promise<string | null> {
   if (outcome.stderr.trim()) await writeFileAtomic(join(dir, `${adapter.slot}.stderr.txt`), outcome.stderr);
   if (adapter.outputFile && outcome.stdout.trim()) {
     const text = capturedJson(adapter.outputFile, outcome.stdout);

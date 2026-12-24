@@ -56,6 +56,29 @@ export type CheckOutcome = {
   refusal?: string;
 };
 
+/**
+ * A {@link CheckOutcome} as `spawnCheck` makes it, with two details for
+ * checkride's own use. The types the package exports hold a `CheckOutcome`,
+ * which makes each of its fields public, so these two have a type that no
+ * exported one holds. At run time both stay on the outcome, and `failureLine`
+ * reads `signal` there.
+ */
+export type SpawnedOutcome = CheckOutcome & {
+  /**
+   * The signal that ended the check's process, when one did that checkride
+   * didn't send for a timeout or too much output. The process never exited
+   * then, so `exit_code` is -1.
+   */
+  signal?: NodeJS.Signals;
+  /**
+   * Both streams as the tool's own bytes, set when their text doesn't give
+   * them back: a byte that isn't UTF-8 reads as U+FFFD. The raw files are
+   * written from these, a note added to `stderr` included, and everything that
+   * reads the output reads the text.
+   */
+  raw?: { stdout: Buffer; stderr: Buffer };
+};
+
 type LinkMiss = {
   file: string;
   line: number;
