@@ -87,9 +87,11 @@ describe.skipIf(skip)('the re-run workflow’s script', () => {
       'esac',
       '',
     ].join('\n'), { mode: 0o755 });
+    // A home of its own: Node's pipes are sockets, which bash takes for a
+    // remote login, so it would read the machine's ~/.bashrc.
     const run = spawnSync('bash', ['-ec', script], {
       encoding: 'utf8',
-      env: { PATH: `${dir}${delimiter}${process.env['PATH'] ?? ''}`, REPO: 'o/r', RUN_ID, ATTEMPT: '2', WORKFLOW_ID: '7', BRANCH: 'main', EVENT: 'push' },
+      env: { HOME: dir, PATH: `${dir}${delimiter}${process.env['PATH'] ?? ''}`, REPO: 'o/r', RUN_ID, ATTEMPT: '2', WORKFLOW_ID: '7', BRANCH: 'main', EVENT: 'push' },
     });
     expect(run.stderr).toBe('');
     expect(run.status).toBe(0);
