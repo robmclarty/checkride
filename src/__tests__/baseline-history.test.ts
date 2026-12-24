@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import type { Baseline } from '../baseline/index.js';
 import { collectCandidates, diffBaselines, historicalHint, readShardsAt, shardMap, treeAt, unionBaselines } from '../baseline/index.js';
@@ -256,6 +256,17 @@ describe('historicalHint', () => {
 
   test('null once the budget expires — a hung git never slows a red run', async () => {
     expect(await historicalHint('/repo', [K1], { git: hungGit, budgetMs: 25 })).toBeNull();
+  });
+
+  test('a caller that names no budget, as a red run is, gives git 750 ms', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const answered = vi.fn<(hint: unknown) => void>();
+    void historicalHint('/repo', [K1], { git: hungGit }).then(answered);
+    await vi.advanceTimersByTimeAsync(749);
+    expect(answered).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(answered).toHaveBeenCalledWith(null);
   });
 
   test('probes a short log and at most three snapshots', async () => {

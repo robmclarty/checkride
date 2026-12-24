@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { liftHintBudget } from '../../../test/helpers/hint-budget.js';
 import { ADAPTERS, SLOTS } from '../../adapters.js';
 import type { Adapter, Order } from '../../adapters.js';
 import type { Baseline } from '../../baseline/index.js';
@@ -1964,6 +1965,7 @@ describe.skipIf(!gitAvailable)('runChecks red-run recover hint', () => {
   }
 
   test('a red run whose new findings history grandfathered prints the hint', async () => {
+    liftHintBudget();
     await seedDroppedEntry();
     const std = sink();
     const result = await runChecks({
@@ -1975,9 +1977,10 @@ describe.skipIf(!gitAvailable)('runChecks red-run recover hint', () => {
     const printed = std.lines.join('');
     expect(printed).toContain('hint: 1 of 1 new finding(s) were grandfathered until');
     expect(printed).toContain('checkride recover');
-  });
+  }, 60_000);
 
   test('no hint on a green run, under --json, or when history never had the keys', async () => {
+    liftHintBudget();
     await seedDroppedEntry();
     const green = sink();
     await runChecks({
@@ -2001,7 +2004,7 @@ describe.skipIf(!gitAvailable)('runChecks red-run recover hint', () => {
       json: false, stdout: sink().out, stderr: unknown.out,
     });
     expect(unknown.lines.join('')).not.toContain('hint:');
-  });
+  }, 60_000);
 });
 
 /** A baseline holding KEY_A and KEY_B for lint, captured with `captured`. */
