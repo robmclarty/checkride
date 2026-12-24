@@ -109,6 +109,12 @@ pnpm test:conformance
 CHECKRIDE_BIN="$PWD/.sea/checkride" pnpm test:conformance   # the standalone binary
 ```
 
+`test/conformance/broken.ts` is the same executable with one fault put into it,
+and `test/e2e/conformance-canary.e2e.test.ts` proves that the suite catches each
+of them. A case never measures time: one that needs two things to overlap makes
+each wait for the other's file, so a busy machine makes the suite slow and never
+red.
+
 ### The standalone binary
 
 `pnpm build:sea` builds the [standalone
