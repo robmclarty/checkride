@@ -24,13 +24,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The tested envelope (README "Tested envelope", docs/contract.md):
+        # The tested envelope (README "Tested envelope", docs/reliability.md):
         # macOS + Linux, at the exact supported floor (engines.node 22.18.0)
         # and the two newest majors. Windows waits for a consumer who needs it.
         os: [ubuntu-latest, macos-latest]
         node: ['22.18.0', '24', '26']
-    # One job of the six writes the step summary, or the run's page would carry
-    # six tables (docs/ci.md, "The verdict on the run's page"). It needs the
+        # Node 24 runs on Linux alone. macos-latest is Apple Silicon, the
+        # runner GitHub runs short of, and in the 99 runs to 2026-12-23 this
+        # job never failed unless macOS at the floor or at 26 failed too.
+        exclude:
+          - os: macos-latest
+            node: '24'
+    # One job of the five writes the step summary, or the run's page would carry
+    # five tables (docs/ci.md, "The verdict on the run's page"). It needs the
     # history back to the base it counts baseline keys against.
     env:
       SUMMARY_JOB: ${{ matrix.os == 'ubuntu-latest' && matrix.node == '24' }}
@@ -70,7 +76,7 @@ jobs:
       # the run's page, its baseline keys counted against CHECKRIDE_BASE, the
       # pull request's base or, on a push, the commit before it (on a push
       # origin/main is the commit being checked, so it would count nothing).
-      # An empty CHECKRIDE_SUMMARY counts as unset in the other five.
+      # An empty CHECKRIDE_SUMMARY counts as unset in the other four.
       - name: pnpm check
         run: pnpm check
         env:
@@ -127,7 +133,7 @@ jobs:
       # fails. The install paths alone put every tool on PATH.
       #
       # MISE_DISABLE_TOOLS: mise.toml also pins the development Node. Installed
-      # here, it would sit ahead of the matrix's Node on PATH, and all six jobs
+      # here, it would sit ahead of the matrix's Node on PATH, and all five jobs
       # would run the e2e suite on that one release.
       - name: Install e2e toolchains
         uses: jdx/mise-action@08ae2a091c038e1e05ec6f5115dc5c69d5a2a6b8 # v5.1.2

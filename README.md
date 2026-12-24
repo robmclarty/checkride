@@ -166,11 +166,11 @@ green gate.
 ## Tested envelope
 
 Every push runs the unit, contract and end-to-end suites on macOS and Linux,
-at Node 22.18.0 (the supported floor), Node 24 and Node 26. The end-to-end
-suite generates projects and checks them for real under pnpm, npm, yarn and
-bun, and runs every language pack against its real tools. Windows isn't tested
-and isn't claimed. Mutation testing runs with a hard floor of 68; the last full
-run scored 83%.
+at Node 22.18.0 (the supported floor) and Node 26, and on Linux at Node 24 too.
+The end-to-end suite generates projects and checks them for real under pnpm,
+npm, yarn and bun, and runs every language pack against its real tools. Windows
+isn't tested and isn't claimed. Mutation testing runs with a hard floor of 68;
+the last full run scored 83%.
 
 ## Docs
 
