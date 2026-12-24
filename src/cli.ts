@@ -590,7 +590,7 @@ const COMMAND_HELP: Record<string, string> = {
 };
 
 function commandHelp(command: string): string {
-  return COMMAND_HELP[command] ?? HELP_TEXT;
+  return (Object.hasOwn(COMMAND_HELP, command) ? COMMAND_HELP[command] : undefined) ?? HELP_TEXT;
 }
 
 function errorMessage(err: unknown): string {
@@ -1442,7 +1442,8 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     return 0;
   }
 
-  const handler = DISPATCH[command];
+  // Its own names only: every object inherits a `constructor`, which is no command.
+  const handler = Object.hasOwn(DISPATCH, command) ? DISPATCH[command] : undefined;
   if (!handler) {
     deps.stderr.write(`checkride: unknown command '${command}'.\nRun \`checkride --help\` for usage.\n`);
     return 2;

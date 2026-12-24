@@ -166,6 +166,16 @@ describe('runCli dispatch', () => {
     expect(err.text()).toContain('checkride --help');
   });
 
+  test.each(['constructor', 'toString', '__proto__'])('%s, which every object inherits, is an unknown command like any other', async (name) => {
+    const err = sink();
+    expect(await runCli([name], { cwd: process.cwd(), stdout: sink(), stderr: err })).toBe(2);
+    expect(err.text()).toContain(`unknown command '${name}'`);
+    const [help, bogus] = [sink(), sink()];
+    expect(await runCli([name, '--help'], { cwd: process.cwd(), stdout: help, stderr: sink() })).toBe(0);
+    await runCli(['bogus', '--help'], { cwd: process.cwd(), stdout: bogus, stderr: sink() });
+    expect(help.text()).toBe(bogus.text());
+  });
+
   test('returns 2 on a parse error with a clean message and usage pointer', async () => {
     const err = sink();
     const code = await runCli(['--definitely-not-a-flag'], { cwd: process.cwd(), stdout: sink(), stderr: err });
