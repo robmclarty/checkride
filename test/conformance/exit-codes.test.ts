@@ -63,6 +63,13 @@ describe('the exit code', () => {
     expect((await run(dir, ['chekc'])).code).toBe(2);
   });
 
+  // Known defect: the name is looked up in a plain object, which finds what
+  // every object inherits, and the run dies on it with a stack trace and 1.
+  test.fails('is 2 for a command there is none of that every JavaScript object has', async () => {
+    const dir = await project(checks({ fine: sh('true') }));
+    expect((await run(dir, ['constructor'])).code).toBe(2);
+  });
+
   test('is 2 for a flag there is none of', async () => {
     const dir = await project(checks({ fine: sh('true') }));
     expect((await run(dir, ['--no-such-flag'])).code).toBe(2);

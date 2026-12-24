@@ -6,6 +6,7 @@
  */
 
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { describe, expect, test } from 'vitest';
@@ -38,6 +39,14 @@ describe('the raw files', () => {
     expect((await run(dir)).code).toBe(0);
     // Compared whole, and never printed whole.
     expect((await read(dir, '.check/loud.stdout.txt')) === text).toBe(true);
+  });
+
+  // Known defect: each stream is decoded as UTF-8 before it's written, so a
+  // byte that isn't lands as the three bytes of U+FFFD.
+  test.fails("keep output that isn't UTF-8 byte for byte", async () => {
+    const dir = await project(checks({ latin: sh(`printf 'caf\\351\\n'`) }));
+    await run(dir);
+    expect([...await readFile(join(dir, '.check/latin.stdout.txt'))]).toEqual([0x63, 0x61, 0x66, 0xE9, 0x0A]);
   });
 
   test("don't break the run when the output isn't UTF-8", async () => {
@@ -100,6 +109,23 @@ describe("a check's outputFile", () => {
     expect(await read(dir, '.check/report.stdout.txt')).toBe('{ "a": 1 }');
     expect(entryOf(await summaryOf(dir), 'report').output_file).toBeNull();
   });
+
+  // Known defect: nothing makes the folder, so the write fails once the check
+  // has run, and the run ends with exit 2 and no summary.
+  test.fails("may sit in a folder, as the contract's own `reports/lint.json` does", async () => {
+    const dir = await project(checks({ report: sh(`printf '{ "a": 1 }'`, { outputFile: 'reports/lint.json' }) }));
+    expect((await run(dir)).code).toBe(0);
+    expect(await read(dir, '.check/reports/lint.json')).toBe('{ "a": 1 }');
+  });
+
+  // Known defect: each check starts by deleting `<its name>.json`, whether or
+  // not another check of the run has just written it.
+  test.fails('is still there at the end of the run when a later check has the name of the file', async () => {
+    const dir = await project(checks({ audit: sh(`printf '{ "a": 1 }'`, { outputFile: 'licenses.json', order: 1 }), licenses: sh('true', { order: 2 }) }));
+    await run(dir);
+    const { output_file: named } = entryOf(await summaryOf(dir), 'audit');
+    expect(named === null || existsSync(join(dir, '.check', named))).toBe(true);
+  });
 });
 
 describe('the output directory', () => {
@@ -126,5 +152,14 @@ describe('the output directory', () => {
     const dir = await project(checks({ fine: sh('true') }), { '.check/notes.md': 'mine\n' });
     await run(dir);
     expect(await read(dir, '.check/notes.md')).toBe('mine\n');
+  });
+
+  // Known defect: an outputFile that leads out of the directory is refused,
+  // and the check's own name, which names its raw files, is not.
+  test.fails('takes the files of a check whose name leads out of it, or the config is refused', async () => {
+    const dir = await project(checks({ '../notes': sh('echo out') }), { 'notes.json': '{ "mine": true }\n' });
+    await run(dir);
+    expect(await listing(dir)).not.toContain('notes.stdout.txt');
+    expect(await read(dir, 'notes.json')).toBe('{ "mine": true }\n');
   });
 });

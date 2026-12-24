@@ -40,6 +40,21 @@ describe('a config with a mistake in it', () => {
     expect(code).toBe(0);
     expect(stderr).toContain('checkride.config.json has an unknown top-level key "check"');
   });
+
+  // Known defect: a timeout that isn't a number is taken as it is, "30s" is no
+  // number of seconds, and the check runs with no limit at all.
+  test.fails("is refused when a timeout isn't a number of seconds, rather than run without one", async () => {
+    const dir = await project(checks({ slow: sh('true', { timeout: '30s' }) }));
+    expect((await run(dir)).code).toBe(2);
+  });
+
+  // Known defect: an entry with neither a tool nor a command is passed over.
+  // The check never runs, the summary doesn't list it, and nothing says so.
+  test.fails('is noticed when an entry names nothing to run, rather than leave its check out', async () => {
+    const dir = await project(checks({ fine: sh('true'), licences: { comand: 'sh', args: ['-c', 'exit 1'] } }));
+    const { code, stderr } = await run(dir);
+    expect(code === 2 || stderr.includes('licences')).toBe(true);
+  });
 });
 
 describe('a config that extends another', () => {

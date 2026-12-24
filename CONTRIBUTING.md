@@ -109,6 +109,10 @@ pnpm test:conformance
 CHECKRIDE_BIN="$PWD/.sea/checkride" pnpm test:conformance   # the standalone binary
 ```
 
+A promise checkride doesn't keep yet is a `test.fails` with a comment that says
+what happens instead. It turns red once checkride keeps the promise, and that's
+when it becomes a plain `test`.
+
 `test/conformance/broken.ts` is the same executable with one fault put into it,
 and `test/e2e/conformance-canary.e2e.test.ts` proves that the suite catches each
 of them. A case never measures time: one that needs two things to overlap makes

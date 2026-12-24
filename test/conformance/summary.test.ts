@@ -90,6 +90,14 @@ describe('the summary', () => {
       expect(entryOf(summary, name)).toMatchObject({ skipped: true, ok: true, exit_code: null, duration_ms: 0, output_file: null, reason: expect.any(String) });
     }
   });
+
+  // Known defect, or a hole in the contract: `checks` holds "one per selected
+  // check", and the ones a --bail run never reached aren't there at all.
+  test.fails('lists a check that --bail never reached, too', async () => {
+    const dir = await project(checks({ broken: sh('exit 1', { order: 1 }), later: sh('true', { order: 2 }) }));
+    await run(dir, ['--bail']);
+    expect((await summaryOf(dir)).checks.map((check) => check.name)).toContain('later');
+  });
 });
 
 describe('the summary of a narrowed run', () => {

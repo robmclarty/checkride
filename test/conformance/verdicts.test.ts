@@ -94,4 +94,12 @@ describe("a check that doesn't finish", () => {
     expect((await run(dir)).code).toBe(1);
     expect(entryOf(await summaryOf(dir), 'killed')).toMatchObject({ ok: false, exit_code: -1 });
   });
+
+  // Known defect: the signal is dropped, so the entry has no reason, and the
+  // report says `no output captured (exit -1)`.
+  test.fails('says what stopped it when something killed it', async () => {
+    const dir = await project(checks({ killed: sh('kill -KILL $$') }));
+    await run(dir);
+    expect(entryOf(await summaryOf(dir), 'killed').reason).toMatch(/kill/i);
+  });
 });

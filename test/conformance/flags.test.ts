@@ -69,6 +69,13 @@ describe('a list of checks', () => {
     expect((await run(dir, ['--only', ''])).code).toBe(2);
     expect((await run(dir, ['--skip', ' , '])).code).toBe(2);
   });
+
+  // Known defect: a word that belongs to no flag is dropped, so this runs `one`
+  // alone and is green. The summary has `two` as skipped, `not in --only`.
+  test.fails('is refused when a space splits it, rather than cut short', async () => {
+    const dir = await project(TWO);
+    expect((await run(dir, ['--only', 'one', 'two'])).code).toBe(2);
+  });
 });
 
 describe('a flag and its variable', () => {
