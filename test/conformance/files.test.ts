@@ -110,9 +110,7 @@ describe("a check's outputFile", () => {
     expect(entryOf(await summaryOf(dir), 'report').output_file).toBeNull();
   });
 
-  // Known defect: nothing makes the folder, so the write fails once the check
-  // has run, and the run ends with exit 2 and no summary.
-  test.fails("may sit in a folder, as the contract's own `reports/lint.json` does", async () => {
+  test("may sit in a folder, as the contract's own `reports/lint.json` does", async () => {
     const dir = await project(checks({ report: sh(`printf '{ "a": 1 }'`, { outputFile: 'reports/lint.json' }) }));
     expect((await run(dir)).code).toBe(0);
     expect(await read(dir, '.check/reports/lint.json')).toBe('{ "a": 1 }');

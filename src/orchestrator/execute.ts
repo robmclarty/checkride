@@ -7,8 +7,8 @@
  * assembled in selection order regardless of who finished first.
  */
 
-import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { access, mkdir, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 
 import type { Adapter, Order } from '../adapters.js';
@@ -41,6 +41,18 @@ function capturedJson(outputFile: string, stdout: string): string | null {
 }
 
 /**
+ * Make the folder an `outputFile` such as `reports/lint.json` sits in, inside
+ * the output directory `dir`. That directory is the run's own to make, once: a
+ * run whose check removed it can't write its files, and still ends saying so.
+ */
+async function makeFolderOf(outputFile: string, dir: string): Promise<void> {
+  const folder = dirname(outputFile);
+  if (folder === '.') return;
+  await access(dir);
+  await mkdir(join(dir, folder), { recursive: true });
+}
+
+/**
  * Persist raw output atomically into the output directory `dir`: JSON or JSON
  * lines to `<outputFile>`, else stdout text — and stderr text on either path.
  * Only a check that declares an `outputFile` gets JSON capture; one that
@@ -62,6 +74,7 @@ async function persistOutput(dir: string, adapter: Adapter, outcome: CheckOutcom
   if (adapter.outputFile && outcome.stdout.trim()) {
     const text = capturedJson(adapter.outputFile, outcome.stdout);
     if (text !== null) {
+      await makeFolderOf(adapter.outputFile, dir);
       await writeFileAtomic(join(dir, adapter.outputFile), text);
       return adapter.outputFile;
     }

@@ -67,6 +67,28 @@ describe('capture (R11.1)', () => {
     expect(await read('types.json')).toBe('{"errors":[]}\n');
   });
 
+  test('a declared file in a folder gets its folder, and the next run finds it there', async () => {
+    const { result } = await runTypes({ outputFile: 'reports/go/types.json' }, prints('{"errors":[1]}\n'));
+    expect(result.summary.checks[0]).toMatchObject({ ok: true, output_file: 'reports/go/types.json' });
+    expect(await read('reports/go/types.json')).toBe('{"errors":[1]}\n');
+    await runTypes({ outputFile: 'reports/go/types.json' }, prints('{"errors":[]}\n'));
+    expect(await read('reports/go/types.json')).toBe('{"errors":[]}\n');
+  });
+
+  test('a declared file in a folder makes none when the check prints no JSON', async () => {
+    const { result } = await runTypes({ outputFile: 'reports/types.json' }, prints('ok\n'));
+    expect(result.summary.checks[0]).toMatchObject({ ok: true, output_file: null });
+    expect(existsSync(join(dir, '.check', 'reports'))).toBe(false);
+  });
+
+  test("a declared file's folder never brings back an output directory the check removed", async () => {
+    const run = runTypes({ outputFile: 'reports/types.json' }, async () => {
+      await rm(join(dir, '.check'), { recursive: true });
+      return { ok: true, exit_code: 0, stdout: '{"errors":[]}\n', stderr: '' };
+    });
+    await expect(run).rejects.toThrow('ENOENT');
+  });
+
   test('a declared .jsonl file takes JSON lines, byte for byte', async () => {
     const { result } = await runTypes({ outputFile: 'types.jsonl' }, prints(JSONL, 1));
     expect(result.summary.checks[0]).toMatchObject({ name: 'types', ok: false, exit_code: 1, output_file: 'types.jsonl' });
