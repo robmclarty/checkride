@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.27.6] - 2026-12-26
 
 ### Fixed
 
@@ -29,6 +29,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   has something of that name, so the lookup found it, and the run ended in a
   stack trace and exit 1, which means that a check failed. It now exits 2, as
   any other unknown command does.
+
+### Internal
+
+- A conformance suite, `pnpm test:conformance`, runs a checkride executable
+  from outside and holds it to what `docs/contract.md` promises. Promises it
+  doesn't keep yet are written down as tests that are expected to fail.
+- CI no longer runs macOS on Node 24. macOS keeps the supported floor and
+  Node 26, and Linux keeps all three.
+- A new workflow re-runs CI and Release jobs that GitHub cancelled for want of
+  a runner. One left 0.27.5's release without its darwin-arm64 binary for a day.
+- Several tests that failed on a loaded machine no longer depend on its speed.
 
 ## [0.27.5] - 2026-12-23
 
@@ -5571,6 +5582,7 @@ The first real release. (`0.0.0` was a name-claim placeholder.)
 - Flags: `--only`, `--skip`, `--bail`, `--json`, `--changed`, `--all`,
   `--include`.
 
+[0.27.6]: https://www.npmjs.com/package/checkride/v/0.27.6
 [0.27.5]: https://www.npmjs.com/package/checkride/v/0.27.5
 [0.27.4]: https://www.npmjs.com/package/checkride/v/0.27.4
 [0.27.3]: https://www.npmjs.com/package/checkride/v/0.27.3
