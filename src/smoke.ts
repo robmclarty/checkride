@@ -15,13 +15,16 @@
  *     a consumer would hit;
  *   - every **value** export named in the matching dist `.d.ts` is present at
  *     runtime. Export names come from a conservative, dependency-free `.d.ts`
- *     scanner ({@link scanValueExports}) that errs toward *under*-collection: a
- *     missed name is only a weaker assertion, never a false failure.
+ *     scanner ({@link scanValueExports}), and only those a `.d.ts` declares as
+ *     values are asserted ({@link liveExports}). It errs toward
+ *     *under*-collection: a missed name is only a weaker assertion, never a
+ *     false failure.
  *
- * Wildcard (`./*`), `null` (blocked), and `.json` data subpaths (notably the
- * near-universal `"./package.json"` export) carry no runtime module to probe, so
- * they are skipped and counted in the JSON output. A missing built artifact is
- * caught before spawning and reported with a "did `build` run?" hint.
+ * Wildcard (`./*`) and `null` (blocked) subpaths, and those that lead to data
+ * or a stylesheet (notably the near-universal `"./package.json"` export) or to
+ * types alone, carry no runtime module to probe, so they are skipped and
+ * counted in the JSON output. A missing built artifact is caught before
+ * spawning and reported with a "did `build` run?" hint.
  *
  * Returns a result the orchestrator persists to `.check/smoke.json`:
  *   stdout `{ ok: true,  results: [...], skipped: [...] }`   on success (exit 0)
@@ -31,11 +34,16 @@
 
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { prepareScratch, scratchDir } from './artifacts/index.js';
+import { errorMessage } from './errors.js';
+import { isRecord, withoutMark } from './json.js';
 import type { CheckOutcome } from './links.js';
+import { builtInError } from './links.js';
+import { readTextAsync } from './read.js';
 
 /** The smoke probe spawner — same signature as the orchestrator's `spawnCheck`. */
 export type SmokeSpawn = (
@@ -63,10 +71,6 @@ export type SmokeTarget = {
   typesFile: string | null;
   hasRequire: boolean;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /** Read `obj[key]` as a non-empty string, else null. */
 function strField(manifest: Record<string, unknown>, key: string): string | null {
@@ -135,6 +139,32 @@ function resolveRequireFile(value: unknown): string | null {
   return normalizeMaybe(resolveConditional(requireNode, ['import', 'module', 'default', 'require']));
 }
 
+/** Whether an `exports` value holds `types` conditions alone, so there is nothing to import at run time. */
+function typesOnly(value: unknown): boolean {
+  return isRecord(value) && Object.entries(value).every(([condition, target]) => /^typ(?:es|ings)\b/.test(condition) || typesOnly(target));
+}
+
+/**
+ * The files `import()` loads no module from, each with why the probe passes it
+ * over. A `.json` one, such as the near-universal `"./package.json":
+ * "./package.json"`, would need an `with { type: 'json' }` attribute the probe
+ * can't supply, and carries no value exports to assert.
+ */
+const NOT_MODULES: readonly (readonly [RegExp, string])[] = [
+  [/\*/, 'wildcard target'],
+  [/\.json$/, 'json data subpath'],
+  [/\.d\.[cm]?ts$/, 'types-only subpath'],
+  [/\.(?!(?:[cm]?[jt]s|node|wasm)$)[^./]+$/, 'not a JavaScript module'],
+];
+
+/** Why an `exports` entry carries no module to probe, or `null` when it does. `file` is the one it leads to at run time. */
+function skipReason(subpath: string, value: unknown, file: string | null): string | null {
+  if (subpath.includes('*')) return 'wildcard subpath';
+  if (value === null) return 'null (blocked) subpath';
+  if (typesOnly(value)) return 'types-only subpath';
+  return NOT_MODULES.find(([ending]) => ending.test(file ?? ''))?.[1] ?? null;
+}
+
 /** Turn one `exports` entry into a target to probe, or a skip with its reason. */
 function entryToTarget(
   subpath: string,
@@ -142,19 +172,10 @@ function entryToTarget(
   name: string | null,
   manifest: Record<string, unknown>,
 ): { target: SmokeTarget } | { skip: SmokeSkip } {
-  if (subpath.includes('*')) return { skip: { subpath, reason: 'wildcard subpath' } };
-  if (value === null) return { skip: { subpath, reason: 'null (blocked) subpath' } };
   const importFile = normalizeMaybe(resolveConditional(value, ['import', 'module', 'default']));
-  if (importFile?.includes('*')) return { skip: { subpath, reason: 'wildcard target' } };
   const requireFile = resolveRequireFile(value);
-  // A `.json` subpath — the near-universal `"./package.json": "./package.json"`,
-  // plus any other data export — is not a runtime module: `import()`ing it needs
-  // an `with { type: 'json' }` attribute the probe can't supply, and it carries
-  // no value exports to assert. Skip it like a wildcard/null subpath.
-  const probeTarget = importFile ?? requireFile;
-  if (probeTarget?.endsWith('.json')) {
-    return { skip: { subpath, reason: 'json data subpath' } };
-  }
+  const reason = skipReason(subpath, value, importFile ?? requireFile);
+  if (reason !== null) return { skip: { subpath, reason } };
   const specifier = name === null ? null : subpath === '.' ? name : name + subpath.slice(1);
   return {
     target: {
@@ -264,8 +285,73 @@ export function scanValueExports(dts: string): string[] {
   return [...names].toSorted();
 }
 
+/**
+ * What makes a name a runtime value in a `.d.ts`, exported or not: its own
+ * top-level declaration, that of a namespace with a value inside, or a module
+ * imported whole. A `const enum` has no runtime object.
+ */
+const VALUE_RES: readonly RegExp[] = [
+  /^(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:function|const|let|var|class|enum)\s+(?!enum\b)([A-Za-z_$][\w$]*)/gm,
+  /^(?:export\s+)?(?:declare\s+)?namespace\s+([A-Za-z_$][\w$]*)\s*\{[^}]*\b(?:function|const|let|var|class|enum)\s+(?!enum\b)/gm,
+  /\*\s+as\s+([A-Za-z_$][\w$]*)/g,
+];
+
+/** A default export that is a value, whatever its name. */
+const DEFAULT_RE = /^export\s+default\s+(?!interface\b)/m;
+
+/** A name imported, exported or re-exported under another. */
+const ALIAS_RE = /([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)/g;
+
+/** A module of the package itself that a `.d.ts` takes names from. */
+const FROM_RE = /\bfrom\s+['"](\.[^'"]*)['"]/g;
+
+/** The declaration file of the module `spec` names from `file`, if it's on disk. */
+function declarationOf(file: string, spec: string): string | undefined {
+  const base = join(dirname(file), spec);
+  return [base.replace(/\.([cm]?)js$/, '.d.$1ts'), `${base}.d.ts`, join(base, 'index.d.ts')].find((path) => /\.d\.[cm]?ts$/.test(path) && existsSync(path));
+}
+
+/** What one `.d.ts` says of names: the runtime values it declares, the names it knows under another, and the files of the package it takes names from. */
+type Declared = { values: string[]; aliases: (readonly [string, string])[]; files: string[] };
+
+/** {@link Declared} for the `.d.ts` at `file`, or nothing for one that can't be read. */
+async function declaredIn(file: string): Promise<Declared> {
+  const dts = stripComments((await readTextAsync(file)) ?? '');
+  const values = VALUE_RES.flatMap((re) => [...dts.matchAll(re)].map(([, name = '']) => name));
+  return {
+    values: DEFAULT_RE.test(dts) ? [...values, 'default'] : values,
+    aliases: [...dts.matchAll(ALIAS_RE)].map(([, name = '', other = '']) => [name, other] as const),
+    files: [...dts.matchAll(FROM_RE)].flatMap(([, spec = '']) => declarationOf(file, spec) ?? []),
+  };
+}
+
+/**
+ * The value exports of the `.d.ts` at `file` to look for at run time. tsc
+ * writes a re-exported interface as it does a function, `export { Options }
+ * from './types.js'`, so a name counts only when that file, or one it takes
+ * names from, declares it as a value. A name from anything but a relative path,
+ * another package's say, is left out, since that file isn't read.
+ */
+async function liveExports(file: string): Promise<string[]> {
+  const files = new Set([file]);
+  const read: Declared[] = [];
+  for (const at of files) {
+    // oxlint-disable-next-line no-await-in-loop -- sequential by nature: each file names the next ones.
+    const declared = await declaredIn(at);
+    read.push(declared);
+    for (const next of declared.files) files.add(next);
+  }
+  const values = new Set(read.flatMap((declared) => declared.values));
+  // A file is read before the ones it takes names from, so theirs are renamed first.
+  for (const [name, other] of read.flatMap((declared) => declared.aliases).toReversed()) if (values.has(name)) values.add(other);
+  return scanValueExports((await readTextAsync(file)) ?? '').filter((name) => values.has(name));
+}
+
 /** One probe plan entry, embedded verbatim into the generated probe script. */
 type ProbeEntry = { subpath: string; importArg: string; requireArg: string | null; expected: string[] };
+
+/** What the probe's last line opens with, ahead of its verdict, so that nothing a module prints is read as one. */
+const VERDICT = 'checkride smoke verdict: ';
 
 /**
  * The generated probe's fixed body (see {@link checkSmoke}). String-concatenated
@@ -297,46 +383,50 @@ const PROBE_BODY = [
   '  results.push(r);',
   '}',
   'const ok = results.every((r) => r.ok);',
-  "process.stdout.write(JSON.stringify({ ok, results }) + '\\n');",
-  'if (!ok) {',
-  "  for (const r of results) for (const e of r.errors) process.stderr.write('smoke: ' + r.subpath + ': ' + e + '\\n');",
-  '  process.exit(1);',
-  '}',
+  "const said = results.flatMap((r) => r.errors.map((e) => 'smoke: ' + r.subpath + ': ' + e + '\\n')).join('');",
+  "const verdict = '\\n" + VERDICT + "' + JSON.stringify({ ok, results }) + '\\n';",
+  // A module may leave a timer or a server running, which would hold the process open.
+  'process.stderr.write(said, () => process.stdout.write(verdict, () => process.exit(ok ? 0 : 1)));',
   '',
 ].join('\n');
-
-function errorOutcome(error: string, stderrDetail?: string): CheckOutcome {
-  return {
-    ok: false,
-    exit_code: 1,
-    stdout: `${JSON.stringify({ ok: false, error }, null, 2)}\n`,
-    stderr: `check-smoke: ${stderrDetail ?? error}\n`,
-  };
-}
 
 /** Read and parse the manifest; a missing/unreadable/non-object file is a setup failure. */
 async function readManifest(
   cwd: string,
 ): Promise<{ ok: true; manifest: Record<string, unknown> } | { ok: false; error: string }> {
   try {
-    const parsed: unknown = JSON.parse(await readFile(join(cwd, 'package.json'), 'utf8'));
+    const parsed: unknown = JSON.parse(withoutMark(await readFile(join(cwd, 'package.json'), 'utf8')));
     if (!isRecord(parsed)) return { ok: false, error: 'package.json is not an object' };
     return { ok: true, manifest: parsed };
   } catch (err) {
-    return { ok: false, error: `could not read package.json: ${err instanceof Error ? err.message : String(err)}` };
+    return { ok: false, error: `could not read package.json: ${errorMessage(err)}` };
+  }
+}
+
+/** Where `file` is on disk, or `null`. It's found as Node finds a `main`, which may leave off an extension, or name a directory for its index. */
+function onDisk(cwd: string, file: string): string | null {
+  const path = join(cwd, file);
+  try {
+    return createRequire(path).resolve(path);
+  } catch {
+    return null;
   }
 }
 
 /** Build one probe entry for a target, reading its `.d.ts` for expected value names. */
 async function planTarget(cwd: string, target: SmokeTarget): Promise<ProbeEntry> {
-  const importArg =
-    target.specifier ?? (target.importFile !== null ? pathToFileURL(join(cwd, target.importFile)).href : '');
+  const file = target.importFile === null ? null : onDisk(cwd, target.importFile);
+  const importArg = target.specifier ?? (file === null ? '' : pathToFileURL(file).href);
   const requireArg = target.specifier !== null && target.hasRequire ? target.specifier : null;
-  let expected: string[] = [];
-  if (target.typesFile !== null && existsSync(join(cwd, target.typesFile))) {
-    expected = scanValueExports(await readFile(join(cwd, target.typesFile), 'utf8'));
-  }
+  const expected = target.typesFile === null ? [] : await liveExports(join(cwd, target.typesFile));
   return { subpath: target.subpath, importArg, requireArg, expected };
+}
+
+/** The verdict the probe printed, among whatever the modules it loaded printed too, or `null` when it printed none. */
+function verdictIn(stdout: string): { ok: boolean; results: unknown } | null {
+  const line = stdout.split('\n').findLast((text) => text.startsWith(VERDICT));
+  const parsed: unknown = line === undefined ? null : JSON.parse(line.slice(VERDICT.length));
+  return isRecord(parsed) ? { ok: parsed['ok'] === true, results: parsed['results'] } : null;
 }
 
 /**
@@ -357,13 +447,15 @@ export async function checkSmoke(opts: {
   const { cwd, spawn, timeoutSec, scratch } = opts;
 
   const read = await readManifest(cwd);
-  if (!read.ok) return errorOutcome(read.error);
+  if (!read.ok) return builtInError('smoke', read.error);
 
   const { targets, skipped } = enumerateExports(read.manifest);
   if (targets.length === 0) {
-    return errorOutcome(
+    const passed = skipped.map(({ subpath, reason }) => `${subpath}: ${reason}`).join(', ');
+    return builtInError(
+      'smoke',
       'no exports/main entry to smoke-test',
-      'no `exports` subpaths or `main` to import — nothing to smoke-test',
+      `no \`exports\` subpaths or \`main\` to import — nothing to smoke-test${passed && ` (${passed})`}`,
     );
   }
 
@@ -371,10 +463,11 @@ export async function checkSmoke(opts: {
   // running before a build produced `dist/` — the most common smoke failure.
   // Catch it here with a friendly hint rather than a raw import error.
   const missingDist = targets
-    .filter((t) => t.importFile !== null && !existsSync(join(cwd, t.importFile)))
+    .filter((t) => t.importFile !== null && onDisk(cwd, t.importFile) === null)
     .map((t) => t.importFile ?? '');
   if (missingDist.length > 0) {
-    return errorOutcome(
+    return builtInError(
+      'smoke',
       `built artifact(s) not found: ${missingDist.join(', ')}`,
       `built artifact(s) not found: ${missingDist.join(', ')} — did \`build\` run?`,
     );
@@ -390,18 +483,12 @@ export async function checkSmoke(opts: {
   await writeFile(probePath, `const TARGETS = ${JSON.stringify(plan)};\n${PROBE_BODY}`);
 
   const outcome = await spawn('node', [probePath], cwd, timeoutSec);
+  if (outcome.exit_code === -1) return outcome;
 
-  let payload: unknown = null;
-  try {
-    payload = JSON.parse(outcome.stdout);
-  } catch {
-    // Probe crashed before printing valid JSON — handled below.
-  }
-
-  if (isRecord(payload) && typeof payload['ok'] === 'boolean') {
-    const results = payload['results'];
-    const merged = `${JSON.stringify({ ok: payload['ok'], results, skipped }, null, 2)}\n`;
-    if (payload['ok']) {
+  const verdict = verdictIn(outcome.stdout);
+  if (verdict !== null) {
+    const merged = `${JSON.stringify({ ...verdict, skipped }, null, 2)}\n`;
+    if (verdict.ok) {
       return {
         ok: true,
         exit_code: 0,
@@ -412,9 +499,10 @@ export async function checkSmoke(opts: {
     return { ok: false, exit_code: 1, stdout: merged, stderr: outcome.stderr || 'check-smoke: one or more subpaths failed\n' };
   }
 
-  // No parseable verdict: the probe process itself failed (crash, timeout, spawn error).
+  // No verdict: the probe process itself failed, as it does when a module ends it.
   const detail = outcome.stderr.trim() || outcome.stdout.trim();
-  return errorOutcome(
+  return builtInError(
+    'smoke',
     `smoke probe failed (exit ${outcome.exit_code})`,
     `smoke probe failed (exit ${outcome.exit_code})${detail ? `\n${detail}` : ''}`,
   );
