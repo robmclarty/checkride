@@ -18,7 +18,7 @@ describe('a config with a mistake in it', () => {
   });
 
   test('is told apart by the check and the key at fault', async () => {
-    const wrong = { order: 'soon', optIn: 'yes', note: 7, skipExitCode: 256, outputFile: '../report.json' };
+    const wrong = { order: 'soon', optIn: 'yes', note: 7, skipExitCode: 256, outputFile: '../report.json', timeout: '30s' };
     for (const [key, value] of Object.entries(wrong)) {
       const dir = await project(checks({ odd: sh('true', { [key]: value }) }));
       const { code, stderr } = await run(dir);
@@ -41,19 +41,19 @@ describe('a config with a mistake in it', () => {
     expect(stderr).toContain('checkride.config.json has an unknown top-level key "check"');
   });
 
-  // Known defect: a timeout that isn't a number is taken as it is, "30s" is no
-  // number of seconds, and the check runs with no limit at all.
-  test.fails("is refused when a timeout isn't a number of seconds, rather than run without one", async () => {
-    const dir = await project(checks({ slow: sh('true', { timeout: '30s' }) }));
-    expect((await run(dir)).code).toBe(2);
+  test("is refused when the timeout of every check isn't a number of seconds, rather than run without one", async () => {
+    const dir = await project({ timeout: '30s', ...checks({ slow: sh('true') }) });
+    const { code, stderr } = await run(dir);
+    expect(code).toBe(2);
+    expect(stderr).toContain('timeout must be a number of seconds, 0 or more (got "30s")');
   });
 
-  // Known defect: an entry with neither a tool nor a command is passed over.
-  // The check never runs, the summary doesn't list it, and nothing says so.
-  test.fails('is noticed when an entry names nothing to run, rather than leave its check out', async () => {
+  test('is only warned about for a check that gives nothing to run, by its name', async () => {
     const dir = await project(checks({ fine: sh('true'), licences: { comand: 'sh', args: ['-c', 'exit 1'] } }));
     const { code, stderr } = await run(dir);
-    expect(code === 2 || stderr.includes('licences')).toBe(true);
+    expect(code).toBe(0);
+    expect(stderr).toContain('checkride.config.json has a check "licences" that gives no command, so it never runs');
+    expect(ranIn(await summaryOf(dir))).toEqual(['fine']);
   });
 });
 

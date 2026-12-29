@@ -757,6 +757,25 @@ describe('running from inside a target', () => {
       expect(existsSync(join(dir, '.check', '.dirty'))).toBe(false);
     });
 
+    test('the gate from web/ answers for an edit marked in web/, where hooks installed there mark it', async () => {
+      await lay({ 'web/.check/.dirty': '' });
+      const { code, stdout, stderr } = await cliFrom('web', ['gate', '--if-dirty']);
+      expect(code, stderr).toBe(0);
+      expect(stderr).toContain(`${MARKER}${JSON.stringify({ argv: ['checkride', '--strict', '--digest'], cwd: dir })}`);
+      expect(stdout).toContain('checkride green');
+      expect(existsSync(join(dir, 'web', '.check', '.dirty'))).toBe(false);
+    });
+
+    test('the gate from web/ blocks on a broken config above, in the harness’s protocol', async () => {
+      await lay({ 'web/checkride.config.json': { lang: 'ts', schemas: [] } });
+      const claude = await cliFrom('web', ['gate']);
+      expect(claude.code).toBe(2);
+      expect(JSON.parse(claude.stdout)).toMatchObject({ decision: 'block' });
+      const cursor = await cliFrom('web', ['gate', '--harness', 'cursor']);
+      expect(cursor.code, cursor.stderr).toBe(0);
+      expect((JSON.parse(cursor.stdout) as { followup_message: string }).followup_message).toContain('the config above this directory). Fix that file. Nothing ran');
+    });
+
     test('a named config is read where the command was typed, and nothing walks up', async () => {
       await lay({ 'web/named.json': { checks: { links: false, here: say('here') } } });
       const { code, stderr } = await cliFrom('web', ['--config', 'named.json']);

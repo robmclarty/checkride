@@ -1062,3 +1062,27 @@ describe('CLI recover flags', () => {
     }
   });
 });
+
+/** Contract: a word no flag takes is refused, and a bare `--` is nothing (docs/contract.md §CLI). */
+describe('CLI words that belong to no flag', () => {
+  let dir: string;
+  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-contract-words-')); });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  const deps = (stderr: { write: (t: string) => boolean }): CliDeps => ({ cwd: dir, stdout: capture(), stderr });
+
+  test('a word that belongs to no flag is exit 2, and a bare `--` is ignored', async () => {
+    for (const argv of [['--only', 'links', 'spell'], ['fix', 'links'], ['doctor', 'links'], ['init', 'my-app'], ['agent-setup', 'claude']]) {
+      const stderr = capture();
+      // oxlint-disable-next-line no-await-in-loop -- shared cwd; sequential keeps the per-argv assertion messages attributable.
+      expect(await runCli(argv, deps(stderr)), argv.join(' ')).toBe(2);
+      expect(stderr.text(), argv.join(' ')).toContain(`unexpected argument '${argv.at(-1)}'`);
+    }
+    for (const argv of [['--', '--only', 'nope'], ['--bail', '--', '--only', 'nope']]) {
+      const stderr = capture();
+      // oxlint-disable-next-line no-await-in-loop -- as above.
+      expect(await runCli(argv, deps(stderr)), argv.join(' ')).toBe(2);
+      expect(stderr.text(), argv.join(' ')).toContain("'nope' in --only");
+    }
+  });
+});

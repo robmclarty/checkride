@@ -63,7 +63,7 @@ const ALWAYS: { slot: string; adapter: string }[] = [{ slot: 'links', adapter: '
 const OPT_IN = ['format', 'dupes', 'health', 'prose', 'mutation', 'security', 'build', 'publint', 'attw', 'pack', 'smoke', 'snippets'];
 
 async function doctor(dir: string): Promise<Report> {
-  const { stdout } = await execFileP('node', [CLI, 'doctor', '--json'], { cwd: dir, ...BIG })
+  const { stdout } = await execFileP(process.execPath, [CLI, 'doctor', '--json'], { cwd: dir, ...BIG })
     .catch((err: { stdout: string }) => ({ stdout: err.stdout }));
   return JSON.parse(stdout) as Report;
 }

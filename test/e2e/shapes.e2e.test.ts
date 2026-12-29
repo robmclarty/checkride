@@ -99,7 +99,7 @@ const PROBED_RULES = ['no-class', 'no-deep-sibling-import', 'no-default-export',
  * generates must `pnpm install` and pass `checkride` with exit 0.
  */
 async function generateInstall(dir: string, shape: string): Promise<void> {
-  await execFileP('node', [CLI, 'init', '--shape', shape, '--name', 't', '--scope', '@demo'], { cwd: dir, ...BIG });
+  await execFileP(process.execPath, [CLI, 'init', '--shape', shape, '--name', 't', '--scope', '@demo'], { cwd: dir, ...BIG });
 
   // The scaffold names checkride as a devDependency at a version the registry
   // may not hold yet, so link the working tree in its place, as the examples
@@ -128,7 +128,7 @@ async function check(dir: string): Promise<{ code: number; failed: string[]; tag
   let code = 0;
   let stderr = '';
   try {
-    ({ stderr } = await execFileP('node', [CLI], { cwd: dir, ...BIG }));
+    ({ stderr } = await execFileP(process.execPath, [CLI], { cwd: dir, ...BIG }));
   } catch (err) {
     const failure = err as { code?: unknown; stderr?: string };
     code = typeof failure.code === 'number' ? failure.code : -1;
@@ -255,7 +255,7 @@ describeWithToolchain('repo')('init --lang', () => {
       let dir: string;
       beforeAll(async () => {
         dir = await mkdtemp(join(tmpdir(), `checkride-e2e-${lang}-${shape}-`));
-        await execFileP('node', [CLI, 'init', '--lang', lang, '--shape', shape, '--name', 't-demo'], { cwd: dir, ...BIG });
+        await execFileP(process.execPath, [CLI, 'init', '--lang', lang, '--shape', shape, '--name', 't-demo'], { cwd: dir, ...BIG });
         await execFileP('git', ['init', '-q'], { cwd: dir });
         // No `mise trust`: the scaffold's mise.toml sets no tool option, so mise
         // reads it as written. The `mise install` init prints it skips, since
@@ -319,7 +319,7 @@ describeWithMise(MISE)('an untrusted mise.toml', () => {
   beforeAll(async () => {
     dir = await realpath(await mkdtemp(join(tmpdir(), 'checkride-e2e-untrusted-')));
     await mkdir(join(dir, 'repo'));
-    await execFileP('node', [CLI, 'init', '--lang', 'go', '--name', 't-demo'], { cwd: join(dir, 'repo'), ...BIG });
+    await execFileP(process.execPath, [CLI, 'init', '--lang', 'go', '--name', 't-demo'], { cwd: join(dir, 'repo'), ...BIG });
     await execFileP('git', ['init', '-q'], { cwd: join(dir, 'repo') });
     const tomlPath = join(dir, 'repo', 'mise.toml');
     await writeFile(tomlPath, withNpmPin(await readFile(tomlPath, 'utf8')));

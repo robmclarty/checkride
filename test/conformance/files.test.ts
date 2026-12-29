@@ -148,12 +148,18 @@ describe('the output directory', () => {
     expect(await read(dir, '.check/notes.md')).toBe('mine\n');
   });
 
-  // Known defect: an outputFile that leads out of the directory is refused,
-  // and the check's own name, which names its raw files, is not.
-  test.fails('takes the files of a check whose name leads out of it, or the config is refused', async () => {
+  test('is never left by a check whose name leads out of it: the config is refused', async () => {
     const dir = await project(checks({ '../notes': sh('echo out') }), { 'notes.json': '{ "mine": true }\n' });
-    await run(dir);
+    const { code, stderr } = await run(dir);
+    expect(code).toBe(2);
+    expect(stderr).toContain('checks has a check named "../notes"');
     expect(await listing(dir)).not.toContain('notes.stdout.txt');
     expect(await read(dir, 'notes.json')).toBe('{ "mine": true }\n');
+  });
+
+  test('takes the files of a check whose name holds a folder, in that folder', async () => {
+    const dir = await project(checks({ 'db/lint': sh('echo out') }));
+    expect((await run(dir)).code).toBe(0);
+    expect(await read(dir, '.check/db/lint.stdout.txt')).toBe('out\n');
   });
 });

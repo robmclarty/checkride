@@ -70,11 +70,32 @@ describe('a list of checks', () => {
     expect((await run(dir, ['--skip', ' , '])).code).toBe(2);
   });
 
-  // Known defect: a word that belongs to no flag is dropped, so this runs `one`
-  // alone and is green. The summary has `two` as skipped, `not in --only`.
-  test.fails('is refused when a space splits it, rather than cut short', async () => {
+  test('is refused when a space splits it, rather than cut short', async () => {
     const dir = await project(TWO);
-    expect((await run(dir, ['--only', 'one', 'two'])).code).toBe(2);
+    const { code, stderr } = await run(dir, ['--only', 'one', 'two']);
+    expect(code).toBe(2);
+    expect(stderr).toContain("unexpected argument 'two': a list of checks takes commas and no spaces");
+    expect(existsSync(join(dir, '.check'))).toBe(false);
+  });
+});
+
+describe('a word that belongs to no flag', () => {
+  test('is refused by every command that takes none, before it does anything', async () => {
+    const dir = await project(TWO);
+    const before = await listing(dir);
+    for (const args of [['--changed', 'src/a.ts'], ['--bail', 'one'], ['fix', 'one'], ['doctor', 'one'], ['init', 'my-app'], ['agent-setup', 'one']]) {
+      const { code, stderr } = await run(dir, args);
+      expect(code, args.join(' ')).toBe(2);
+      expect(stderr, args.join(' ')).toContain(`unexpected argument '${args.at(-1)}'`);
+    }
+    expect(await listing(dir)).toEqual(before);
+  });
+
+  test("is not what a flag after a bare `--` is, as pnpm passes on npm's", async () => {
+    const dir = await project(TWO);
+    expect((await run(dir, ['--', '--only', 'two'])).code).toBe(0);
+    expect(ranIn(await summaryOf(dir))).toEqual(['two']);
+    expect((await run(dir, ['--bail', '--', '--suite', 'gone'])).code).toBe(2);
   });
 });
 
