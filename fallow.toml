@@ -57,15 +57,16 @@ ignoreDependencies = [
 ]
 
 [rules]
-unused-exports = "error"
-unused-files = "error"
-unused-dependencies = "error"
-circular-dependencies = "error"
+unused-export = "error"
+unused-file = "error"
+unused-dependency = "error"
+circular-dependency = "error"
 boundary-violation = "error"
 
-[duplicates]
-# mild (default): AST-based, catches copy-paste. semantic: catches renamed variables too.
-mode = "mild"
+[duplication]
+# exact (default) catches copy-paste; structural catches renamed variables too.
+# Either leaves test files out, the helpers under test/ included.
+mode = "exact"
 minTokens = 50
 
 [health]

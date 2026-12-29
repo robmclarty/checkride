@@ -35,7 +35,7 @@ odin packs fill the target slots with their own (see
 | `lint`     | target | Linting                                | `oxlint`            | `biome`, `eslint`|
 | `struct`   | repo   | Structural rules (deep modules by default) | `ast-grep`      | —                |
 | `dead`     | target | Dead code, deps, cycles, boundaries    | `fallow` (dead-code)| `knip`           |
-| `dupes`    | target | Code duplication (opt-in)              | `fallow` (dupes)    | —                |
+| `dupes`    | target | Code duplication (opt-in)              | `fallow` (clones)   | —                |
 | `health`   | target | Complexity / maintainability (opt-in)  | `fallow` (health)   | —                |
 | `test`     | target | Tests + coverage                       | `vitest`            | `jest`           |
 | `docs`     | repo   | Markdown lint                          | `markdownlint-cli2` | `rumdl`          |
@@ -473,11 +473,11 @@ codebase-intelligence tool (unused code, duplication, circular dependencies,
 complexity hotspots, architecture drift). checkride splits it across three slots
 so each analysis gates and baselines on its own:
 
-| Slot | fallow analysis | Default? |
-| ---- | --------------- | -------- |
-| `dead` | `fallow dead-code` — unused code, cycles, boundary violations | on (when fallow has a config) |
-| `dupes` | `fallow dupes` — code duplication (clones) | opt-in |
-| `health` | `fallow health` — function complexity / maintainability | opt-in |
+| Slot | What it finds | fallow 4 runs | fallow 3 runs | Default? |
+| ---- | ------------- | ------------- | ------------- | -------- |
+| `dead` | unused code, cycles, boundary violations | `fallow --only-analyses dead-code,architecture` | `fallow dead-code` | on (when fallow has a config) |
+| `dupes` | code duplication (clones) | `fallow duplication` | `fallow dupes` | opt-in |
+| `health` | function complexity / maintainability | `fallow health` | the same | opt-in |
 
 `dupes` and `health` are **opt-in** (like `format`) so adopting checkride never
 fails a repo on duplication or complexity it never signed up for. Enable them by
@@ -486,23 +486,45 @@ dupes,health` / `--all`. All three share the one `fallow.toml`.
 
 **checkride owns the pass/fail decision for fallow.** Unlike most slots —
 where the tool's exit code is the verdict — checkride reads fallow's JSON and
-gates on the issue count. That is deliberate: fallow's JSON/combined modes exit
-`0` even with findings (and `fallow dupes` never fails on its own), so keying off
-the exit code would let a green ✔ hide real issues. Reading the count gates all
-three analyses uniformly, and an **unrecognized report fails loudly** rather than
-passing silently.
+gates on the issue count. That is deliberate: fallow exits `0` over a finding
+whose rule is at `warn`, as most of its rules are unless you set them, so keying
+off the exit code would let a green ✔ hide real issues. Reading the count gates
+all three analyses uniformly, and an **unrecognized report fails loudly** rather
+than passing silently. So a rule at `warn` still fails the slot: to drop one, set
+it to `off`.
 
 A gate of fallow's own that failed on something other than a finding fails the
 slot too, and no baseline masks it: a file fallow couldn't parse under
-`failOnParseError = true`, a coverage gap under `coverage-gaps = "error"`, a
-score below its floor. The status line names it.
+`failOnParseError = true`, a coverage gap under fallow 3's
+`coverage-gaps = "error"`, a score below its floor. The status line names it.
 
-This needs **fallow 3**, from 3.5 on (JSON `schema_version` 7 and later);
-checkride pins `3.59.1`. An older fallow (2.x emitted `schema_version` 4) fails
-the slot with an explicit "unsupported schema_version" message — upgrade with
-`pnpm up fallow`. fallow 4 fails it too, with "unsupported fallow 4.1.0": it
-removed `fallow dupes` and writes every report in a new layout, which checkride
-doesn't read yet. Stay on 3 with `pnpm add -D fallow@3`.
+checkride reads **fallow 4**, which `init` pins at `4.1.0`, and **fallow 3**
+from 3.5 on. fallow 4 renamed two of the commands, so each check runs the ones
+its own copy takes: the installed release's, or, with nothing installed, those of
+the lowest release your `package.json` admits. A fallow older than 3.5, or one
+whose reports have a layout checkride doesn't know, fails the slot with a message
+naming the version to install.
+
+To move a repo from fallow 3 to 4:
+
+```bash
+pnpm add -D fallow@4
+pnpm exec fallow migrate v4 --write   # rewrites fallow.toml in the new names
+pnpm check
+```
+
+fallow 4 refuses the old names, such as `unused-exports` and `[duplicates]`, and
+fallow 3.59 and later read the new ones. `checkride.baseline.json` carries over:
+a finding keeps its key from one major to the other. Expect a few new ones all
+the same. fallow 4 counts each `?.` in a function's complexity, has more rules on
+by default, and gives some clones another fingerprint. It leaves every test file
+out of duplication, helpers under `test/` included, unless `[duplication.tests]`
+sets `ignore = false`.
+
+An entry with its own `args` runs them as written on either major. If yours name
+`fallow dead-code`, change them to `--only-analyses dead-code,architecture` when
+you move: on fallow 4 `dead-code` alone reports no cycle and no boundary
+violation.
 
 Baselines work two ways, and you can use either:
 

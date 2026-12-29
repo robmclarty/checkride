@@ -103,7 +103,7 @@ describe('registry invariants', () => {
       expect(reportVerdict(a.name)).not.toBeNull();
       expect(a.detect).toEqual(['fallow.toml', '.fallowrc.json', '.fallowrc.jsonc', '.fallow.toml']);
       expect(a.args).toContain('--format');
-      expect(a.devDeps).toEqual({ fallow: '3.59.1' });
+      expect(a.devDeps).toEqual({ fallow: '4.1.0' });
     }
     // ... and nothing else in the registry claims one: every other adapter's
     // exit code is its verdict.

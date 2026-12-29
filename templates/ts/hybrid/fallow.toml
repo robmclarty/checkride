@@ -16,14 +16,14 @@ entry = [
 ignoreDependencies = ["@ast-grep/cli"]
 
 [rules]
-unused-exports = "error"
-unused-files = "error"
-unused-dependencies = "error"
-circular-dependencies = "error"
+unused-export = "error"
+unused-file = "error"
+unused-dependency = "error"
+circular-dependency = "error"
 boundary-violation = "error"
 
-[duplicates]
-mode = "mild"
+[duplication]
+mode = "exact"
 minTokens = 50
 
 [health]

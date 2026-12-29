@@ -226,9 +226,9 @@ So the Runs column reads as `pnpm exec <tool>` under pnpm,
 | `lint` | `oxlint` | `oxlint --type-aware --format=json`, and `--fix` under `checkride fix`, with `--type-aware` only where `oxlint-tsgolint` or `tsrs` is a dependency | an `.oxlintrc.json`, `.oxlintrc.jsonc`, `oxlint.config.ts` or `oxlint.config.mts`, or the `oxlint` dependency | `lint.json` |
 | `lint` | `biome` | `biome check --reporter=json`, and `biome check --write` under `checkride fix` | `biome.json`, `biome.jsonc` | `lint.json` |
 | `lint` | `eslint` | `eslint . --format json`, and `eslint . --fix` under `checkride fix` | an `eslint.config.*`, `.eslintrc.json`, `.eslintrc.cjs` or `.eslintrc.js` | `lint.json` |
-| `dead` | `fallow` | `fallow dead-code --format json --quiet`, and `fallow fix` under `checkride fix` | a `fallow.toml`, `.fallow.toml`, `.fallowrc.json` or `.fallowrc.jsonc` | `dead.json` |
+| `dead` | `fallow` | `fallow --only-analyses dead-code,architecture --format json --quiet`, or `fallow dead-code …` on fallow 3, and `fallow fix` under `checkride fix` | a `fallow.toml`, `.fallow.toml`, `.fallowrc.json` or `.fallowrc.jsonc` | `dead.json` |
 | `dead` | `knip` | `knip --reporter json`, and `knip --fix` under `checkride fix` | a `knip.json` or `.knip.json`, or either as `.jsonc`, a `knip.ts` or `.js`, a `knip.config.ts` or `.js`, or the `knip` dependency | `dead.json` |
-| `dupes` (opt-in) | `fallow` | `fallow dupes --format json --quiet` | a `fallow.toml`, `.fallow.toml`, `.fallowrc.json` or `.fallowrc.jsonc` | `dupes.json` |
+| `dupes` (opt-in) | `fallow` | `fallow duplication --format json --quiet`, or `fallow dupes …` on fallow 3 | a `fallow.toml`, `.fallow.toml`, `.fallowrc.json` or `.fallowrc.jsonc` | `dupes.json` |
 | `health` (opt-in) | `fallow` | `fallow health --format json --quiet` | a `fallow.toml`, `.fallow.toml`, `.fallowrc.json` or `.fallowrc.jsonc` | `health.json` |
 | `test` | `vitest` | `vitest run --coverage --reporter=default --reporter=json --outputFile={out}/test.json`, with `--changed {base}` under `--changed` | a `vitest.config.*` or the `vitest` dependency | `test.json`, through vitest's own `--outputFile` |
 | `test` | `jest` | `jest --ci --json --outputFile={out}/test.json`, with `--changedSince {base}` under `--changed` | a `jest.config.*` | `test.json`, through jest's own `--outputFile` |

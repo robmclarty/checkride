@@ -170,7 +170,7 @@ export const TS_PACK: Pack = {
       fromMajor: { major: 4, args: ['exec', 'fallow', '--only-analyses', 'dead-code,architecture', '--format', 'json', '--quiet'] },
       outputFile: 'dead.json',
       fixArgs: ['exec', 'fallow', 'fix'],
-      devDeps: { fallow: '3.59.1' },
+      devDeps: { fallow: '4.1.0' },
     },
     {
       name: 'knip',
@@ -198,7 +198,7 @@ export const TS_PACK: Pack = {
       fromMajor: { major: 4, args: ['exec', 'fallow', 'duplication', '--format', 'json', '--quiet'] },
       outputFile: 'dupes.json',
       // Report-gated by name, like `dead` above: see `REPORT_VERDICTS`.
-      devDeps: { fallow: '3.59.1' },
+      devDeps: { fallow: '4.1.0' },
     },
     {
       name: 'fallow',
@@ -209,7 +209,7 @@ export const TS_PACK: Pack = {
       args: ['exec', 'fallow', 'health', '--format', 'json', '--quiet'],
       outputFile: 'health.json',
       // Report-gated by name, like `dead` above: see `REPORT_VERDICTS`.
-      devDeps: { fallow: '3.59.1' },
+      devDeps: { fallow: '4.1.0' },
     },
     {
       name: 'vitest',
