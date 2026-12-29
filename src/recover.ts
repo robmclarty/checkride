@@ -16,7 +16,7 @@
  * that can't be read, which the same bad merge may have mangled, is a
  * warning: the root file is recovered alone.
  *
- * Applying writes the file through `writeBaseline` — never `git checkout` — so
+ * Applying writes the file as every writer does — never `git checkout` — so
  * a restore lands as an ordinary working-tree edit the author reviews and
  * commits. The default write is the UNION of the candidate and the current
  * file: nothing is removed, and a resurrected key that is stale gets pruned by
@@ -38,13 +38,13 @@ import {
   countBaselineKeys,
   DEFAULT_DEPTH,
   diffBaselines,
+  EMPTY_BASELINE,
   readShards,
   readShardsAt,
   recoverShards,
   shardMap,
   treeAt,
   unionBaselines,
-  writeBaseline,
   writeShards,
 } from './baseline/index.js';
 import type { CheckrideConfig } from './config.js';
@@ -52,6 +52,7 @@ import { targetsDeclaredAt, targetsForBaseline } from './config.js';
 import type { GitRunner } from './git.js';
 import { realGit } from './git.js';
 import type { Out } from './orchestrator/index.js';
+import { visibleKey, writeLine } from './orchestrator/index.js';
 import type { Suite } from './suite.js';
 import { DEFAULT_SUITE, suiteCommand } from './suite.js';
 
@@ -99,8 +100,6 @@ type RecoverContext = {
   stderr: Out;
 };
 
-const EMPTY_BASELINE: Baseline = { schema_version: 1, slots: {} };
-
 /** Keys shown per slot in a `--dry-run` preview before eliding the rest. */
 const PREVIEW_KEYS_PER_SLOT = 20;
 
@@ -143,7 +142,7 @@ function workingBaseline(options: RecoverOptions, cwd: string, suite: Suite, std
   return { read: readShards(cwd, shardMap(suite.baselineFile, declared.targets)), oneConfig: declared.oneConfig };
 }
 
-/** True when the baseline is spread over more than the root file. */
+/** True when a target sits below the repo root, so the baseline can be spread over more than the root file. */
 function spread(ctx: RecoverContext): boolean {
   return ctx.read.map.shards.length > 0;
 }
@@ -170,7 +169,8 @@ function resolvePick(scan: HistoryScan, pick: string, suite: Suite): Candidate {
     if (!union) throw new Error('recover: the union of recent history adds nothing to the current baseline');
     return union;
   }
-  if (/^\d+$/.test(pick)) {
+  // Four digits or more is a sha prefix, which can hold no letter at all; no listing is that long.
+  if (/^\d{1,3}$/.test(pick)) {
     const candidate = scan.candidates[Number(pick) - 1];
     if (!candidate) throw new Error(`recover: --pick ${pick} is out of range (1..${scan.candidates.length})`);
     return candidate;
@@ -239,9 +239,7 @@ async function apply(ctx: RecoverContext, pick: string, exact: boolean, dryRun: 
     writeLine(ctx.stderr, `recover: nothing to write — ${describe(a.candidate)} changes nothing against the current file`);
     return emitApply(ctx, 'noop', a);
   }
-  // The one file of a baseline that isn't spread is written whole, as it always was.
-  if (spread(ctx)) await writeShards(ctx.cwd, a.changes);
-  else await writeBaseline(ctx.cwd, a.target, ctx.suite.baselineFile);
+  await writeShards(ctx.cwd, a.changes);
   const dropped = a.delta.absentCount > 0 ? `, −${a.delta.absentCount} dropped (--exact)` : '';
   writeLine(
     ctx.stderr,
@@ -250,9 +248,6 @@ async function apply(ctx: RecoverContext, pick: string, exact: boolean, dryRun: 
   return emitApply(ctx, 'written', a);
 }
 
-function writeLine(out: Out, line: string): void {
-  out.write(`${line}\n`);
-}
 
 /** One file's state as a listing reads it: how it read, and the baseline it gave. */
 type FileState = Pick<ShardsRead['files'][number], 'state' | 'baseline'>;
@@ -287,7 +282,7 @@ function candidateRow(candidate: Candidate, index: number, current: Baseline | n
     return `| ${index} | union (${candidate.folded} snapshot(s) + current) | — | — | — | ${keys} | ${vs} |`;
   }
   const { rev } = candidate;
-  return `| ${index} | snapshot | ${rev.shortSha} | ${rev.date.slice(0, 10)} | ${rev.author} | ${keys} | ${vs} |`;
+  return `| ${index} | snapshot | ${rev.shortSha} | ${rev.date.slice(0, 10)} | ${visibleKey(rev.author)} | ${keys} | ${vs} |`;
 }
 
 function renderListing(ctx: RecoverContext): string {
@@ -304,7 +299,8 @@ function renderListing(ctx: RecoverContext): string {
     return lines.join('\n');
   }
   if (scan.candidates.length === 0) {
-    lines.push('The current file matches every recent committed state — nothing to recover.', '');
+    const why = scan.skipped.length === scan.walked ? 'None of those commits holds a baseline that can be read' : 'The current file matches every recent committed state';
+    lines.push(`${why} — nothing to recover.`, '');
     return lines.join('\n');
   }
   lines.push('| # | candidate | commit | date | author | keys | vs current |');
@@ -326,10 +322,10 @@ function renderListing(ctx: RecoverContext): string {
   return lines.join('\n');
 }
 
-/** One preview section: a slot's changed keys, elided past the cap. */
+/** One preview section: a slot's changed keys, elided past the cap, a control character in one written as the file writes it. */
 function pushKeySection(lines: string[], slot: string, keys: readonly string[], verb: string): void {
-  lines.push(`## ${slot} — ${keys.length} ${verb}`, '');
-  for (const key of keys.slice(0, PREVIEW_KEYS_PER_SLOT)) lines.push(`- ${key}`);
+  lines.push(`## ${visibleKey(slot)} — ${keys.length} ${verb}`, '');
+  for (const key of keys.slice(0, PREVIEW_KEYS_PER_SLOT)) lines.push(`- ${visibleKey(key)}`);
   if (keys.length > PREVIEW_KEYS_PER_SLOT) lines.push(`- … and ${keys.length - PREVIEW_KEYS_PER_SLOT} more`);
   lines.push('');
 }

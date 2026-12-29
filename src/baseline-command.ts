@@ -18,9 +18,9 @@
  * output adds nothing. `--only` and `--skip` narrow it to the checks they
  * select, and every other check keeps the entry the file holds for it.
  * A supported slot whose check never reached a verdict (refused, timed out,
- * crashed), or whose tool stopped short of some errors, keeps the keys the
- * file already held for it, so a re-capture can't empty a slot it never
- * observed whole.
+ * crashed), skipped itself or is opt-in, or whose tool stopped short of some
+ * errors, keeps the keys the file already held for it, so a re-capture can't
+ * empty a slot it never observed whole.
  * The fallow slots (dead/dupes/health) are fingerprintable, so `checkride
  * baseline` grandfathers their findings like any other. Running each check under
  * the resolved package manager and capturing raw
@@ -39,7 +39,7 @@
 
 import type { Adapter, Slot } from './adapters.js';
 import { isInside } from './artifacts/index.js';
-import type { Baseline, Captured, Observation, RanWith, Recount, Rerecord, ShardChange, ShardsRead, Tally } from './baseline/index.js';
+import type { Baseline, BaselineEntry, Captured, Observation, RanWith, Recount, Rerecord, ShardChange, ShardsRead, Tally } from './baseline/index.js';
 import {
   BASELINE_SCHEMA_VERSION,
   capturedRecord,
@@ -47,6 +47,8 @@ import {
   copyNamed,
   countGrandfathered,
   diffBaselines,
+  EMPTY_BASELINE,
+  entryFor,
   findingText,
   isFingerprintable,
   observedTally,
@@ -60,18 +62,21 @@ import {
   stoppedShortReason,
   treeAt,
   unwritableShard,
+  withCaptured,
+  withCounts,
   writeShards,
 } from './baseline/index.js';
 import type { CheckrideConfig } from './config.js';
-import { targetsDeclaredAt, targetsForBaseline } from './config.js';
+import { resolveChecks, targetsDeclaredAt, targetsForBaseline } from './config.js';
 import type { GitRunner } from './git.js';
 import { realGit } from './git.js';
 import type { CheckRun, CheckRunner, Out, RunnerOutcome, RunOptions, RunResult, SummaryCheck } from './orchestrator/index.js';
-import { narrowedAway, resolveCommonOptions, runChecks } from './orchestrator/index.js';
+import { narrowedAway, NULL_OUT, resolveCommonOptions, runChecks, skippedItself, visibleKey } from './orchestrator/index.js';
 import type { PackageManager } from './launch/index.js';
 import { packToolchain } from './launch/index.js';
 import type { Suite } from './suite.js';
 import { DEFAULT_SUITE, suiteCommand } from './suite.js';
+import { checkName } from './targets/index.js';
 
 export type BaselineOptions = {
   cwd?: string;
@@ -143,6 +148,36 @@ function capturedSlots(runs: readonly CheckRun[], previous: Baseline | null, cwd
 }
 
 /**
+ * Keep the previous keys of each check that skipped itself, by its
+ * `skipExitCode`: it looked at nothing, as one that never reached a verdict
+ * did. One checkride skipped has nothing left to look at, such as a bash
+ * target whose last script is gone, so its keys go.
+ */
+function keepSkipped(checks: readonly SummaryCheck[], previous: Baseline | null, captures: Captures, stderr: Out): void {
+  for (const check of checks) {
+    if (!skippedItself(check) || !isFingerprintable(check.adapter ?? '')) continue;
+    keepPrevious(check.name, previous, captures);
+    stderr.write(`baseline: ${check.name} was skipped, so it keeps its ${previous?.slots[check.name]?.length ?? 0} previous key(s): ${check.reason ?? ''}\n`);
+  }
+}
+
+/**
+ * Keep the previous keys of each opt-in check the config still has, which a
+ * capture of every check doesn't run: it looked at nothing of one either.
+ * `--only` naming one captures it.
+ */
+function keepOptIn(options: BaselineOptions, cwd: string, suite: Suite, previous: Baseline | null, captures: Captures, stderr: Out): void {
+  const { slots, adapters, config } = quietContext(options, cwd, suite);
+  for (const check of resolveChecks({ slots, adapters, config, cwd, suite })) {
+    const name = checkName(check);
+    const keys = previous?.slots[name];
+    if (keys === undefined || !check.optIn || Object.hasOwn(captures.slots, name) || !isFingerprintable(check.adapter?.name ?? '')) continue;
+    keepPrevious(name, previous, captures);
+    stderr.write(`baseline: ${name} is opt-in, so it wasn't run and keeps its ${keys.length} previous key(s); capture it with \`${suiteCommand('checkride baseline', suite)} --only ${name}\`\n`);
+  }
+}
+
+/**
  * What a run's keys miss of the findings its report counts, in its report
  * verdict's words, or `null`: they cover each one, or its exit code is its
  * verdict, so there is no count to miss.
@@ -153,14 +188,18 @@ function untrackedBy(run: CheckRun | undefined): string | null {
   return verdict(findingText(run.adapter.name, run.outcome), null, run.root).untracked ?? null;
 }
 
+/** Why the tool `run` ran stopped short of some of its errors, in its parser's words, or `null`: it reached them all, or there's no verdict to ask about. */
+export function stoppedShort(run: CheckRun | undefined, cwd: string): string | null {
+  if (run === undefined || run.outcome.exit_code === -1) return null;
+  return stoppedShortReason(run.adapter.name, run.outcome, [run.adapter.command, ...run.adapter.args], run.root, cwd);
+}
+
 /**
  * Why a capture observed nothing of a check's run: its tool stopped short of
  * some errors, in its parser's words, or the run never reached a verdict.
  */
 function unobserved(run: CheckRun | undefined, cwd: string): string {
-  const short = run !== undefined && run.outcome.exit_code !== -1
-    ? stoppedShortReason(run.adapter.name, run.outcome, [run.adapter.command, ...run.adapter.args], run.root, cwd)
-    : null;
+  const short = stoppedShort(run, cwd);
   return short === null ? "didn't run to a verdict (refused, timed out or crashed)" : `didn't reach every error (${short})`;
 }
 
@@ -218,13 +257,7 @@ function capturedFrom(check: SummaryCheck | undefined): Captured | undefined {
 
 /** The baseline a capture writes: its keys, how each check's were captured when any check records it, and their counts. */
 function capturedBaseline(captures: Captures, captured: Record<string, Captured>): Baseline {
-  const { slots, counts } = captures;
-  return {
-    schema_version: BASELINE_SCHEMA_VERSION,
-    slots,
-    ...(Object.keys(captured).length > 0 ? { captured_with: captured } : {}),
-    ...(Object.keys(counts).length > 0 ? { counts } : {}),
-  };
+  return { schema_version: BASELINE_SCHEMA_VERSION, slots: captures.slots, ...withCaptured(captured), ...withCounts(captures.counts) };
 }
 
 /** The `--only` and `--skip` a capture selects with, each present only when given. */
@@ -265,18 +298,25 @@ function narrowingFlags(options: BaselineOptions): string | null {
   return flags.length === 0 ? null : flags.join(' and ');
 }
 
-/** A stream that drops what it's given: for a config read whose warnings the run itself prints. */
-const QUIET: Out = { write: () => true };
+/** The catalogue and the config the capture's run takes, the config composed as the run composes it, quietly, since the run says what there is to say about it. */
+function quietContext(options: BaselineOptions, cwd: string, suite: Suite): ReturnType<typeof resolveCommonOptions> {
+  return resolveCommonOptions({
+    cwd,
+    suite,
+    stderr: NULL_OUT,
+    ...(options.slots !== undefined ? { slots: options.slots } : {}),
+    ...(options.adapters !== undefined ? { adapters: options.adapters } : {}),
+    ...(options.config !== undefined ? { config: options.config } : {}),
+  });
+}
 
 /**
  * The committed baseline's files, as the config the command runs with
  * spreads them: read in the form masking reads, or with each file's keys as
- * written. The config is composed as the run composes it, quietly, since the
- * run says what there is to say about it.
+ * written.
  */
 function committedShards(options: BaselineOptions, cwd: string, suite: Suite, form: 'current' | 'as-written'): ShardsRead {
-  const { config } = resolveCommonOptions({ cwd, suite, stderr: QUIET, ...(options.config !== undefined ? { config: options.config } : {}) });
-  return readShards(cwd, shardMap(suite.baselineFile, config?.targets), form);
+  return readShards(cwd, shardMap(suite.baselineFile, quietContext(options, cwd, suite).config?.targets), form);
 }
 
 /**
@@ -326,13 +366,11 @@ function baselineToNarrow(options: BaselineOptions, cwd: string, flags: string, 
 function withEntriesOf(base: Baseline | null, from: Baseline, checks: ReadonlySet<string>): Baseline {
   const pick = <T>(record: Readonly<Record<string, T>> | undefined, taken: boolean): Record<string, T> =>
     Object.fromEntries(Object.entries(record ?? {}).filter(([check]) => checks.has(check) === taken));
-  const records = { ...pick(base?.captured_with, false), ...pick(from.captured_with, true) };
-  const counts = { ...pick(base?.counts, false), ...pick(from.counts, true) };
   return {
     schema_version: BASELINE_SCHEMA_VERSION,
     slots: { ...pick(base?.slots, false), ...pick(from.slots, true) },
-    ...(Object.keys(records).length > 0 ? { captured_with: records } : {}),
-    ...(Object.keys(counts).length > 0 ? { counts } : {}),
+    ...withCaptured({ ...pick(base?.captured_with, false), ...pick(from.captured_with, true) }),
+    ...withCounts({ ...pick(base?.counts, false), ...pick(from.counts, true) }),
   };
 }
 
@@ -388,8 +426,13 @@ export async function runBaseline(options: BaselineOptions): Promise<BaselineRes
   const result = await runChecks(captureRun(options, cwd, stderr));
   const previous = narrowedFrom === null ? committed.baseline : narrowedFrom.baseline;
   const captures = capturedSlots(result.runs, previous, cwd, stderr);
+  keepSkipped(result.summary.checks, previous, captures, stderr);
+  if (flags === null) keepOptIn(options, cwd, suite, previous, captures, stderr);
   const baseline = capturedBaseline(captures, capturedWith(captures.slots, captures.kept, result.summary.checks, previous));
-  if (flags !== null && narrowedFrom !== null) return { ok: true, exitCode: 0, baseline: await writeNarrowed(cwd, flags, narrowedFrom, { captures, baseline }, stderr) };
+  if (flags !== null) {
+    // Read again: another capture, a pull or a run may have written an entry this one leaves alone while its checks ran.
+    return { ok: true, exitCode: 0, baseline: await writeNarrowed(cwd, flags, baselineToNarrow(options, cwd, flags, suite), { captures, baseline }, stderr) };
+  }
   const changes = captureShards(committed, baseline);
   await writeShards(cwd, changes);
 
@@ -440,21 +483,35 @@ function committedForVersions(options: BaselineVersionsOptions, cwd: string, sui
 
 /**
  * What the run observed of each check whose adapter has a parser: the keys it
- * reported, and how its tool ran, as its summary entry records it, with
- * whether a pin chose the toolchain it ran on, which only the run knows.
+ * reported, as a run masks them with the entry `held` has, and how its tool
+ * ran, as its summary entry records it, with whether a pin chose the toolchain
+ * it ran on, which only the run knows.
  */
-function observations(result: RunResult, cwd: string): Map<string, Observation> {
+function observations(result: RunResult, cwd: string, held: Baseline): Map<string, Observation> {
   const byName = new Map(result.summary.checks.map((c) => [c.name, c]));
-  const outcomes = new Map(result.runs.map((r) => [r.name, r.outcome]));
+  const tallies = observedChecks(result.runs, cwd);
   const observed = new Map<string, Observation>();
-  for (const [name, keys] of observedChecks(result.runs, cwd)) observed.set(name, { keys, ran: ranWith(byName.get(name), outcomes.get(name)) });
+  for (const run of result.runs) {
+    const tally = tallies.get(run.name);
+    if (tally === undefined) continue;
+    observed.set(run.name, { keys: tally === null ? null : againstEntry(run, tally, entryFor(held, run.name)), ran: ranWith(byName.get(run.name), run.outcome) });
+  }
   return observed;
 }
 
+/**
+ * The keys a run reported, read against its `entry` where its report is its
+ * verdict: fallow's keeps a key an earlier release wrote for a finding still
+ * there, and each one in a file it couldn't read whole.
+ */
+function againstEntry({ adapter, outcome, root }: CheckRun, tally: Tally, entry: BaselineEntry): Tally {
+  return reportVerdict(adapter.name)?.(findingText(adapter.name, outcome), entry, root).findings ?? tally;
+}
+
 /** How a check's tool ran: its summary entry's record, and whether a pin chose the toolchain, from its run's outcome. */
-function ranWith(check: SummaryCheck | undefined, outcome: RunnerOutcome | undefined): RanWith {
+function ranWith(check: SummaryCheck | undefined, outcome: RunnerOutcome): RanWith {
   const recorded = (check === undefined ? undefined : capturedRecord(check)) ?? {};
-  return outcome?.toolchain_pinned === undefined ? recorded : { ...recorded, toolchain_pinned: outcome.toolchain_pinned };
+  return outcome.toolchain_pinned === undefined ? recorded : { ...recorded, toolchain_pinned: outcome.toolchain_pinned };
 }
 
 /** How a line names a check's tool, and its pack's toolchain, from the summary: its adapter, or the check's name when none ran. */
@@ -529,7 +586,7 @@ export async function runBaselineVersions(options: BaselineVersionsOptions): Pro
   const suite = options.suite ?? DEFAULT_SUITE;
   const committed = committedForVersions(options, cwd, suite);
   const result = await runChecks(captureRun(options, cwd, stderr));
-  const rerecorded = rerecordCopies(committed.baseline, observations(result, cwd));
+  const rerecorded = rerecordCopies(committed.baseline, observations(result, cwd, committed.baseline));
   const { results } = rerecorded;
   // Every check it didn't re-record is written back as its file holds it, an
   // earlier release's key forms included, byte for byte, and a re-recorded
@@ -598,8 +655,6 @@ export type BaselineDiff = {
 };
 
 export type BaselineDiffResult = { ok: boolean; exitCode: number; diff: BaselineDiff };
-
-const EMPTY_BASELINE: Baseline = { schema_version: BASELINE_SCHEMA_VERSION, slots: {} };
 
 /**
  * The working tree's baseline for a diff, every file of it, with whether
@@ -717,17 +772,17 @@ function countNamed(n: number | null): string {
   return n === null ? 'any' : String(n);
 }
 
-/** One check's section of {@link renderDiff}. */
+/** One check's section of {@link renderDiff}, a control character in a key written as the file writes it. */
 function checkSection(diff: BaselineDiff, check: string): string[] {
   const added = diff.added[check] ?? [];
   const removed = diff.removed[check] ?? [];
   const recounted = Object.entries(diff.recounted[check] ?? {});
   return [
-    `## ${check}: ${added.length} added, ${removed.length} removed${recountedNote(recounted.length)}`,
+    `## ${visibleKey(check)}: ${added.length} added, ${removed.length} removed${recountedNote(recounted.length)}`,
     '',
-    ...added.map((key) => `+ ${key}`),
-    ...removed.map((key) => `- ${key}`),
-    ...recounted.map(([key, { from, to }]) => `~ ${key} (${countNamed(from)} → ${countNamed(to)})`),
+    ...added.map((key) => `+ ${visibleKey(key)}`),
+    ...removed.map((key) => `- ${visibleKey(key)}`),
+    ...recounted.map(([key, { from, to }]) => `~ ${visibleKey(key)} (${countNamed(from)} → ${countNamed(to)})`),
     '',
   ];
 }
