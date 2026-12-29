@@ -23,7 +23,7 @@ name: Re-run
 # that.
 
 on:
-  workflow_run:
+  workflow_run: # zizmor: ignore[dangerous-triggers] it runs nothing from that run, as above
     workflows: [CI, Release]
     types: [completed]
 

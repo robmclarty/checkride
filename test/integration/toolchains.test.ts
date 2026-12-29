@@ -57,6 +57,13 @@ describe('the dev mise.toml', () => {
     for (const step of installs) expect(step).toMatch(/^ {8}env:\n {10}MISE_DISABLE_TOOLS: node$/m);
   });
 
+  test.each([['publish.yaml', 3], ['release.yaml', 1]])('%s installs its tools from no cache, which another run can write, where what ships is built', (workflow, count) => {
+    const steps = readFileSync(join(ROOT, '.github', 'workflows', workflow), 'utf8').split(/^ {6}- /m);
+    const installs = steps.filter((step) => /^ {8}uses: (?:jdx\/mise-action|actions\/setup-node)@/m.test(step));
+    expect(installs).toHaveLength(count);
+    for (const step of installs) expect(step).toMatch(/^ {10}(?:package-manager-)?cache: false$/m);
+  });
+
   test('pins every tool to an exact version: x.y.z, or one of Odin’s dated releases', () => {
     for (const [tool, version] of misePins()) {
       expect(version, `${tool} must pin an exact x.y.z or dev-YYYY-MM[a] version`).toMatch(/^\d+\.\d+\.\d+$|^dev-\d{4}-\d{2}[a-z]?$/);
