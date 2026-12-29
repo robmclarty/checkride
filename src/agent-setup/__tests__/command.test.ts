@@ -128,6 +128,33 @@ describe('hooks command', () => {
     expect((await settings()).hooks?.['Stop']).toHaveLength(1);
   });
 
+  /**
+   * The gate's script skips a turn that left no edit marker, and `dirty` is what
+   * leaves one. A guard with no `dirty` behind it skips every turn, so the two
+   * move together whichever of them the command names.
+   */
+  test('the gate waits for an edit marker exactly while dirty is installed', async () => {
+    const guarded = async (): Promise<boolean> => (await readFile(join(dir, GATE_SCRIPT_FILE), 'utf8')).includes('--if-dirty');
+    expect(await guarded()).toBe(true);
+
+    const removed = await runHooks({ cwd: dir, action: 'remove', hooks: ['dirty'] });
+    expect(removed.written).toEqual([CLAUDE_SETTINGS_FILE, GATE_SCRIPT_FILE]);
+    expect(await guarded()).toBe(false);
+
+    await runHooks({ cwd: dir, action: 'add', hooks: ['dirty'] });
+    expect(await guarded()).toBe(true);
+    await runHooks({ cwd: dir, action: 'add', hooks: ['gate'] });
+    expect(await guarded()).toBe(true);
+  });
+
+  test('adding or removing dirty installs no gate where there is none', async () => {
+    await runHooks({ cwd: dir, action: 'remove', hooks: ['gate', 'dirty'] });
+    await runHooks({ cwd: dir, action: 'add', hooks: ['dirty'] });
+    await runHooks({ cwd: dir, action: 'remove', hooks: ['dirty'] });
+    expect(existsSync(join(dir, GATE_SCRIPT_FILE))).toBe(false);
+    expect((await settings()).hooks?.['Stop']).toBeUndefined();
+  });
+
   test('is idempotent in both directions', async () => {
     await runHooks({ cwd: dir, action: 'remove', hooks: ['protect'] });
     const again = await runHooks({ cwd: dir, action: 'remove', hooks: ['protect'] });

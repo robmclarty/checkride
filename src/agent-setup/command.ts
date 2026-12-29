@@ -53,7 +53,8 @@ function partition(files: readonly HookFile[]): Omit<HooksResult, 'exitCode'> {
  *
  * Removal passes an empty write set alongside `remove`: tearing out one hook
  * must not refresh the others as a side effect, or `hooks remove protect` would
- * quietly rewrite the gate script it was never asked about.
+ * quietly rewrite the gate script it was never asked about. Removing `dirty`
+ * does rewrite the gate's, which waits for the marker `dirty` sets.
  *
  * `remove` requires an explicit list. Defaulting it to every hook would let a
  * bare `checkride hooks remove` silently tear out the gate, which is the one
