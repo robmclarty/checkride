@@ -10,8 +10,8 @@
  * Detail sections follow in the order the skill reasons about them — surviving
  * mutants, then dead code, then duplication, then complexity — and each is
  * internally capped by its extractor, so the ceiling is a backstop rather than
- * the usual path. When it does bind, whole sections drop from the end and are
- * named; nothing is silently truncated mid-thought.
+ * the usual path. When it does bind, each section that no longer fits is left
+ * out whole and named; nothing is silently truncated mid-thought.
  *
  * No artifact's *contents* appear here beyond located samples and file names.
  * The one place source text surfaces at all is a clipped mutant replacement,
@@ -26,7 +26,7 @@ import type { DeadExtract } from './dead.js';
 import type { DupesExtract } from './dupes.js';
 import type { HealthExtract } from './health.js';
 import type { MutationExtract } from './mutation.js';
-import type { LedgerEntry, QaFold, QaReport } from './qa.js';
+import type { LedgerEntry, LedgerProblem, QaFold, QaReport } from './qa.js';
 
 /** Matches `--digest`'s ceiling: a report that reads in one gulp. */
 export const QA_MAX_BYTES = 8000;
@@ -101,9 +101,14 @@ function dupesHeadline(extract: DupesExtract): string {
   return `${pct(extract.duplicationPercentage)} duplicated · ${extract.cloneGroups} clone group(s)`;
 }
 
+/** The unit-size breaches, for the headline, or `''` when there are none. */
+function overUnitSize(extract: HealthExtract): string {
+  return extract.largeFunctions === 0 ? '' : ` · ${extract.largeFunctions} over unit size`;
+}
+
 function healthHeadline(extract: HealthExtract): string {
   const over = extract.totalFindings;
-  return `${extract.score === null ? '—' : extract.score.toFixed(1)}/${extract.grade} · ${over} function(s) over threshold`;
+  return `${extract.score === null ? '—' : extract.score.toFixed(1)}/${extract.grade} · ${over} function(s) over threshold${overUnitSize(extract)}`;
 }
 
 /** A fold's one-line headline, by the report it folded. */
@@ -133,13 +138,12 @@ function ledgerRow(report: QaReport, entry: LedgerEntry): string {
 
 /** Where this artifact came from, when that is not "the run described above". */
 function provenanceReason(entry: LedgerEntry, report: QaReport): string | null {
+  if (entry.ranThisRun) return null;
+  if (entry.skipReason !== null) return `\`${entry.name}\` sat out the run the summary is of (${entry.skipReason}), so nothing here is from it`;
   if (entry.optedIn === false) {
     return `\`${entry.name}\` is not named in \`${report.suite.configFile}\`, so no \`${suiteCommand('checkride', report.suite)}\` run produces it`;
   }
-  if (!entry.ranThisRun) {
-    return `\`${entry.name}\` has no entry in the summary on disk, so nothing here is from that run`;
-  }
-  return null;
+  return `\`${entry.name}\` has no entry in the summary on disk, so nothing here is from that run`;
 }
 
 function stalenessReason(entry: LedgerEntry): string | null {
@@ -149,7 +153,7 @@ function stalenessReason(entry: LedgerEntry): string | null {
 }
 
 /** Why the fold produced nothing. Every problem state names itself. */
-const PROBLEM_REASON: Readonly<Record<string, (entry: LedgerEntry) => string>> = {
+const PROBLEM_REASON: Readonly<Record<LedgerProblem, (entry: LedgerEntry) => string>> = {
   absent: () => 'nothing is on disk',
   'too-large': () => "the file is past this reader's parse ceiling",
   unreadable: (entry) => `the file is ${entry.detail ?? 'unparseable'}`,
@@ -157,7 +161,7 @@ const PROBLEM_REASON: Readonly<Record<string, (entry: LedgerEntry) => string>> =
 };
 
 function problemReason(entry: LedgerEntry): string | null {
-  return entry.problem === null ? null : (PROBLEM_REASON[entry.problem]?.(entry) ?? null);
+  return entry.problem === null ? null : PROBLEM_REASON[entry.problem](entry);
 }
 
 /**
@@ -169,12 +173,32 @@ function ledgerNote(entry: LedgerEntry, report: QaReport): string | null {
   const why = [provenanceReason(entry, report), stalenessReason(entry), problemReason(entry)].filter(
     (reason): reason is string => reason !== null,
   );
-  return why.length === 0 ? null : `**${entry.name}** — ${why.join('; ')}. ${entry.remedy}`;
+  return why.length === 0 ? null : `${why.join('; ')}. ${entry.remedy}`;
+}
+
+/**
+ * The notes, one bullet per text: targets' checks that share one but for their
+ * own name share its bullet, which names them all. A dozen targets with no
+ * dead-code tool want one line of advice, not the same one a dozen times. A
+ * check with no target is named by its slot, which its remedy's commands spell
+ * too, so its note stays its own.
+ */
+function ledgerNotes(report: QaReport): string[] {
+  const notes = report.ledger.flatMap((entry) => {
+    const note = ledgerNote(entry, report);
+    if (note === null) return [];
+    const shared = entry.name === entry.slot ? note : note.replaceAll(`\`${entry.name}\``, 'each').replaceAll(entry.name, 'each');
+    return [{ name: entry.name, note, shared }];
+  });
+  return [...Map.groupBy(notes, ({ shared }) => shared)].map(([shared, group]) => {
+    const names = group.map(({ name }) => `**${name}**`).join(', ');
+    return `${names} — ${group.length > 1 ? shared : (group[0]?.note ?? shared)}`;
+  });
 }
 
 function renderLedger(report: QaReport): string {
   const rows = report.ledger.map((entry) => ledgerRow(report, entry));
-  const notes = report.ledger.map((entry) => ledgerNote(entry, report)).filter((note): note is string => note !== null);
+  const notes = ledgerNotes(report);
   const body = table(['artifact', 'state', 'size', 'age', 'headline'], rows);
   return notes.length === 0 ? body : `${body}\n\n${bullets(notes)}`;
 }
@@ -213,9 +237,11 @@ function renderHead(report: QaReport): string {
       ? `${at} — \`schema_version\` 1, ${ageClause(report.summaryAgeMs)}, ${formatDuration(summary.summary.total_duration_ms)}`
       : `${at} — ${summaryProblem(summary)}`;
   const covered =
-    report.covered.length === 0
+    summary.state !== 'ok'
       ? 'covered: nothing — no readable summary, so the artifacts below belong to no known run'
-      : `covered: ${report.covered.length} slot(s) ran — ${report.covered.join(', ')}`;
+      : report.covered.length === 0
+        ? 'covered: nothing — no check of that run ran'
+        : `covered: ${report.covered.length} slot(s) ran — ${report.covered.join(', ')}`;
   const lines = [`summary: ${provenance}`, covered];
   if (report.skipped.length > 0) lines.push(`skipped: ${report.skipped.join(', ')}`);
   return `# checkride qa\n\n${bullets(lines)}\n\n## artifacts\n\n${renderLedger(report)}\n`;
@@ -245,7 +271,7 @@ function renderMutation(m: MutationExtract): string {
   const rows = m.files.map(mutationRow);
   const ranking =
     `\nRanked by undetected (survived + no-coverage) count${m.omittedFiles > 0 ? `; ${m.omittedFiles} more file(s) not shown` : ''}.`;
-  const mutators = `\nUndetected by mutator: ${m.mutators.map((x) => `${x.mutator} ${x.count}`).join(', ')}.`;
+  const mutators = m.mutators.length === 0 ? '' : `\nUndetected by mutator: ${m.mutators.map((x) => `${x.mutator} ${x.count}`).join(', ')}.`;
   const samples =
     m.samples.length === 0 ? '' : `\n\nLocated samples (worst files only):\n\n${bullets(m.samples.map(sampleLine))}`;
 
@@ -284,11 +310,12 @@ function hotspotRow(hotspot: HealthExtract['hotspots'][number]): string {
 function healthFindings(h: HealthExtract): string {
   const { cyclomatic, cognitive, crap, unitSize } = h.thresholds;
   const thresholds = `Thresholds — cyclomatic ${count(cyclomatic)}, cognitive ${count(cognitive)}, CRAP ${count(crap)}, unit size ${count(unitSize)}.`;
-  if (h.totalFindings === 0) return `${thresholds} No function is over any of them.`;
+  const size = h.largeFunctions === 0 ? '' : ` ${h.largeFunctions} function(s) over the unit size, which the score counts and the check doesn't.`;
+  if (h.totalFindings === 0) return `${thresholds} No function is over the first three.${size}`;
   const grouped = h.byThreshold.map((g) => `${g.exceeded} ${g.count}`).join(', ');
   const omitted = h.omittedFindings > 0 ? `\n\n${h.omittedFindings} more finding(s) not shown.` : '';
   return (
-    `${thresholds} ${h.totalFindings} function(s) over — by threshold: ${grouped}.\n\n` +
+    `${thresholds} ${h.totalFindings} function(s) over — by threshold: ${grouped}.${size}\n\n` +
     `${table(['function', 'name', 'exceeded', 'severity', 'cyc', 'cog', 'lines'], h.findings.map(healthFindingRow))}${omitted}`
   );
 }
@@ -340,10 +367,8 @@ function assemble(frame: Frame, all: readonly Section[], kept: readonly Section[
  * fit keeps the most important section *and* whatever small ones fit around it.
  *
  * The ledger in the frame's head is never at risk, so every headline number survives any
- * amount of trimming. The second pass exists because the "omitted" note is
- * itself bytes: a section admitted before the note existed can stop fitting
- * once it does, and dropping from the end there converges (the note stops
- * growing once everything is dropped).
+ * amount of trimming. The "omitted" note is itself bytes, so each try counts
+ * the note as it would read if nothing after that section fit.
  */
 function fit(frame: Frame, sections: readonly Section[], maxBytes: number): string {
   const over = (kept: readonly Section[]): boolean =>
@@ -354,7 +379,6 @@ function fit(frame: Frame, sections: readonly Section[], maxBytes: number): stri
     kept.push(section);
     if (over(kept)) kept.pop();
   }
-  while (kept.length > 0 && over(kept)) kept.pop();
   return assemble(frame, sections, kept, maxBytes);
 }
 

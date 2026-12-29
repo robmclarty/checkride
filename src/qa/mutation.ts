@@ -28,7 +28,7 @@
  * The `../qa` barrel is this module's only public surface.
  */
 
-import { asStringOrNull, isRecord } from '../artifacts/index.js';
+import { asNumberOrNull, asRecord, asRecordArray, asStringOrNull, isRecord } from '../artifacts/index.js';
 
 /** Files listed; the rest are counted, never silently dropped. */
 const TOP_FILES = 8;
@@ -144,18 +144,12 @@ function bump(counts: Map<string, number>, key: string): void {
 
 /** The `mutants` array of one `files` entry, with non-object entries dropped. */
 function mutantsOf(entry: unknown): Record<string, unknown>[] {
-  if (!isRecord(entry)) return [];
-  const mutants = entry['mutants'];
-  return Array.isArray(mutants) ? mutants.filter(isRecord) : [];
+  return asRecordArray(asRecord(entry)['mutants']);
 }
 
 /** `location.start.line`, or `null` when the mutant carries no usable position. */
 function lineOf(mutant: Record<string, unknown>): number | null {
-  const location = mutant['location'];
-  if (!isRecord(location)) return null;
-  const start = location['start'];
-  if (!isRecord(start)) return null;
-  return typeof start['line'] === 'number' ? start['line'] : null;
+  return asNumberOrNull(asRecord(asRecord(mutant['location'])['start'])['line']);
 }
 
 /**

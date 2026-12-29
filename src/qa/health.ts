@@ -8,11 +8,12 @@
  * the zeroes counted rather than listed, turns "the score is B" into "hotspots
  * cost 10 points and unit size cost 8.5" — which names what to fix.
  *
- * Per-function findings are the other half. fallow gates on four independent
- * thresholds (cyclomatic, cognitive, CRAP, unit size) and each finding says in
- * `exceeded` which one it breached, so the findings group by that rather than
- * collapsing into an undifferentiated count: a function over the size threshold
- * and one over CRAP want different fixes.
+ * Per-function findings are the other half. fallow gates on three thresholds
+ * (cyclomatic, cognitive, CRAP) and each finding says in `exceeded` which it
+ * breached, so the findings group by that rather than collapsing into an
+ * undifferentiated count: a function over the cyclomatic threshold and one over
+ * CRAP want different fixes. A function over the unit size costs the score and
+ * fails nothing, and fallow lists it apart, so it's a count of its own.
  *
  * Hotspots (complex *and* frequently changed) are ranked by fallow's own score
  * and capped — they are the input to the fragility judgment the skill makes,
@@ -74,6 +75,8 @@ export type HealthExtract = {
   averageMaintainability: number | null;
   thresholds: Thresholds;
   totalFindings: number;
+  /** Functions over the unit-size threshold, which fallow lists apart from its findings and doesn't fail on. */
+  largeFunctions: number;
   findings: HealthFinding[];
   omittedFindings: number;
   /** Findings per breached threshold, worst first — covers the omitted ones too. */
@@ -161,6 +164,7 @@ export function extractHealth(value: Record<string, unknown>): HealthExtract | n
     averageMaintainability: num(summary['average_maintainability']),
     thresholds: readThresholds(summary),
     totalFindings: findings.length,
+    largeFunctions: asRecordArray(value['large_functions']).length + (num(value['large_functions_omitted']) ?? 0),
     findings: findings.slice(0, TOP_FINDINGS),
     omittedFindings: Math.max(0, findings.length - TOP_FINDINGS),
     byThreshold: groupByThreshold(findings),

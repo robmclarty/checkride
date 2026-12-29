@@ -9,8 +9,8 @@
  *
  * It ships in the package's existing `dist/`, so both the published tarball and
  * an installed plugin cache already carry it and no consumer build step exists.
- * `dist/cli.js` knows nothing about this file; `checkride triage` is the same
- * reader behind the CLI. `--out` (else `CHECKRIDE_OUT`) points it at another
+ * It runs `checkride triage` itself, so flags, variables and output are that
+ * command's. `--out` (else `CHECKRIDE_OUT`) points it at another
  * output directory, resolved against the working directory, and the gate run
  * it starts writes there.
  *
@@ -20,18 +20,11 @@
  * report at all exits non-zero.
  */
 
-import { parseArgs } from 'node:util';
+import { runCli } from '../cli.js';
+import { dieCleanOnSignals, exitWhenFlushed, survivePipeClose } from '../proc.js';
 
-import { namedOut } from '../artifacts/index.js';
-import { dieCleanOnSignals, survivePipeClose } from '../proc.js';
-import { realEnv } from './env.js';
-import { renderTriage } from './render.js';
-import { triage } from './triage.js';
-
-// The gate run this starts is a tree of its own; a signal here reaps it.
 dieCleanOnSignals();
 survivePipeClose([process.stdout, process.stderr]);
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' } } });
-const out = namedOut(process.cwd(), values.out, process.env);
-const report = await triage(positionals[0] ?? process.cwd(), realEnv, out);
-process.stdout.write(`${renderTriage(report)}\n`);
+const { stdout, stderr, env } = process;
+const code = await runCli(['triage', ...process.argv.slice(2)], { cwd: process.cwd(), stdout, stderr, env });
+await exitWhenFlushed(code, [stdout, stderr]);

@@ -38,7 +38,6 @@ export type DupesExtract = {
   duplicatedLines: number | null;
   totalLines: number | null;
   totalFiles: number | null;
-  filesWithClones: number | null;
   /** Clone groups — the count checkride gates the `dupes` slot on. */
   cloneGroups: number;
   totalFamilies: number;
@@ -63,7 +62,7 @@ function readFamily(family: Record<string, unknown>): CloneFamily {
 function byWeight(a: CloneFamily, b: CloneFamily): number {
   return (
     (b.lines ?? 0) - (a.lines ?? 0) ||
-    b.files.length - a.files.length ||
+    b.files.length + b.omittedFiles - (a.files.length + a.omittedFiles) ||
     (a.files[0] ?? '').localeCompare(b.files[0] ?? '')
   );
 }
@@ -84,7 +83,6 @@ export function extractDupes(value: Record<string, unknown>): DupesExtract | nul
     duplicatedLines: asNumberOrNull(stats['duplicated_lines']),
     totalLines: asNumberOrNull(stats['total_lines']),
     totalFiles: asNumberOrNull(stats['total_files']),
-    filesWithClones: asNumberOrNull(stats['files_with_clones']),
     cloneGroups: groups.length,
     totalFamilies: families.length,
     families: families.slice(0, TOP_FAMILIES),
