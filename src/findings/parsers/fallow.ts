@@ -1,5 +1,5 @@
 /**
- * Fallow (v7) report parsing: one parser for the JSON behind all three fallow
+ * Fallow report parsing: one parser for the JSON behind all three fallow
  * slots — `dead` (dead-code), `dupes` (duplication), and `health`
  * (complexity) — which dispatches on the report's top-level `kind`, since each
  * analysis has its own layout.
@@ -12,9 +12,9 @@
  *
  * The JSON is fallow's `schema_version` >= 7 shape, which fallow 2.104 and
  * every 3.x release emit; earlier 2.x releases emitted 3 or 4, with a
- * different layout, and are no longer supported, and fallow 4 has another
- * layout again ({@link laterFallow}). Its lines are 1-based and its columns
- * 0-based.
+ * different layout, and are no longer supported. fallow 4 has another layout
+ * again, which `./fallow-4.ts` turns back into this one. Its lines are 1-based
+ * and its columns 0-based.
  */
 
 import { isRecord } from '../../json.js';
@@ -24,6 +24,7 @@ import type { PathBase } from '../paths.js';
 import { rebasePath } from '../paths.js';
 import { asArray, located, oneBased } from '../read.js';
 import type { KeyedFinding, Parser } from '../types.js';
+import { asFallow3 } from './fallow-4.js';
 
 /**
  * Minimum fallow JSON schema version checkride understands, and deliberately a
@@ -70,8 +71,12 @@ const FALLOW_SCHEMA_MIN = 7;
  */
 export type FallowReport = (Analysis & { gates: FailedGate[]; unread: string[] }) | Unreadable;
 
-/** A gate that failed fallow's run: its name, and the first file it judged, `''` when it names none. */
-type FailedGate = { name: string; file: string };
+/**
+ * A gate that failed fallow's run: its name, and the first file it judged,
+ * `''` when it names none. `unmeasured` marks one fallow couldn't judge, which
+ * stops the run as a failure does.
+ */
+type FailedGate = { name: string; file: string; unmeasured?: true };
 
 /** What one kind of report holds: its findings, the count it gates on, and what their keys miss. */
 type Analysis = { ok: true; kind: string; findings: KeyedFinding[]; issueCount: number; fullyTracked: boolean; unkeyed: string[] };
@@ -93,11 +98,13 @@ type FindingFields = { file: string; line?: number; column?: number; rule: strin
 /**
  * A counted fallow finding from a report of `kind`. Every one gates, since the
  * verdict counts it; `severity` is the item's own, verbatim, when it carries
- * one, or, for a dead-code finding, the level its rule runs at.
+ * one, or, for a dead-code finding, the level its rule runs at. fallow 4 names
+ * each item's rule, `unused-export` for one in `unused_exports`, which is what
+ * its config and its suppressions take, so that name stands.
  */
 function finding(kind: string, item: Record<string, unknown>, fields: FindingFields): KeyedFinding {
   const severity = str(item['severity']) || str(item['effective_severity']);
-  return { ...fields, ...(severity ? { severity } : {}), gates: true, slot: KIND_SLOTS[kind] ?? kind };
+  return { ...fields, rule: str(item['rule']) || fields.rule, ...(severity ? { severity } : {}), gates: true, slot: KIND_SLOTS[kind] ?? kind };
 }
 
 /** Where an item sits: its `line` (1-based) and `col` (0-based), as 1-based numbers. */
@@ -434,10 +441,33 @@ function missed(name: string, items: readonly unknown[], findings: readonly Keye
 }
 
 /**
+ * A finding fallow 4 lists beside the ones a `dupes` or `health` report is
+ * about, a suppression it can't use, say, or a stylesheet's: keyed on its rule,
+ * its file and what it names, or else its position.
+ */
+function besideFinding(kind: string, item: Record<string, unknown>, base: PathBase): KeyedFinding {
+  const rule = str(item['rule']);
+  const file = rebasePath(base, str(item['path']));
+  const named = symbolIdentity(item) || str(item['value']);
+  const key = `${kind}:${rule}:${file}`;
+  return finding(kind, item, { file, ...at(item, 'line', 'col'), rule, message: named || str(item['problem']), key: named ? `${key}:${named}` : withPosition(key, item) });
+}
+
+/**
+ * The key of a clone group, by its `fingerprint`. fallow 4 writes 16 hex
+ * digits, the last 8 of them fallow 3's own, so those name the clone on either
+ * major (67 of the 71 groups fallow 3.59.1 finds in this repo's `src/` at 25
+ * tokens, 4.1.0 finds under the same 8).
+ */
+function cloneKey(fingerprint: string): string {
+  return `dupes:${fingerprint.replace(/^dup:[\da-f]+(?=[\da-f]{8}$)/, 'dup:')}`;
+}
+
+/**
  * Extract duplication findings. Each clone group carries a content-hash
  * `fingerprint` (`dup:…`) that is stable across line moves — the ideal key,
  * which names no file. A finding names the group's first instance. The issue
- * count is the number of clone groups.
+ * count is the number of clone groups, and of what fallow 4 lists beside them.
  */
 function parseDupes(j: Record<string, unknown>, base: PathBase): Analysis | Unreadable {
   const groups = j['clone_groups'];
@@ -448,10 +478,10 @@ function parseDupes(j: Record<string, unknown>, base: PathBase): Analysis | Unre
   for (const g of groups) {
     if (!isRecord(g)) continue;
     const fp = str(g['fingerprint']);
-    if (!fp) continue;
     const instance = firstOf(g['instances']);
     const file = rebasePath(base, str(instance['file']));
-    findings.push(finding('dupes', g, { file, ...at(instance, 'start_line', 'start_col'), rule: 'code-duplication', message: fp, key: `dupes:${fp}` }));
+    if (fp) findings.push(finding('dupes', g, { file, ...at(instance, 'start_line', 'start_col'), rule: 'code-duplication', message: fp, key: cloneKey(fp) }));
+    else if (str(g['rule'])) findings.push(besideFinding('dupes', g, base));
   }
   return { ok: true, kind: 'dupes', findings, issueCount: groups.length, fullyTracked: findings.length === groups.length, unkeyed: missed('clone_groups', groups, findings) };
 }
@@ -462,7 +492,8 @@ function parseDupes(j: Record<string, unknown>, base: PathBase): Analysis | Unre
  * is ({@link namedUnit}), stays line-free so its key survives edits above it;
  * an anonymous placeholder (`<arrow>`, `<anonymous>`) shares its name with
  * every sibling in the file, so it gets a position appended to stay distinct.
- * The issue count is the number of findings. Each path is rebased from `base`.
+ * The issue count is the number of findings, what fallow 4 lists beside the
+ * functions among them. Each path is rebased from `base`.
  */
 function parseHealth(j: Record<string, unknown>, base: PathBase): Analysis | Unreadable {
   const items = j['findings'];
@@ -472,6 +503,10 @@ function parseHealth(j: Record<string, unknown>, base: PathBase): Analysis | Unr
   const findings: KeyedFinding[] = [];
   for (const f of items) {
     if (!isRecord(f)) continue;
+    if (str(f['rule'])) {
+      findings.push(besideFinding('health', f, base));
+      continue;
+    }
     const name = str(f['name']);
     const file = rebasePath(base, str(f['path']));
     const key = `health:${file}:${name}`;
@@ -494,26 +529,15 @@ function fallowSchemaError(j: Record<string, unknown>): string | null {
 }
 
 /**
- * The reason a fallow 4 report, or a later one's, can't be read, or `null`
- * for any other. Each carries a `protocol_version`, which no earlier release
- * writes, and counts its `schema_version` from 1 again, so the floor alone
- * would call a newer fallow too old. fallow 4's error report is answered the
- * same way, since most name what fallow 4 took away, `fallow dupes` first
- * (checked against 4.1.0). An error report names no version.
- */
-function laterFallow(j: Record<string, unknown>): string | null {
-  if (j['protocol_version'] === undefined) return null;
-  return `unsupported fallow ${str(j['version']) || '4 or later'}; checkride reads fallow 3's reports. Pin it: \`pnpm add -D fallow@3\`.`;
-}
-
-/**
  * The first line of fallow's own error report, which it prints in place of a
  * report when it can't run at all, a `fallow.toml` holding a value it can't
  * read among the causes: an object with `error: true`, its `message` such as
  * `invalid value: integer 1000000, expected u16 in …/fallow.toml`, and
  * `exit_code: 2` (fallow 3.31.0, every subcommand alike). A TOML syntax error
- * runs to several lines, the first naming the file and the position. `null`
- * for any other payload, a report included.
+ * runs to several lines, the first naming the file and the position. fallow 4
+ * answers what it took from fallow 3 the same way, a `[duplicates]` table in
+ * its config or `fallow dupes` on its command line, naming what to run
+ * instead (4.1.0). `null` for any other payload, a report included.
  */
 function fallowError(j: Record<string, unknown>): string | null {
   if (j['error'] !== true) return null;
@@ -529,19 +553,25 @@ const FINDING_GATES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Each gate that failed fallow's run on something other than a finding:
- * `parse-error`, under `failOnParseError`, on a file it couldn't parse; a
- * coverage gap; a score or a baseline of fallow's own. fallow exits 1 on each
- * while the report counts no finding for it, so the count alone would read as
- * clean. A gate fails the run when its `status` is `fail` and it's
- * `enforced` (fallow 3.59.1's report types); a release that reports no
- * `gate_outcomes` names none.
+ * Each gate that failed fallow's run on something other than the `counted`
+ * findings: `parse-error`, under `failOnParseError`, on a file it couldn't
+ * parse; a coverage gap; a score or a baseline of fallow's own. fallow exits 1
+ * on each while the report counts no finding for it, so the count alone would
+ * read as clean. So would one about findings that fails where the report
+ * counts none, as `health-findings` does in fallow 3 on a stylesheet's, which
+ * its `--css` lists apart. A gate fails the run when its `status` is `fail`
+ * and it's `enforced` (fallow 3.59.1's report types); a release that reports
+ * no `gate_outcomes` names none. fallow 4 exits 2 on one it was asked to judge
+ * and couldn't, a score with no git history to measure it by, and marks it
+ * `skipped` (4.1.0).
  */
-function failedGates(j: Record<string, unknown>, base: PathBase): FailedGate[] {
+function failedGates(j: Record<string, unknown>, base: PathBase, counted: number): FailedGate[] {
   const outcomes = isRecord(j['gate_outcomes']) ? j['gate_outcomes'] : {};
   return Object.entries(outcomes).flatMap(([name, gate]) => {
-    if (FINDING_GATES.has(name) || !isRecord(gate) || gate['status'] !== 'fail' || gate['enforced'] !== true) return [];
-    return [{ name, file: rebasePath(base, str(firstOf(gate['files'])['path'])) }];
+    if (!isRecord(gate) || gate['enforced'] !== true || (FINDING_GATES.has(name) && counted > 0)) return [];
+    const unmeasured = gate['status'] === 'skipped' && j['exit_code'] === 2;
+    if (gate['status'] !== 'fail' && !unmeasured) return [];
+    return [{ name, file: rebasePath(base, str(firstOf(gate['files'])['path'])), ...(unmeasured ? { unmeasured } : {}) }];
   });
 }
 
@@ -585,10 +615,10 @@ export function parseFallowReport(raw: string, base: PathBase): FallowReport {
   // Tolerant of a launcher preamble ahead of the report — see `parseToolJson`.
   const parsed = parseToolJson(raw);
   if (!parsed) return { ok: false, reason: 'fallow did not emit valid JSON' };
-  const j = parsed.value;
-  if (!isRecord(j)) return { ok: false, reason: 'fallow output was not a JSON object' };
-  const later = laterFallow(j);
-  if (later !== null) return { ok: false, reason: later };
+  if (!isRecord(parsed.value)) return { ok: false, reason: 'fallow output was not a JSON object' };
+  const laid = asFallow3(parsed.value);
+  if (!laid.ok) return laid;
+  const j = laid.report;
   const error = fallowError(j);
   if (error !== null) return { ok: false, reason: `fallow could not run: ${error}`, stopped: true };
 
@@ -596,7 +626,7 @@ export function parseFallowReport(raw: string, base: PathBase): FallowReport {
   if (schemaError !== null) return { ok: false, reason: schemaError };
 
   const analysis = analysisOf(j, base);
-  return analysis.ok ? { ...analysis, gates: failedGates(j, base), unread: unreadFiles(j, base) } : analysis;
+  return analysis.ok ? { ...analysis, gates: failedGates(j, base, analysis.issueCount), unread: unreadFiles(j, base) } : analysis;
 }
 
 /**

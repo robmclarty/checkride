@@ -735,12 +735,15 @@ fallow emits once to a file counts as a symbol: an Angular component's
 template in a script file keeps its position, since nothing else tells two in
 one file apart, and so does a Svelte `<snippet:NAME>`, since two in one file
 may share a name. An import across a zone boundary keys on the two files it
-joins, and a package cycle on its packages' roots. A fallow finding the parser
+joins, and a package cycle on its packages' roots. fallow 4 lays its reports
+out anew, under new rule names, and its findings key as fallow 3's did, so one
+baseline holds under both, but for a clone 4 gives another fingerprint. A
+fallow finding the parser
 can't key still counts, so no baseline masks its check: the line beneath the
 check's status says what the keys miss, and `checkride baseline` says so on
 stderr. So does a gate of fallow's own that failed on something other than a
 finding: a file it couldn't parse under `failOnParseError`, a coverage gap
-under `coverage-gaps = "error"`, a score below its floor. Through 0.27 a
+under fallow 3's `coverage-gaps = "error"`, a score below its floor. Through 0.27 a
 duplicate export alias, a namespace escape, a dependency override, an uncaught
 error tag and a constant parameter keyed on their position; a baseline that
 holds one under it still grandfathers it there, until the next capture. A file
@@ -2533,7 +2536,9 @@ parsers.** The subpath is public and semver-bound as well, and exports
 Each `Finding` carries `adapter`; `slot`, the check's, or for `fallow` the one
 its report names (`dead`, `dupes` or `health`); `file`, named from the repo
 root with forward slashes; `line` and `column`, 1-based, when the tool reports
-them; `rule`, `''` when the tool names none; `message`; `severity`, the tool's
+them; `rule`, `''` when the tool names none, and for fallow the report's
+category on 3 (`unused_exports`) and the name its config takes on 4
+(`unused-export`); `message`; `severity`, the tool's
 own level string, verbatim, and for eslint, whose report gives a number, the
 word its formatters print for it, `error` or `warning`; and `gates`, whether the finding can fail the
 check under the argv that ran, or under the adapter's registry args when no

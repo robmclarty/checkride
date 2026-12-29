@@ -120,6 +120,11 @@ function keysOf(b: Baseline): string[] {
   return Object.values(b.slots).flat();
 }
 
+/** The keys fallow's findings in `report` take, sorted. */
+function fallowKeys(report: object): string[] {
+  return [...(fingerprint('fallow', JSON.stringify(report)) ?? [])].toSorted();
+}
+
 describe('checkride.baseline.json', () => {
   let dir: string;
   beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-baseline-contract-')); });
@@ -475,6 +480,36 @@ describe('checkride.baseline.json', () => {
     const biomeArgv = ['biome', 'check', '--reporter=json'];
     expect(fingerprint('biome', biome, biomeArgv, 'web')).toEqual(new Set(['web/src/a.js:lint/suspicious/noDoubleEquals:Using == may be unsafe.']));
     expect(fingerprint('biome', biome, [...biomeArgv, '--error-on-warnings'], 'web')?.size).toBe(2);
+  });
+
+  test("a fallow 4 report keys as fallow 3's of the same code does, so one baseline holds under both", () => {
+    const unused = { path: 'src/a.ts', export_name: 'gone', line: 3, col: 13 };
+    const cycle = { files: ['src/a.ts', 'src/b.ts'], length: 2, line: 1, col: 0 };
+    const instances = [{ file: 'src/a.ts', start_line: 5, end_line: 19 }, { file: 'src/c.ts', start_line: 8, end_line: 22 }];
+    const tangled = { path: 'src/c.ts', name: 'tangled', line: 9, col: 0, cyclomatic: 21, exceeded: 'cyclomatic' };
+    const three = [
+      { kind: 'dead-code', schema_version: 13, summary: { total_issues: 2 }, unused_exports: [unused], circular_dependencies: [cycle] },
+      { kind: 'dupes', schema_version: 10, clone_groups: [{ fingerprint: 'dup:9b1c3e7f', instances }] },
+      { kind: 'health', schema_version: 14, findings: [tangled] },
+    ];
+    const four = [
+      {
+        kind: 'combined',
+        protocol_version: 1,
+        skipped: ['duplication', 'health'],
+        dead_code: { total_findings: 1, findings: [{ rule: 'unused-export', details: unused }] },
+        architecture: { total_findings: 1, findings: [{ rule: 'circular-dependency', details: cycle }] },
+      },
+      // fallow 4 writes the fingerprint out in full; fallow 3 gave its last eight digits.
+      { kind: 'duplication', protocol_version: 1, findings: [{ rule: 'code-duplication', details: { fingerprint: 'dup:5a0d44219b1c3e7f', instances } }] },
+      { kind: 'health', protocol_version: 1, findings: [{ rule: 'high-cyclomatic-complexity', details: tangled }] },
+    ];
+    expect(three.map(fallowKeys)).toEqual([
+      ['dead-code:circular_dependencies:src/a.ts->src/b.ts', 'dead-code:unused_exports:src/a.ts:gone'],
+      ['dupes:dup:9b1c3e7f'],
+      ['health:src/c.ts:tangled'],
+    ]);
+    expect(four.map(fallowKeys)).toEqual(three.map(fallowKeys));
   });
 
   test("fallow's named units key without a position, and a key in their old positional form reads as the new one", () => {

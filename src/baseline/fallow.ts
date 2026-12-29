@@ -5,12 +5,14 @@
  * Fallow fills three slots — `dead` (dead-code), `dupes` (duplication), and
  * `health` (complexity) — and checkride owns the pass/fail *verdict* for all
  * three by parsing fallow's JSON, rather than trusting its process exit code.
- * That is deliberate: fallow 3.5.0's exit code does NOT reliably gate. Verified
+ * That is deliberate: fallow's exit code does NOT reliably gate. Verified
  * against fallow 3.5.0:
  *   - `fallow --format json --fail-on-issues` (combined) exits 0 with issues.
  *   - `fallow dupes --format json` exits 0 no matter how much duplication (its
  *     `--threshold` defaults to `0` = "no limit").
  *   - only `fallow dead-code`/`health` with `--fail-on-issues` exit 1 on findings.
+ * and against fallow 4.1.0, which exits 0 over any finding whose rule is at
+ * `warn`, as most of its rules are until a config sets them.
  * Keying pass/fail off the exit code (as the orchestrator does for every other
  * adapter) therefore let a green ✔ hide real findings. checkride reads the
  * authoritative issue count out of the JSON instead, so every fallow slot gates
@@ -82,9 +84,9 @@ function saying(parts: readonly (string | null)[]): string | null {
   return said.length === 0 ? null : said.join(', and ');
 }
 
-/** The gates of fallow's own that failed, as a reason names them, or `null` when none did. */
+/** The gates of fallow's own that failed, or that it couldn't judge, as a reason names them, or `null` when none did. */
 function gatesFailed({ gates }: ReadReport): string | null {
-  return saying(gates.map(({ name, file }) => `a failed \`${name}\` gate${file ? ` (${file})` : ''}`));
+  return saying(gates.map(({ name, file, unmeasured }) => `${unmeasured ? 'an unmeasured' : 'a failed'} \`${name}\` gate${file ? ` (${file})` : ''}`));
 }
 
 /** The findings of a report its keys don't cover, or `null` when they cover each one it counts, or it counts none. */
@@ -102,8 +104,9 @@ function keysMiss(report: ReadReport): string | null {
  * a namespace escape, a dependency override, an uncaught error tag and a
  * constant parameter.
  */
-function positionalKey({ rule, file, line, column }: KeyedFinding): string {
-  return [`dead-code:${rule}:${file}`, line, column === undefined ? undefined : column - 1].filter((part) => part !== undefined).join(':');
+function positionalKey({ key, file, line, column }: KeyedFinding): string {
+  const [, category = ''] = key.split(':');
+  return [`dead-code:${category}:${file}`, line, column === undefined ? undefined : column - 1].filter((part) => part !== undefined).join(':');
 }
 
 /**

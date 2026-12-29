@@ -140,13 +140,18 @@ describe('fallowVerdict (unreadable report → loud failure, never a silent pass
     expect(v.reason).toBe('unsupported fallow schema_version 4; checkride reads schema_version 7 and later. Upgrade fallow: `pnpm up fallow`.');
   });
 
-  test('fallow 4 is named for what it is, with the pin that works, not as a release to upgrade', () => {
-    // The heads of fallow 4.1.0's reports: a run of `fallow dead-code`, then of `fallow dupes`, which it removed.
-    const report = { kind: 'dead-code', protocol_version: 1, schema_version: 1, version: '4.1.0', total_findings: 0, summary: { total_findings: 0 } };
+  test('what fallow 4 took from fallow 3, a command or a table of its config, is told in its own words, which name what to run instead', () => {
+    // Both verbatim from fallow 4.1.0, but for the folder: `fallow dupes`, and a fallow.toml written for fallow 3.
     const removed = { protocol_version: 1, schema_version: 1, error: true, message: 'error: `fallow dupes` was removed. Use `fallow duplication --format json --quiet`.', exit_code: 2 };
-    const fix = "checkride reads fallow 3's reports. Pin it: `pnpm add -D fallow@3`.";
-    expect(fallowVerdict(JSON.stringify(report), null)).toMatchObject({ ok: false, observed: false, reason: `unsupported fallow 4.1.0; ${fix}` });
-    expect(fallowVerdict(JSON.stringify(removed), null)).toMatchObject({ ok: false, observed: false, reason: `unsupported fallow 4 or later; ${fix}` });
+    const config = { protocol_version: 1, schema_version: 1, error: true, message: 'Failed to parse /repo/fallow.toml: duplicates was removed in v4. Use duplication. Run `fallow migrate v4` to preview, then `fallow migrate v4 --write`.', exit_code: 2 };
+    for (const report of [removed, config]) {
+      expect(fallowVerdict(JSON.stringify(report), null)).toMatchObject({ ok: false, observed: false, stopped: true, reason: `fallow could not run: ${report.message}` });
+    }
+  });
+
+  test('a format later than fallow 4 fails, with the pin that works', () => {
+    const report = { kind: 'dead-code', protocol_version: 2, schema_version: 1, version: '5.0.0', total_findings: 0, findings: [] };
+    expect(fallowVerdict(JSON.stringify(report), null)).toMatchObject({ ok: false, observed: false, reason: expect.stringMatching(/^unsupported fallow 5\.0\.0; .*`pnpm add -D fallow@4`\.$/) });
   });
 
   test("fallow's own error report says why fallow couldn't run, and marks the check as stopped, not as findings (#8)", () => {
@@ -428,6 +433,30 @@ describe("fallowVerdict (a gate of fallow's own fails the check, and a file it c
 // for the bug where a single duplicate fingerprint tripped a size-comparison
 // guard and left the whole slot permanently red after `checkride baseline`.
 // ---------------------------------------------------------------------------
+
+describe('fallowVerdict (a baseline captured under fallow 3 holds under fallow 4)', () => {
+  const three = JSON.parse(fixture('findings-fallow-3.json')) as Record<string, Record<string, unknown>>;
+  const four = JSON.parse(fixture('findings-fallow-4.json')) as Record<string, Record<string, unknown>>;
+
+  test.each([['dead', 26], ['dupes', 1], ['health', 3]])('%s: every finding stays grandfathered, and none is new', (slot, count) => {
+    const entry = capture(JSON.stringify(three[slot]));
+    expect(fallowVerdict(JSON.stringify(four[slot]), null)).toMatchObject({ ok: false, reason: `${count} finding(s)` });
+    expect(fallowVerdict(JSON.stringify(four[slot]), entry)).toMatchObject({ ok: true, baselined: count, newKeys: [], excess: [] });
+  });
+
+  test('an upgrade masks nothing new: one finding more is one new key', () => {
+    const { findings, ...rest } = four['dupes'] ?? {};
+    const more = { rule: 'code-duplication', details: { instances: [], fingerprint: 'dup:00000000deadbeef' } };
+    const raw = JSON.stringify({ ...rest, findings: [...(findings as unknown[]), more] });
+    expect(fallowVerdict(raw, capture(JSON.stringify(three['dupes'])))).toMatchObject({ ok: false, baselined: 1, newKeys: ['dupes:dup:deadbeef'] });
+  });
+
+  test("a gate fallow 4 couldn't judge fails the check, and no baseline masks it", () => {
+    const raw = JSON.stringify({ kind: 'health', protocol_version: 1, findings: [], exit_code: 2, gate_outcomes: { 'health-min-score': { status: 'skipped', enforced: true } } });
+    expect(fallowVerdict(raw, null)).toMatchObject({ ok: false, observed: true, reason: 'an unmeasured `health-min-score` gate' });
+    expect(fallowVerdict(raw, { keys: [] })).toMatchObject({ ok: false, reason: "an unmeasured `health-min-score` gate, so the baseline can't mask the check" });
+  });
+});
 
 describe("fallowVerdict (a target's keys name files from the repo root, D50)", () => {
   test("a baseline of repo-root-relative keys masks the same findings run from the target's root", () => {

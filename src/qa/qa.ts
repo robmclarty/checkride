@@ -27,6 +27,7 @@
 import type { ArtifactFile, SummaryRead } from '../artifacts/index.js';
 import { outLabel, readSummary, runWindowStart } from '../artifacts/index.js';
 import { configuredSlots } from '../config.js';
+import { asFallow3 } from '../findings/index.js';
 import type { SummaryCheck } from '../orchestrator/index.js';
 import { enableCandidates, enableEntry } from '../orchestrator/index.js';
 import type { Suite } from '../suite.js';
@@ -221,8 +222,15 @@ function remedyFor(instance: Instance, suite: Suite): string {
   return `${FALLOW_ONLY}, and ${check.name} ran ${check.adapter}, which writes none: read its raw output, \`${raw}\` in the output directory.`;
 }
 
-/** Fold one artifact's parsed bytes by its slot's extractor, or `null` when they aren't that report. */
-function foldOf(name: string, slot: ArtifactSpec['slot'], value: Record<string, unknown>): QaFold | null {
+/**
+ * Fold one artifact's parsed bytes by its slot's extractor, or `null` when they
+ * aren't that report. The extractors read fallow 3's layout, so a fallow 4
+ * report is laid out as one first.
+ */
+function foldOf(name: string, slot: ArtifactSpec['slot'], parsed: Record<string, unknown>): QaFold | null {
+  const laid = asFallow3(parsed);
+  if (!laid.ok) return null;
+  const value = laid.report;
   switch (slot) {
     case 'mutation': {
       const extract = extractMutation(value);

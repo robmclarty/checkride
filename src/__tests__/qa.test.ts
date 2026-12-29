@@ -17,9 +17,10 @@
  * (the freshness window). Only the clock is injected.
  */
 
-import { mkdir, mkdtemp, rename, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, test } from 'vitest';
 
@@ -591,7 +592,7 @@ describe('the health fold', () => {
     const report = { ...HEALTH, findings: [], large_functions: [{ path: 'src/a.ts', name: 'long', line: 3, line_count: 90 }], large_functions_omitted: 2 };
     expect(extractHealth(report)).toMatchObject({ totalFindings: 0, largeFunctions: 3 });
     const { text } = await run({ ran: ['health'], artifacts: { 'health.json': { json: report } } });
-    expect(text).toContain('0 function(s) over threshold · 3 over unit size');
+    expect(text).toContain('0 finding(s) · 3 function(s) over unit size');
     expect(text).toContain('No function is over the first three. 3 function(s) over the unit size');
     // With none, neither is said.
     const clean = await run({ ran: ['health'], artifacts: { 'health.json': { json: { ...HEALTH, findings: [] } } } });
@@ -601,6 +602,42 @@ describe('the health fold', () => {
 
   test('a report with no health_score folds to null rather than scoring zero', () => {
     expect(extractHealth({ kind: 'dead-code', findings: [] })).toBeNull();
+  });
+
+  test('a finding with no threshold reads as its rule, with the severity fallow gave the rule', async () => {
+    const findings = [
+      { rule: 'untested-export', path: 'src/a.ts', export_name: 'gone', line: 4, effective_severity: 'warn' },
+      { rule: 'css-broken-reference', path: 'src/a.css', value: '--accent', line: 2, effective_severity: 'error' },
+    ];
+    const { text } = await run({ ran: ['health'], artifacts: { 'health.json': { json: { ...HEALTH, findings } } } });
+    expect(text).toContain('2 finding(s), by threshold or rule: css-broken-reference 1, untested-export 1.');
+    expect(text).toContain('| `src/a.ts`:4 | gone | untested-export | warn |');
+    expect(text).toContain('| `src/a.css`:2 | --accent | css-broken-reference | error |');
+  });
+});
+
+/** One planted project's reports from fallow 3.59.1 or 4.1.0, as the artifacts a run of the three checks leaves. */
+async function planted(major: 3 | 4): Promise<Record<string, Artifact>> {
+  const fixture = fileURLToPath(new URL(`fixtures/findings-fallow-${major}.json`, import.meta.url));
+  const reports = JSON.parse(await readFile(fixture, 'utf8')) as Record<string, Json>;
+  return Object.fromEntries(Object.entries(reports).map(([slot, json]) => [`${slot}.json`, { json }]));
+}
+
+describe('fallow 4', () => {
+  const SLOTS = ['dead', 'dupes', 'health'];
+
+  test('its reports read as fallow 3’s of the same project do, but for the formula behind the score', async () => {
+    const foldsOf = async (major: 3 | 4): Promise<QaReport['folds']> => (await run({ ran: SLOTS, artifacts: await planted(major) })).report.folds;
+    const three = await foldsOf(3);
+    expect(three.map((f) => f.slot)).toEqual(SLOTS);
+    expect(await foldsOf(4)).toEqual(three.map((f) => (f.slot === 'health' ? { ...f, extract: { ...f.extract, formulaVersion: 5 } } : f)));
+  });
+
+  test('a report in a layout checkride can’t read is unrecognized, never clean', async () => {
+    const json = { kind: 'dead-code', protocol_version: 2, version: '5.0.0', findings: [], total_findings: 0 };
+    const { report } = await run({ ran: ['dead'], artifacts: { 'dead.json': { json } } });
+    expect(rowFor(report, 'dead').problem).toBe('unrecognized');
+    expect(report.folds).toEqual([]);
   });
 });
 

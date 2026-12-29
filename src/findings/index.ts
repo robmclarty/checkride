@@ -8,6 +8,7 @@
 
 export { contextOf } from './context.js';
 export { placeless } from './key.js';
+export { asFallow3 } from './parsers/fallow-4.js';
 export type { FallowReport } from './parsers/fallow.js';
 export { countedArrays, currentKey, deadLabel, parseFallowReport } from './parsers/fallow.js';
 export { codeSpan } from './read.js';

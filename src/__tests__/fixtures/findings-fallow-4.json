@@ -1,0 +1,1056 @@
+{
+ "dead": {
+  "kind": "combined",
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "4.1.0",
+  "gate_outcomes": {
+   "error-severity-findings": {
+    "status": "fail",
+    "enforced": true,
+    "observed": 13.0,
+    "threshold_label": "error"
+   }
+  },
+  "skipped": [
+   {
+    "analysis": "duplication",
+    "reason": "not-requested"
+   },
+   {
+    "analysis": "health",
+    "reason": "not-requested"
+   }
+  ],
+  "exit_code": 1,
+  "dead_code": {
+   "schema_version": 1,
+   "version": "4.1.0",
+   "total_findings": 24,
+   "entry_points": {
+    "total": 1,
+    "sources": {
+     "manual_entry": 1
+    }
+   },
+   "summary": {
+    "total_findings": 24,
+    "unused_files": 3,
+    "unused_exports": 7,
+    "unused_types": 2,
+    "unused_dependencies": 3,
+    "unused_enum_members": 1,
+    "unused_class_members": 2,
+    "unresolved_imports": 1,
+    "unlisted_dependencies": 1,
+    "duplicate_exports": 1,
+    "duplicate_export_aliases": 2,
+    "stale_suppressions": 1,
+    "by_rule": {
+     "duplicate-export": 1,
+     "duplicate-export-alias": 2,
+     "stale-suppression": 1,
+     "unlisted-dependency": 1,
+     "unresolved-import": 1,
+     "unused-class-member": 2,
+     "unused-dependency": 1,
+     "unused-dev-dependency": 1,
+     "unused-enum-member": 1,
+     "unused-export": 7,
+     "unused-file": 3,
+     "unused-optional-dependency": 1,
+     "unused-type": 2
+    }
+   },
+   "findings": [
+    {
+     "rule": "unused-file",
+     "finding_id": "dc1:unused-file:b78e7e42abd36072",
+     "severity": "warn",
+     "location": {
+      "path": "src/dupexp1.ts"
+     },
+     "details": {
+      "path": "src/dupexp1.ts",
+      "effective_severity": "warn"
+     }
+    },
+    {
+     "rule": "unused-file",
+     "finding_id": "dc1:unused-file:da2ed44fa29f5427",
+     "severity": "warn",
+     "location": {
+      "path": "src/dupexp2.ts"
+     },
+     "details": {
+      "path": "src/dupexp2.ts",
+      "effective_severity": "warn"
+     }
+    },
+    {
+     "rule": "unused-file",
+     "finding_id": "dc1:unused-file:9fd2d414a2a9e611",
+     "severity": "warn",
+     "location": {
+      "path": "src/orphan.ts"
+     },
+     "details": {
+      "path": "src/orphan.ts",
+      "effective_severity": "warn"
+     }
+    },
+    {
+     "rule": "unused-export",
+     "finding_id": "dc1:unused-export:eb7ef414b5cb62f4",
+     "severity": "error",
+     "location": {
+      "path": "src/a.ts",
+      "line": 2,
+      "col": 13
+     },
+     "details": {
+      "path": "src/a.ts",
+      "export_name": "unusedConst",
+      "is_type_only": false,
+      "line": 2,
+      "col": 13,
+      "span_start": 33,
+      "is_re_export": false,
+      "effective_severity": "error"
+     }
+    },
+    {
+     "rule": "unused-export",
+     "finding_id": "dc1:unused-export:df343343fbdc4001",
+     "severity": "error",
+     "location": {
+      "path": "src/a.ts",
+      "line": 5,
+      "col": 16
+     },
+     "details": {
+      "path": "src/a.ts",
+      "export_name": "unusedFn",
+      "is_type_only": false,
+      "line": 5,
+      "col": 16,
+      "span_start": 149,
+      "is_re_export": false,
+      "effective_severity": "error"
+     }
+    },
+    {
+     "rule": "unused-export",
+     "finding_id": "dc1:unused-export:577ccb9b2c026ddb",
+     "severity": "error",
+     "location": {
+      "path": "src/a.ts",
+      "line": 6,
+      "col": 9
+     },
+     "details": {
+      "path": "src/a.ts",
+      "export_name": "aliasOfA",
+      "is_type_only": false,
+      "line": 6,
+      "col": 9,
+      "span_start": 191,
+      "is_re_export": false,
+      "effective_severity": "error"
+     }
+    },
+    {
+     "rule": "unused-export",
+     "finding_id": "dc1:unused-export:5c7166804dc291e3",
+     "severity": "error",
+     "location": {
+      "path": "src/complex.ts",
+      "line": 53,
+      "col": 13
+     },
+     "details": {
+      "path": "src/complex.ts",
+      "export_name": "arrow",
+      "is_type_only": false,
+      "line": 53,
+      "col": 13,
+      "span_start": 3572,
+      "is_re_export": false,
+      "effective_severity": "error"
+     }
+    },
+    {
+     "rule": "unused-export",
+     "finding_id": "dc1:unused-export:2a911978c4569e8c",
+     "severity": "error",
+     "location": {
+      "path": "src/dup1.ts",
+      "line": 2,
+      "col": 16
+     },
+     "details": {
+      "path": "src/dup1.ts",
+      "export_name": "total",
+      "is_type_only": false,
+      "line": 2,
+      "col": 16,
+      "span_start": 50,
+      "is_re_export": false,
+      "effective_severity": "error"
+     }
+    },
+    {
+     "rule": "unused-export",
+     "finding_id": "dc1:unused-export:f1fa72dc1a0da995",
+     "severity": "error",
+     "location": {
+      "path": "src/dup2.ts",
+      "line": 3,
+      "col": 16
+     },
+     "details": {
+      "path": "src/dup2.ts",
+      "export_name": "total",
+      "is_type_only": false,
+      "line": 3,
+      "col": 16,
+      "span_start": 57,
+      "is_re_export": false,
+      "effective_severity": "error"
+     }
+    },
+    {
+     "rule": "unused-export",
+     "finding_id": "dc1:unused-export:399637a9c595bd51",
+     "severity": "error",
+     "location": {
+      "path": "src/lib/helper.ts",
+      "line": 5,
+      "col": 0
+     },
+     "details": {
+      "path": "src/lib/helper.ts",
+      "export_name": "default",
+      "is_type_only": false,
+      "line": 5,
+      "col": 0,
+      "span_start": 140,
+      "is_re_export": false,
+      "effective_severity": "error"
+     }
+    },
+    {
+     "rule": "unused-type",
+     "finding_id": "dc1:unused-type:8e7621ba0b0637f7",
+     "severity": "error",
+     "location": {
+      "path": "src/a.ts",
+      "line": 3,
+      "col": 12
+     },
+     "details": {
+      "path": "src/a.ts",
+      "export_name": "UnusedType",
+      "is_type_only": true,
+      "line": 3,
+      "col": 12,
+      "span_start": 62,
+      "is_re_export": false,
+      "effective_severity": "error"
+     }
+    },
+    {
+     "rule": "unused-type",
+     "finding_id": "dc1:unused-type:3a74a2b87cfd46c5",
+     "severity": "error",
+     "location": {
+      "path": "src/a.ts",
+      "line": 4,
+      "col": 17
+     },
+     "details": {
+      "path": "src/a.ts",
+      "export_name": "UnusedIface",
+      "is_type_only": true,
+      "line": 4,
+      "col": 17,
+      "span_start": 107,
+      "is_re_export": false,
+      "effective_severity": "error"
+     }
+    },
+    {
+     "rule": "unused-dependency",
+     "finding_id": "dc1:unused-dependency:555cb7b0d3c45f44",
+     "severity": "error",
+     "location": {
+      "path": "package.json",
+      "line": 3
+     },
+     "details": {
+      "package_name": "left-pad",
+      "location": "dependencies",
+      "path": "package.json",
+      "line": 3,
+      "effective_severity": "error",
+      "reachability_caveats": [
+       "incomplete-peer-dependencies"
+      ]
+     }
+    },
+    {
+     "rule": "unused-dev-dependency",
+     "finding_id": "dc1:unused-dev-dependency:c188157ac18f6079",
+     "severity": "warn",
+     "location": {
+      "path": "package.json",
+      "line": 3
+     },
+     "details": {
+      "package_name": "unused-dev",
+      "location": "devDependencies",
+      "path": "package.json",
+      "line": 3,
+      "effective_severity": "warn",
+      "reachability_caveats": [
+       "incomplete-peer-dependencies"
+      ]
+     }
+    },
+    {
+     "rule": "unused-optional-dependency",
+     "finding_id": "dc1:unused-optional-dependency:5950817788b23bee",
+     "severity": "warn",
+     "location": {
+      "path": "package.json",
+      "line": 3
+     },
+     "details": {
+      "package_name": "unused-opt",
+      "location": "optionalDependencies",
+      "path": "package.json",
+      "line": 3,
+      "effective_severity": "warn",
+      "reachability_caveats": [
+       "incomplete-peer-dependencies"
+      ]
+     }
+    },
+    {
+     "rule": "unused-enum-member",
+     "finding_id": "dc1:unused-enum-member:4922957180d8f424",
+     "severity": "warn",
+     "location": {
+      "path": "src/a.ts",
+      "line": 7,
+      "col": 25
+     },
+     "details": {
+      "path": "src/a.ts",
+      "parent_name": "Color",
+      "member_name": "Green",
+      "kind": "enum_member",
+      "line": 7,
+      "col": 25,
+      "effective_severity": "warn"
+     }
+    },
+    {
+     "rule": "unused-class-member",
+     "finding_id": "dc1:unused-class-member:45165923aec6a8f3",
+     "severity": "warn",
+     "location": {
+      "path": "src/shape.ts",
+      "line": 3,
+      "col": 2
+     },
+     "details": {
+      "path": "src/shape.ts",
+      "parent_name": "Shape",
+      "member_name": "unusedMethod",
+      "kind": "class_method",
+      "line": 3,
+      "col": 2,
+      "effective_severity": "warn"
+     }
+    },
+    {
+     "rule": "unused-class-member",
+     "finding_id": "dc1:unused-class-member:8665918994d31f3f",
+     "severity": "warn",
+     "location": {
+      "path": "src/shape.ts",
+      "line": 4,
+      "col": 2
+     },
+     "details": {
+      "path": "src/shape.ts",
+      "parent_name": "Shape",
+      "member_name": "unusedProp",
+      "kind": "class_property",
+      "line": 4,
+      "col": 2,
+      "effective_severity": "warn"
+     }
+    },
+    {
+     "rule": "unresolved-import",
+     "finding_id": "dc1:unresolved-import:643ee3a4f063da97",
+     "severity": "warn",
+     "location": {
+      "path": "src/index.ts",
+      "line": 5,
+      "col": 9
+     },
+     "details": {
+      "path": "src/index.ts",
+      "specifier": "./gone.js",
+      "line": 5,
+      "col": 9,
+      "specifier_col": 21,
+      "effective_severity": "warn"
+     }
+    },
+    {
+     "rule": "unlisted-dependency",
+     "finding_id": "dc1:unlisted-dependency:2d225c08437d6b1d",
+     "severity": "error",
+     "location": {
+      "path": "src/index.ts",
+      "line": 4,
+      "col": 7
+     },
+     "details": {
+      "package_name": "not-listed",
+      "imported_from": [
+       {
+        "path": "src/index.ts",
+        "line": 4,
+        "col": 7
+       }
+      ],
+      "effective_severity": "error"
+     }
+    },
+    {
+     "rule": "duplicate-export",
+     "finding_id": "dc1:duplicate-export:88deed39cb1f0aa8",
+     "severity": "warn",
+     "location": {
+      "path": "src/dup1.ts",
+      "line": 2,
+      "col": 16
+     },
+     "details": {
+      "export_name": "total",
+      "locations": [
+       {
+        "path": "src/dup1.ts",
+        "line": 2,
+        "col": 16
+       },
+       {
+        "path": "src/dup2.ts",
+        "line": 3,
+        "col": 16
+       }
+      ],
+      "effective_severity": "warn"
+     }
+    },
+    {
+     "rule": "duplicate-export-alias",
+     "finding_id": "dc1:duplicate-export-alias:cbdecfd9121198b0",
+     "severity": "warn",
+     "location": {
+      "path": "src/a.ts",
+      "line": 1,
+      "col": 13
+     },
+     "details": {
+      "path": "src/a.ts",
+      "local_name": "a",
+      "export_names": [
+       "a",
+       "aliasOfA"
+      ],
+      "line": 1,
+      "col": 13,
+      "locations": [
+       {
+        "export_name": "a",
+        "line": 1,
+        "col": 13
+       },
+       {
+        "export_name": "aliasOfA",
+        "line": 6,
+        "col": 9
+       }
+      ],
+      "effective_severity": "warn"
+     }
+    },
+    {
+     "rule": "duplicate-export-alias",
+     "finding_id": "dc1:duplicate-export-alias:f8087e607807845c",
+     "severity": "warn",
+     "location": {
+      "path": "src/lib/helper.ts",
+      "line": 4,
+      "col": 13
+     },
+     "details": {
+      "path": "src/lib/helper.ts",
+      "local_name": "helper",
+      "export_names": [
+       "helper",
+       "default"
+      ],
+      "line": 4,
+      "col": 13,
+      "locations": [
+       {
+        "export_name": "helper",
+        "line": 4,
+        "col": 13
+       },
+       {
+        "export_name": "default",
+        "line": 5,
+        "col": 0
+       }
+      ],
+      "effective_severity": "warn"
+     }
+    },
+    {
+     "rule": "stale-suppression",
+     "finding_id": "dc1:stale-suppression:a9106910b29a1240",
+     "severity": "warn",
+     "location": {
+      "path": "src/lib/helper.ts",
+      "line": 3,
+      "col": 0
+     },
+     "details": {
+      "path": "src/lib/helper.ts",
+      "line": 3,
+      "col": 0,
+      "origin": {
+       "type": "comment",
+       "finding_kind": "unused-export",
+       "is_file_level": false
+      },
+      "next_line_kinds": [
+       "duplicate-export-alias"
+      ],
+      "effective_severity": "warn"
+     }
+    }
+   ]
+  },
+  "architecture": {
+   "schema_version": 1,
+   "total_findings": 2,
+   "summary": {
+    "circular_dependencies": 1,
+    "boundary_violations": 1,
+    "total_findings": 2,
+    "by_rule": {
+     "boundary-violation": 1,
+     "circular-dependency": 1
+    }
+   },
+   "findings": [
+    {
+     "rule": "circular-dependency",
+     "finding_id": "dc1:circular-dependency:b50ee29936d8443e",
+     "severity": "error",
+     "location": {
+      "path": "src/cycle1.ts",
+      "line": 1,
+      "col": 9
+     },
+     "details": {
+      "files": [
+       "src/cycle1.ts",
+       "src/cycle2.ts"
+      ],
+      "length": 2,
+      "line": 1,
+      "col": 9,
+      "edges": [
+       {
+        "path": "src/cycle1.ts",
+        "line": 1,
+        "col": 9
+       },
+       {
+        "path": "src/cycle2.ts",
+        "line": 1,
+        "col": 9
+       }
+      ],
+      "effective_severity": "error"
+     }
+    },
+    {
+     "rule": "boundary-violation",
+     "finding_id": "dc1:boundary-violation:0cb0fb95cbcdd944",
+     "severity": "error",
+     "location": {
+      "path": "src/lib/helper.ts",
+      "line": 1,
+      "col": 9
+     },
+     "details": {
+      "from_path": "src/lib/helper.ts",
+      "to_path": "src/a.ts",
+      "from_zone": "lib",
+      "to_zone": "app",
+      "import_specifier": "src/a.ts",
+      "line": 1,
+      "col": 9,
+      "effective_severity": "error"
+     }
+    }
+   ]
+  },
+  "summary": {
+   "by_rule": {
+    "boundary-violation": 1,
+    "circular-dependency": 1,
+    "duplicate-export": 1,
+    "duplicate-export-alias": 2,
+    "stale-suppression": 1,
+    "unlisted-dependency": 1,
+    "unresolved-import": 1,
+    "unused-class-member": 2,
+    "unused-dependency": 1,
+    "unused-dev-dependency": 1,
+    "unused-enum-member": 1,
+    "unused-export": 7,
+    "unused-file": 3,
+    "unused-optional-dependency": 1,
+    "unused-type": 2
+   },
+   "total_findings": 26
+  }
+ },
+ "dupes": {
+  "kind": "duplication",
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "4.1.0",
+  "near_clone_groups": [],
+  "clone_families": [
+   {
+    "files": [
+     "src/dup1.ts",
+     "src/dup2.ts"
+    ],
+    "groups": [
+     {
+      "instances": [
+       {
+        "file": "src/dup1.ts",
+        "start_line": 1,
+        "end_line": 14,
+        "start_col": 0,
+        "end_col": 29
+       },
+       {
+        "file": "src/dup2.ts",
+        "start_line": 2,
+        "end_line": 15,
+        "start_col": 0,
+        "end_col": 29
+       }
+      ],
+      "token_count": 100,
+      "line_count": 14,
+      "location": "source",
+      "fingerprint": "dup:3787e5892e00e874",
+      "spread": 0,
+      "effective_severity": "warn"
+     }
+    ],
+    "total_duplicated_lines": 14,
+    "total_duplicated_tokens": 100,
+    "suggestions": [
+     {
+      "kind": "ExtractFunction",
+      "description": "Extract shared function (14 lines) from dup1.ts, dup2.ts",
+      "estimated_savings": 14
+     }
+    ]
+   }
+  ],
+  "stats": {
+   "total_files": 4,
+   "files_with_clones": 2,
+   "total_lines": 93,
+   "duplicated_lines": 28,
+   "total_tokens": 2147,
+   "duplicated_tokens": 100,
+   "clone_groups": 1,
+   "clone_families": 1,
+   "clone_instances": 2,
+   "duplication_percentage": 30.107526881720432
+  },
+  "gate_outcomes": {
+   "duplication-findings": {
+    "status": "pass",
+    "enforced": true,
+    "observed": 0.0,
+    "threshold": 0.0,
+    "threshold_label": "error"
+   }
+  },
+  "exit_code": 0,
+  "findings": [
+   {
+    "rule": "code-duplication",
+    "finding_id": "dup:3787e5892e00e874",
+    "severity": "warn",
+    "location": {
+     "path": "src/dup1.ts",
+     "line": 1,
+     "col": 0
+    },
+    "details": {
+     "instances": [
+      {
+       "file": "src/dup1.ts",
+       "start_line": 1,
+       "end_line": 14,
+       "start_col": 0,
+       "end_col": 29
+      },
+      {
+       "file": "src/dup2.ts",
+       "start_line": 2,
+       "end_line": 15,
+       "start_col": 0,
+       "end_col": 29
+      }
+     ],
+     "token_count": 100,
+     "line_count": 14,
+     "location": "source",
+     "fingerprint": "dup:3787e5892e00e874",
+     "spread": 0,
+     "effective_severity": "warn"
+    }
+   }
+  ],
+  "summary": {
+   "by_rule": {
+    "code-duplication": 1
+   },
+   "total_findings": 1
+  }
+ },
+ "health": {
+  "kind": "health",
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "4.1.0",
+  "summary": {
+   "files_analyzed": 12,
+   "functions_analyzed": 10,
+   "functions_above_threshold": 3,
+   "max_cyclomatic_threshold": 20,
+   "max_cognitive_threshold": 15,
+   "max_crap_threshold": 30.0,
+   "max_unit_size_threshold": 60,
+   "files_scored": 7,
+   "average_maintainability": 76.5,
+   "coverage_model": "static_estimated",
+   "coverage_source_consistency": "uniform",
+   "severity_critical_count": 3,
+   "by_rule": {
+    "high-cognitive-complexity": 3,
+    "high-crap-score": 3,
+    "high-cyclomatic-complexity": 3
+   },
+   "total_findings": 9
+  },
+  "health_score": {
+   "formula_version": 5,
+   "score": 0.0,
+   "grade": "F",
+   "penalties": {
+    "dead_files": 5.0,
+    "dead_exports": 9.0,
+    "complexity": 20.0,
+    "p90_complexity": 0.0,
+    "maintainability": 15.0,
+    "hotspots": 0.0,
+    "unused_deps": 25.0,
+    "circular_deps": 25.0,
+    "unit_size": 0.0,
+    "coupling": 0.0,
+    "duplication": 10.0
+   }
+  },
+  "hotspot_summary": {
+   "since": "12 months",
+   "min_commits": 3,
+   "files_analyzed": 0,
+   "files_excluded": 7,
+   "shallow_clone": false,
+   "clock": {
+    "source": "head_commit",
+    "epoch_secs": 1798584532,
+    "reproducible": true
+   }
+  },
+  "gate_outcomes": {
+   "health-findings": {
+    "status": "pass",
+    "enforced": true,
+    "observed": 0.0,
+    "threshold_label": "error"
+   }
+  },
+  "exit_code": 0,
+  "findings": [
+   {
+    "rule": "high-cyclomatic-complexity",
+    "finding_id": "f1:high-cyclomatic-complexity:b0dc2601ff338ab6",
+    "severity": "warn",
+    "location": {
+     "path": "src/complex.ts",
+     "line": 1,
+     "col": 7
+    },
+    "details": {
+     "path": "src/complex.ts",
+     "name": "big",
+     "line": 1,
+     "col": 7,
+     "cyclomatic": 89,
+     "cognitive": 110,
+     "line_count": 26,
+     "param_count": 4,
+     "exceeded": "cyclomatic",
+     "severity": "critical",
+     "effective_severity": "warn",
+     "crap": 8010.0,
+     "coverage_tier": "none",
+     "coverage_source": "estimated"
+    }
+   },
+   {
+    "rule": "high-cognitive-complexity",
+    "finding_id": "f1:high-cognitive-complexity:aa2ce23667ccd358",
+    "severity": "warn",
+    "location": {
+     "path": "src/complex.ts",
+     "line": 1,
+     "col": 7
+    },
+    "details": {
+     "path": "src/complex.ts",
+     "name": "big",
+     "line": 1,
+     "col": 7,
+     "cyclomatic": 89,
+     "cognitive": 110,
+     "line_count": 26,
+     "param_count": 4,
+     "exceeded": "cognitive",
+     "severity": "critical",
+     "effective_severity": "warn",
+     "crap": 8010.0,
+     "coverage_tier": "none",
+     "coverage_source": "estimated"
+    }
+   },
+   {
+    "rule": "high-crap-score",
+    "finding_id": "f1:high-crap-score:5a004f74be99b544",
+    "severity": "warn",
+    "location": {
+     "path": "src/complex.ts",
+     "line": 1,
+     "col": 7
+    },
+    "details": {
+     "path": "src/complex.ts",
+     "name": "big",
+     "line": 1,
+     "col": 7,
+     "cyclomatic": 89,
+     "cognitive": 110,
+     "line_count": 26,
+     "param_count": 4,
+     "exceeded": "crap",
+     "severity": "critical",
+     "effective_severity": "warn",
+     "crap": 8010.0,
+     "coverage_tier": "none",
+     "coverage_source": "estimated"
+    }
+   },
+   {
+    "rule": "high-cyclomatic-complexity",
+    "finding_id": "f1:high-cyclomatic-complexity:7d02bf05a76b0616",
+    "severity": "warn",
+    "location": {
+     "path": "src/complex.ts",
+     "line": 27,
+     "col": 7
+    },
+    "details": {
+     "path": "src/complex.ts",
+     "name": "big2",
+     "line": 27,
+     "col": 7,
+     "cyclomatic": 89,
+     "cognitive": 110,
+     "line_count": 26,
+     "param_count": 4,
+     "exceeded": "cyclomatic",
+     "severity": "critical",
+     "effective_severity": "warn",
+     "crap": 8010.0,
+     "coverage_tier": "none",
+     "coverage_source": "estimated"
+    }
+   },
+   {
+    "rule": "high-cognitive-complexity",
+    "finding_id": "f1:high-cognitive-complexity:2997d7608cb08bbc",
+    "severity": "warn",
+    "location": {
+     "path": "src/complex.ts",
+     "line": 27,
+     "col": 7
+    },
+    "details": {
+     "path": "src/complex.ts",
+     "name": "big2",
+     "line": 27,
+     "col": 7,
+     "cyclomatic": 89,
+     "cognitive": 110,
+     "line_count": 26,
+     "param_count": 4,
+     "exceeded": "cognitive",
+     "severity": "critical",
+     "effective_severity": "warn",
+     "crap": 8010.0,
+     "coverage_tier": "none",
+     "coverage_source": "estimated"
+    }
+   },
+   {
+    "rule": "high-crap-score",
+    "finding_id": "f1:high-crap-score:78bd71c9a4ce3670",
+    "severity": "warn",
+    "location": {
+     "path": "src/complex.ts",
+     "line": 27,
+     "col": 7
+    },
+    "details": {
+     "path": "src/complex.ts",
+     "name": "big2",
+     "line": 27,
+     "col": 7,
+     "cyclomatic": 89,
+     "cognitive": 110,
+     "line_count": 26,
+     "param_count": 4,
+     "exceeded": "crap",
+     "severity": "critical",
+     "effective_severity": "warn",
+     "crap": 8010.0,
+     "coverage_tier": "none",
+     "coverage_source": "estimated"
+    }
+   },
+   {
+    "rule": "high-cyclomatic-complexity",
+    "finding_id": "f1:high-cyclomatic-complexity:afb75bbf8d74e99c",
+    "severity": "warn",
+    "location": {
+     "path": "src/complex.ts",
+     "line": 53,
+     "col": 29
+    },
+    "details": {
+     "path": "src/complex.ts",
+     "name": "arrow",
+     "line": 53,
+     "col": 29,
+     "cyclomatic": 26,
+     "cognitive": 25,
+     "line_count": 1,
+     "param_count": 1,
+     "exceeded": "cyclomatic",
+     "severity": "critical",
+     "effective_severity": "warn",
+     "crap": 702.0,
+     "coverage_tier": "none",
+     "coverage_source": "estimated"
+    }
+   },
+   {
+    "rule": "high-cognitive-complexity",
+    "finding_id": "f1:high-cognitive-complexity:ec8383bfbd7f819a",
+    "severity": "warn",
+    "location": {
+     "path": "src/complex.ts",
+     "line": 53,
+     "col": 29
+    },
+    "details": {
+     "path": "src/complex.ts",
+     "name": "arrow",
+     "line": 53,
+     "col": 29,
+     "cyclomatic": 26,
+     "cognitive": 25,
+     "line_count": 1,
+     "param_count": 1,
+     "exceeded": "cognitive",
+     "severity": "critical",
+     "effective_severity": "warn",
+     "crap": 702.0,
+     "coverage_tier": "none",
+     "coverage_source": "estimated"
+    }
+   },
+   {
+    "rule": "high-crap-score",
+    "finding_id": "f1:high-crap-score:404a0fc45b64f38e",
+    "severity": "warn",
+    "location": {
+     "path": "src/complex.ts",
+     "line": 53,
+     "col": 29
+    },
+    "details": {
+     "path": "src/complex.ts",
+     "name": "arrow",
+     "line": 53,
+     "col": 29,
+     "cyclomatic": 26,
+     "cognitive": 25,
+     "line_count": 1,
+     "param_count": 1,
+     "exceeded": "crap",
+     "severity": "critical",
+     "effective_severity": "warn",
+     "crap": 702.0,
+     "coverage_tier": "none",
+     "coverage_source": "estimated"
+    }
+   }
+  ]
+ }
+}

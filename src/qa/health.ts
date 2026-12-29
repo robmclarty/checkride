@@ -8,12 +8,14 @@
  * the zeroes counted rather than listed, turns "the score is B" into "hotspots
  * cost 10 points and unit size cost 8.5" — which names what to fix.
  *
- * Per-function findings are the other half. fallow gates on three thresholds
- * (cyclomatic, cognitive, CRAP) and each finding says in `exceeded` which it
- * breached, so the findings group by that rather than collapsing into an
- * undifferentiated count: a function over the cyclomatic threshold and one over
- * CRAP want different fixes. A function over the unit size costs the score and
- * fails nothing, and fallow lists it apart, so it's a count of its own.
+ * The findings are the other half, nearly all of them functions. fallow gates
+ * on three thresholds (cyclomatic, cognitive, CRAP) and each finding says in
+ * `exceeded` which it breached, so the findings group by that rather than
+ * collapsing into an undifferentiated count: a function over the cyclomatic
+ * threshold and one over CRAP want different fixes. A finding with no
+ * threshold, a stylesheet's or an untested file's, groups by its rule. A
+ * function over the unit size costs the score and fails nothing, and fallow
+ * lists it apart, so it's a count of its own.
  *
  * Hotspots (complex *and* frequently changed) are ranked by fallow's own score
  * and capped — they are the input to the fragility judgment the skill makes,
@@ -32,12 +34,12 @@ const TOP_HOTSPOTS = 6;
 /** One named penalty subtracted from a perfect 100. */
 export type Penalty = { name: string; points: number };
 
-/** One function over one of fallow's four thresholds. */
+/** One function over one of fallow's thresholds, or another rule's finding. */
 export type HealthFinding = {
   path: string;
   name: string;
   line: number | null;
-  /** Which threshold it breached: `cyclomatic`, `cognitive`, `crap`, `unit_size`. */
+  /** Which threshold it breached, `cyclomatic`, `cognitive` or `crap` say, or its rule where it has none. */
   exceeded: string;
   severity: string;
   cyclomatic: number | null;
@@ -79,7 +81,7 @@ export type HealthExtract = {
   largeFunctions: number;
   findings: HealthFinding[];
   omittedFindings: number;
-  /** Findings per breached threshold, worst first — covers the omitted ones too. */
+  /** Findings per breached threshold or rule, worst first — covers the omitted ones too. */
   byThreshold: { exceeded: string; count: number }[];
   totalHotspots: number;
   hotspots: Hotspot[];
@@ -107,20 +109,25 @@ function readThresholds(summary: Record<string, unknown>): Thresholds {
   };
 }
 
+/** The first of `fields` that holds a string on a finding, or `null`. */
+function firstString(finding: Record<string, unknown>, fields: readonly string[]): string | null {
+  return fields.map((field) => asStringOrNull(finding[field])).find((value) => value !== null) ?? null;
+}
+
 function readFinding(finding: Record<string, unknown>): HealthFinding {
   return {
     path: asStringOrNull(finding['path']) ?? '?',
-    name: asStringOrNull(finding['name']) ?? '?',
+    name: firstString(finding, ['name', 'value', 'export_name']) ?? '?',
     line: num(finding['line']),
-    exceeded: asStringOrNull(finding['exceeded']) ?? 'unknown',
-    severity: asStringOrNull(finding['severity']) ?? 'unknown',
+    exceeded: firstString(finding, ['exceeded', 'rule']) ?? 'unknown',
+    severity: firstString(finding, ['severity', 'effective_severity']) ?? 'unknown',
     cyclomatic: num(finding['cyclomatic']),
     cognitive: num(finding['cognitive']),
     lineCount: num(finding['line_count']),
   };
 }
 
-/** Every finding grouped by the threshold it breached, worst-populated first. */
+/** Every finding grouped by the threshold it breached or its rule, worst-populated first. */
 function groupByThreshold(findings: readonly HealthFinding[]): { exceeded: string; count: number }[] {
   const counts = new Map<string, number>();
   for (const finding of findings) counts.set(finding.exceeded, (counts.get(finding.exceeded) ?? 0) + 1);

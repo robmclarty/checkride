@@ -492,8 +492,8 @@ describe('the fallow parser', () => {
   });
 
   test("a report names each gate of fallow's own that failed the run, and each file it couldn't read whole", () => {
-    // Verbatim from fallow 3.55.0 under `failOnParseError`, over one file that doesn't parse, and with a coverage gate that isn't enforced.
-    const report = parseFallowReport(deadCode(0, {}, {
+    // Verbatim from fallow 3.55.0 under `failOnParseError`, over one unused file and one that doesn't parse, and with a coverage gate that isn't enforced.
+    const report = parseFallowReport(deadCode(1, { unused_files: [{ path: 'src/a.ts' }] }, {
       gate_outcomes: {
         'error-severity-findings': { status: 'fail', enforced: true, observed: 1, threshold_label: 'error' },
         'parse-error': { status: 'fail', enforced: true, observed: 1, files: [{ path: 'src/b.ts', error_count: 1, panicked: true }] },
@@ -508,6 +508,15 @@ describe('the fallow parser', () => {
     }), WEB);
     expect(report).toMatchObject({ gates: [{ name: 'parse-error', file: 'apps/web/src/b.ts' }], unread: ['apps/web/src/b.ts'] });
     expect(parseFallowReport(read('baseline-fallow-health.json'), WEB)).toMatchObject({ gates: [], unread: [] });
+  });
+
+  test("a gate about findings that fails while the report counts none is named too, since the count alone would pass", () => {
+    // fallow 3.59.1's `fallow health --css` over a stylesheet with two findings at `error`, which it lists in `styling_findings`.
+    const report = parseFallowReport(JSON.stringify({
+      schema_version: 14, kind: 'health', findings: [], styling_findings: [{ code: 'css-dead-surface' }, { code: 'css-selector-complexity' }],
+      gate_outcomes: { 'health-findings': { status: 'fail', enforced: true, observed: 2, threshold_label: 'error' } },
+    }), WEB);
+    expect(report).toMatchObject({ issueCount: 0, gates: [{ name: 'health-findings' }] });
   });
 
   test('a package cycle keys on its package roots, and the package baselines fallow lists are no finding (#23)', () => {

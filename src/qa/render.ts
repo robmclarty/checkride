@@ -101,14 +101,13 @@ function dupesHeadline(extract: DupesExtract): string {
   return `${pct(extract.duplicationPercentage)} duplicated · ${extract.cloneGroups} clone group(s)`;
 }
 
-/** The unit-size breaches, for the headline, or `''` when there are none. */
+/** The functions over the unit size, for the headline, or `''` when there are none. */
 function overUnitSize(extract: HealthExtract): string {
-  return extract.largeFunctions === 0 ? '' : ` · ${extract.largeFunctions} over unit size`;
+  return extract.largeFunctions === 0 ? '' : ` · ${extract.largeFunctions} function(s) over unit size`;
 }
 
 function healthHeadline(extract: HealthExtract): string {
-  const over = extract.totalFindings;
-  return `${extract.score === null ? '—' : extract.score.toFixed(1)}/${extract.grade} · ${over} function(s) over threshold${overUnitSize(extract)}`;
+  return `${extract.score === null ? '—' : extract.score.toFixed(1)}/${extract.grade} · ${extract.totalFindings} finding(s)${overUnitSize(extract)}`;
 }
 
 /** A fold's one-line headline, by the report it folded. */
@@ -315,8 +314,8 @@ function healthFindings(h: HealthExtract): string {
   const grouped = h.byThreshold.map((g) => `${g.exceeded} ${g.count}`).join(', ');
   const omitted = h.omittedFindings > 0 ? `\n\n${h.omittedFindings} more finding(s) not shown.` : '';
   return (
-    `${thresholds} ${h.totalFindings} function(s) over — by threshold: ${grouped}.${size}\n\n` +
-    `${table(['function', 'name', 'exceeded', 'severity', 'cyc', 'cog', 'lines'], h.findings.map(healthFindingRow))}${omitted}`
+    `${thresholds} ${h.totalFindings} finding(s), by threshold or rule: ${grouped}.${size}\n\n` +
+    `${table(['where', 'name', 'exceeded', 'severity', 'cyc', 'cog', 'lines'], h.findings.map(healthFindingRow))}${omitted}`
   );
 }
 
