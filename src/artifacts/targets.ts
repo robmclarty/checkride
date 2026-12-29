@@ -13,8 +13,10 @@
  */
 
 import { lstat, rmdir, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
+import type { Root } from '../contain.js';
+import { locatedAsync, repoRoot } from '../contain.js';
 import type { JsonRecord } from './json.js';
 import { asRecordArray, asStringOrNull } from './json.js';
 import { isInside } from './out.js';
@@ -31,9 +33,9 @@ const TARGET_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 /** A target a previous summary listed: its name, its root when it gave one, and the files its checks wrote. */
 type Listed = { name: string; root: string | null; files: readonly string[] };
 
-/** True for a name that stays inside the directory it's joined onto: one entry, not `.` or `..`. */
-function isEntryName(name: string): boolean {
-  return name !== '' && name !== '.' && name !== '..' && !name.includes('/') && !name.includes('\\');
+/** True for a path that, as written, stays inside the directory it's joined onto: each segment names an entry, never `.` or `..`. */
+function staysInside(path: string): boolean {
+  return !path.includes('\\') && path.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..');
 }
 
 /**
@@ -49,7 +51,7 @@ function checkFiles(check: JsonRecord, target: string): string[] {
     ...(slot === null ? [] : [`${slot}.stdout.txt`, `${slot}.stderr.txt`, `${slot}.json`]),
     ...(output?.startsWith(prefix) ? [output.slice(prefix.length)] : []),
   ];
-  return names.filter(isEntryName);
+  return names.filter(staysInside);
 }
 
 /** The targets the previous summary lists, or none without a readable checkride summary. */
@@ -72,7 +74,7 @@ function listedTargets(read: SummaryRead): Listed[] {
  */
 async function prunable(dir: string, repo: string, root: string | null): Promise<boolean> {
   const stats = await lstat(dir).catch(() => null);
-  if (stats === null || !stats.isDirectory()) return false;
+  if (!stats?.isDirectory()) return false;
   if (isInside(dir, repo)) return false;
   return root === null || !isInside(dir, join(repo, root));
 }
@@ -96,6 +98,27 @@ async function removeIfEmpty(dir: string): Promise<void> {
 }
 
 /**
+ * The real path of the folder `file` sits in below `root`, a target's
+ * directory, or `null` when it isn't there, or when a link is on the way to
+ * it: what is behind one can be anywhere, and nothing there is this run's to
+ * delete.
+ */
+async function folderBelow(root: Root, file: string): Promise<string | null> {
+  const folder = dirname(file);
+  const at = await locatedAsync(root, join(root.given, folder));
+  return typeof at === 'object' && at.inside === join(root.real, folder) ? at.inside : null;
+}
+
+/** Remove `file`, a path below `root`, then each folder it named on the way that this leaves empty, up to `root` itself. */
+async function removeBelow(root: Root, file: string): Promise<void> {
+  const folder = await folderBelow(root, file);
+  if (folder === null) return;
+  await removeFile(join(folder, basename(file)));
+  // oxlint-disable-next-line no-await-in-loop -- a folder can only be empty once the one inside it is gone.
+  for (let at = folder; at !== root.real; at = dirname(at)) await removeIfEmpty(at);
+}
+
+/**
  * Clear, for each target the summary in `out` listed and `kept` (the targets
  * the config declares now) leaves out, the files its checks wrote there, then
  * its directory once nothing else is in it. `repo` is the repo the run checks.
@@ -110,7 +133,8 @@ export async function pruneDroppedTargets(out: string, repo: string, kept: reado
     dropped.map(async (t) => {
       const dir = join(out, t.name);
       if (!(await prunable(dir, repo, t.root))) return;
-      await Promise.all(t.files.map((file) => removeFile(join(dir, file))));
+      const root = repoRoot(dir);
+      await Promise.all(t.files.map((file) => removeBelow(root, file)));
       await removeIfEmpty(dir);
     }),
   );
