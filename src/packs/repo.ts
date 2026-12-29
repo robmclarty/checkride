@@ -6,9 +6,10 @@
  * tools resolve through the project's own package manager first, then a
  * `mise.toml` pin, then `PATH`, so a repo without Node can run them as single
  * binaries: rumdl for `docs`, typos for `spell`, and the vale and ast-grep
- * binaries. A repo without `targets` is checked as one TypeScript project
- * whose every tool resolves through its package manager alone, as before
- * (R5.4); the launcher gives its checks that chain, not this one.
+ * binaries. A repo without `targets` whose root marks no other pack is
+ * checked as one TypeScript project whose every tool resolves through its
+ * package manager alone, as before (R5.4); the launcher gives its checks that
+ * chain, not this one.
  */
 
 import type { Pack } from './types.js';
@@ -36,6 +37,13 @@ const UNREAD_STYLES = `${INTO_NODE_MODULES}|^(?:[/\\\\~]|[A-Za-z]:[/\\\\])|(?:^|
  */
 const CSPELL_SCRIPT = `\\.[cm]?[jt]s$|${INTO_NODE_MODULES}`;
 
+/**
+ * The cspell config keys that load the script they name. `--reporter=default`
+ * stands in for the config's `reporters`, but an entry's own `args` can
+ * leave it out.
+ */
+const CSPELL_CODE_KEYS: readonly string[] = ['import', 'reporters'];
+
 /** Every config name cspell 10 reads as data, each of which can `import` a script. */
 const CSPELL_DATA_CONFIGS: readonly string[] = [
   'cspell.json',
@@ -58,6 +66,14 @@ const CSPELL_DATA_CONFIGS: readonly string[] = [
   '.cspell.config.toml',
 ];
 
+/** Every config name cspell 10 reads by running it. */
+const CSPELL_SCRIPTS: readonly string[] = ['cspell.config', '.cspell.config'].flatMap((name) =>
+  ['js', 'cjs', 'mjs', 'ts', 'mts', 'cts'].map((ending) => `${name}.${ending}`),
+);
+
+/** Every config name vale reads. */
+const VALE_CONFIGS: readonly string[] = ['.vale.ini', '_vale.ini', 'vale.ini', '.vale', '_vale'];
+
 export const REPO_PACK: Pack = {
   name: 'repo',
   markers: [],
@@ -77,7 +93,7 @@ export const REPO_PACK: Pack = {
         { file: 'sgconfig.yml', keys: ['customLanguages'] },
         { file: 'sgconfig.yaml', keys: ['customLanguages'] },
       ],
-      devDeps: { '@ast-grep/cli': '0.51.3' },
+      devDeps: { '@ast-grep/cli': '0.51.4' },
     },
     {
       name: 'markdownlint-cli2',
@@ -85,7 +101,6 @@ export const REPO_PACK: Pack = {
       description: 'Markdown linting',
       detect: [
         '.markdownlint-cli2.jsonc',
-        '.markdownlint-cli2.json',
         '.markdownlint-cli2.yaml',
         '.markdownlint-cli2.cjs',
         '.markdownlint-cli2.mjs',
@@ -102,7 +117,7 @@ export const REPO_PACK: Pack = {
         { file: '.markdownlint-cli2.yaml', keys: [...MARKDOWNLINT_CODE_KEYS] },
         { file: 'package.json', keys: [...MARKDOWNLINT_CODE_KEYS], under: 'markdownlint-cli2' },
       ],
-      devDeps: { 'markdownlint-cli2': '0.24.2' },
+      devDeps: { 'markdownlint-cli2': '0.25.0' },
     },
     {
       name: 'rumdl',
@@ -116,6 +131,11 @@ export const REPO_PACK: Pack = {
       outputFile: 'docs.json',
       fixArgs: ['exec', 'rumdl', 'check', '--no-cache', '--fix', '.'],
       static: true,
+      // A code-block tool is a command of the config's own, which a config it extends can add too, and the sniff doesn't follow it.
+      codeKeys: [
+        ...['.rumdl.toml', 'rumdl.toml'].map((file) => ({ file, keys: ['command', 'extends'] })),
+        { file: 'pyproject.toml', keys: ['command', 'extends'], table: 'tool.rumdl' },
+      ],
       devDeps: {},
     },
     {
@@ -134,36 +154,16 @@ export const REPO_PACK: Pack = {
       name: 'cspell',
       slot: 'spell',
       description: 'Spell check',
-      detect: [
-        'cspell.json',
-        '.cspell.json',
-        'cspell.config.json',
-        'cspell.config.yaml',
-        'cspell.config.cjs',
-        'cspell.config.mjs',
-      ],
+      detect: [...CSPELL_DATA_CONFIGS, ...CSPELL_SCRIPTS],
       detectDeps: ['cspell'],
       command: 'pnpm',
       args: ['exec', 'cspell', '--no-progress', '--no-summary', '--reporter=default'],
       outputFile: null,
       static: true,
-      codeConfigs: [
-        'cspell.config.js',
-        'cspell.config.cjs',
-        'cspell.config.mjs',
-        'cspell.config.ts',
-        'cspell.config.mts',
-        'cspell.config.cts',
-        '.cspell.config.js',
-        '.cspell.config.cjs',
-        '.cspell.config.mjs',
-        '.cspell.config.ts',
-        '.cspell.config.mts',
-        '.cspell.config.cts',
-      ],
+      codeConfigs: [...CSPELL_SCRIPTS],
       codeKeys: [
-        ...CSPELL_DATA_CONFIGS.map((file) => ({ file, keys: ['import'], value: CSPELL_SCRIPT })),
-        { file: 'package.json', keys: ['import'], value: CSPELL_SCRIPT, under: 'cspell' },
+        ...CSPELL_DATA_CONFIGS.map((file) => ({ file, keys: [...CSPELL_CODE_KEYS], value: CSPELL_SCRIPT })),
+        { file: 'package.json', keys: [...CSPELL_CODE_KEYS], value: CSPELL_SCRIPT, under: 'cspell' },
       ],
       devDeps: { cspell: '10.7.0' },
     },
@@ -188,8 +188,9 @@ export const REPO_PACK: Pack = {
       // Vale's own config-discovery names, and the whole detection signal: no
       // `detectDeps`, because vale hard-errors (E100, exit 2) with no config file
       // — it is not configless-capable, so a repo that installed the tool but never
-      // wrote its config must not be opted in.
-      detect: ['.vale.ini', '_vale.ini'],
+      // wrote its config must not be opted in. `.vale` and `_vale` are left
+      // out, since a directory of styles often goes by either.
+      detect: VALE_CONFIGS.filter((file) => file.endsWith('.ini')),
       command: 'pnpm',
       // `--no-global` keeps the verdict off ~/.vale.ini, so a check means the same
       // thing on every machine. The trailing `.` is load-bearing: vale lints
@@ -204,8 +205,7 @@ export const REPO_PACK: Pack = {
       // counts unread.
       codeKeys: [
         { file: '**/*.yml', keys: ['extends'], value: '^script$' },
-        { file: '.vale.ini', keys: ['StylesPath'], value: UNREAD_STYLES },
-        { file: '_vale.ini', keys: ['StylesPath'], value: UNREAD_STYLES },
+        ...VALE_CONFIGS.map((file) => ({ file, keys: ['StylesPath'], value: UNREAD_STYLES })),
       ],
       devDeps: { '@vvago/vale': '3.25.1' },
     },

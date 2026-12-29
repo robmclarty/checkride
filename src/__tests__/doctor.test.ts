@@ -957,7 +957,7 @@ describe('runDoctor names the mode, the targets, each tool’s pin source and th
 
   test('a ts repo without targets is never told to add a tool its package manager can’t install, or pointed at one on PATH', async () => {
     const { report } = await doctor(null);
-    expect(hintOf(report, 'docs')).toBe('Enable by adding one of: markdownlint-cli2 (.markdownlint-cli2.jsonc or .markdownlint-cli2.json, or name it in checkride.config.json).');
+    expect(hintOf(report, 'docs')).toBe('Enable by adding one of: markdownlint-cli2 (.markdownlint-cli2.jsonc or .markdownlint-cli2.yaml, or name it in checkride.config.json).');
     expect(hintOf(report, 'spell')).toBe('Enable by adding one of: cspell (cspell.json or .cspell.json, or cspell in package.json, or name it in checkride.config.json).');
   });
 

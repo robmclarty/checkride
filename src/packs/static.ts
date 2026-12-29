@@ -28,7 +28,7 @@
 import { posix } from 'node:path';
 
 import type { Adapter, CodeKey } from '../adapters.js';
-import { isRecord } from '../json.js';
+import { isRecord, parseRecord } from '../json.js';
 
 /** What the sniffs read: the check's directory relative to the repo root, the files under it, and a reader for one of them. */
 export type StaticScope = {
@@ -346,12 +346,8 @@ const UNREADABLE = Symbol('unreadable');
 
 /** The value `text`, a JSON file read past any byte-order mark, holds under its top-level property `key`, or {@link UNREADABLE}. */
 function topLevel(text: string, key: string): unknown {
-  try {
-    const parsed: unknown = JSON.parse(text.replace(/^﻿/, ''));
-    return isRecord(parsed) ? parsed[key] : UNREADABLE;
-  } catch {
-    return UNREADABLE;
-  }
+  const parsed = parseRecord(text);
+  return parsed === null ? UNREADABLE : parsed[key];
 }
 
 /**
@@ -370,6 +366,7 @@ function underCause(file: string, text: string, codeKey: CodeKey, property: stri
 
 /** Why `codeKey` says the config in `file`, whose text is `text`, loads code, or `null` when it doesn't. */
 function keyCause(file: string, text: string, codeKey: CodeKey): string | null {
+  if (codeKey.table !== undefined && !text.includes(codeKey.table)) return null;
   if (codeKey.under !== undefined) return underCause(file, text, codeKey, codeKey.under);
   if (codeKey.shared === true && syntaxesOf(file).some((syntax) => holdsString(text, syntax))) {
     return `${file} names a shared config, which loads code`;

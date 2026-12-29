@@ -17,6 +17,14 @@ import type { Pack } from './types.js';
  */
 const SNIPPETS_TSCONFIG = `${CHECK_DIR}/doc-snippets/tsconfig.json`;
 
+/** Every config name prettier reads by running it. */
+const PRETTIER_SCRIPTS: readonly string[] = ['.prettierrc', 'prettier.config'].flatMap((name) =>
+  ['js', 'ts', 'mjs', 'mts', 'cjs', 'cts'].map((ending) => `${name}.${ending}`),
+);
+
+/** Every config name fallow reads, with the one `init` writes first. */
+const FALLOW_CONFIGS: readonly string[] = ['fallow.toml', '.fallowrc.json', '.fallowrc.jsonc', '.fallow.toml'];
+
 export const TS_PACK: Pack = {
   name: 'ts',
   markers: ['package.json', 'tsconfig.json'],
@@ -43,14 +51,8 @@ export const TS_PACK: Pack = {
         '.prettierrc.yml',
         '.prettierrc.yaml',
         '.prettierrc.json5',
-        '.prettierrc.js',
-        '.prettierrc.cjs',
-        '.prettierrc.mjs',
         '.prettierrc.toml',
-        'prettier.config.js',
-        'prettier.config.cjs',
-        'prettier.config.mjs',
-        'prettier.config.ts',
+        ...PRETTIER_SCRIPTS,
       ],
       detectDeps: ['prettier'],
       command: 'pnpm',
@@ -58,20 +60,7 @@ export const TS_PACK: Pack = {
       outputFile: null,
       fixArgs: ['exec', 'prettier', '--write', '.'],
       static: true,
-      codeConfigs: [
-        'prettier.config.js',
-        'prettier.config.cjs',
-        'prettier.config.mjs',
-        'prettier.config.ts',
-        'prettier.config.mts',
-        'prettier.config.cts',
-        '.prettierrc.js',
-        '.prettierrc.cjs',
-        '.prettierrc.mjs',
-        '.prettierrc.ts',
-        '.prettierrc.mts',
-        '.prettierrc.cts',
-      ],
+      codeConfigs: [...PRETTIER_SCRIPTS],
       // An rc file may instead name a shared config, a module prettier loads,
       // and so may package.json's `prettier`.
       codeKeys: [
@@ -104,7 +93,7 @@ export const TS_PACK: Pack = {
       name: 'oxlint',
       slot: 'lint',
       description: 'Oxlint, type-aware with oxlint-tsgolint',
-      detect: ['.oxlintrc.json'],
+      detect: ['.oxlintrc.json', '.oxlintrc.jsonc', 'oxlint.config.ts', 'oxlint.config.mts'],
       detectDeps: ['oxlint'],
       command: 'pnpm',
       args: ['exec', 'oxlint', '--type-aware', '--format=json'],
@@ -120,8 +109,12 @@ export const TS_PACK: Pack = {
         note: "Runs without `--type-aware`, so oxlint's type-aware rules are off. They run where `oxlint-tsgolint` is a dependency, or where the check's `args` carry the flag.",
       },
       codeConfigs: ['oxlint.config.ts', 'oxlint.config.mts', 'oxlint.config.cts', 'oxlint.config.js', 'oxlint.config.mjs', 'oxlint.config.cjs'],
-      // A config it extends can add jsPlugins, and the sniff doesn't follow it.
-      codeKeys: [{ file: '.oxlintrc.json', keys: ['jsPlugins', 'extends'] }],
+      // A config it extends can add jsPlugins, and the sniff doesn't follow it. `typeAware` is `--type-aware` by another road.
+      codeKeys: ['.oxlintrc.json', '.oxlintrc.jsonc'].flatMap((file) => [
+        { file, keys: ['jsPlugins', 'extends'] },
+        { file, keys: ['typeAware'], value: '^true$' },
+      ]),
+      configSearchesUp: true,
       devDeps: { oxlint: '1.100.0', 'oxlint-tsgolint': '7.1.2000' },
     },
     {
@@ -145,6 +138,8 @@ export const TS_PACK: Pack = {
         'eslint.config.mjs',
         'eslint.config.cjs',
         'eslint.config.ts',
+        'eslint.config.mts',
+        'eslint.config.cts',
         '.eslintrc.json',
         '.eslintrc.cjs',
         '.eslintrc.js',
@@ -162,7 +157,7 @@ export const TS_PACK: Pack = {
       name: 'fallow',
       slot: 'dead',
       description: 'Fallow: unused code, cycles, and boundary violations (dead-code)',
-      detect: ['fallow.toml'],
+      detect: [...FALLOW_CONFIGS],
       command: 'pnpm',
       // Per-analysis subcommand, not combined `fallow`: only the subcommands emit a
       // single-kind report, and checkride reads the issue count out of it to gate
@@ -178,7 +173,7 @@ export const TS_PACK: Pack = {
       name: 'knip',
       slot: 'dead',
       description: 'Knip: unused files, exports, and dependencies',
-      detect: ['knip.json', 'knip.jsonc', '.knip.json', 'knip.config.ts', 'knip.config.js'],
+      detect: ['knip.json', 'knip.jsonc', '.knip.json', '.knip.jsonc', 'knip.ts', 'knip.js', 'knip.config.ts', 'knip.config.js'],
       detectDeps: ['knip'],
       command: 'pnpm',
       args: ['exec', 'knip', '--reporter', 'json'],
@@ -193,7 +188,7 @@ export const TS_PACK: Pack = {
       name: 'fallow',
       slot: 'dupes',
       description: 'Fallow: code duplication (clones)',
-      detect: ['fallow.toml'],
+      detect: [...FALLOW_CONFIGS],
       command: 'pnpm',
       args: ['exec', 'fallow', 'dupes', '--format', 'json', '--quiet'],
       outputFile: 'dupes.json',
@@ -204,7 +199,7 @@ export const TS_PACK: Pack = {
       name: 'fallow',
       slot: 'health',
       description: 'Fallow: complexity & maintainability (health)',
-      detect: ['fallow.toml'],
+      detect: [...FALLOW_CONFIGS],
       command: 'pnpm',
       args: ['exec', 'fallow', 'health', '--format', 'json', '--quiet'],
       outputFile: 'health.json',
@@ -215,7 +210,7 @@ export const TS_PACK: Pack = {
       name: 'vitest',
       slot: 'test',
       description: 'Vitest tests with coverage',
-      detect: ['vitest.config.ts', 'vitest.config.js', 'vitest.config.mjs', 'vitest.config.mts'],
+      detect: ['ts', 'js', 'mjs', 'mts', 'cts', 'cjs'].map((ending) => `vitest.config.${ending}`),
       detectDeps: ['vitest'],
       command: 'pnpm',
       args: [
@@ -238,6 +233,8 @@ export const TS_PACK: Pack = {
         'jest.config.ts',
         'jest.config.mjs',
         'jest.config.cjs',
+        'jest.config.mts',
+        'jest.config.cts',
         'jest.config.json',
       ],
       command: 'pnpm',
@@ -250,7 +247,7 @@ export const TS_PACK: Pack = {
       name: 'stryker',
       slot: 'mutation',
       description: 'Stryker mutation testing (incremental)',
-      detect: ['stryker.config.mjs', 'stryker.config.json', 'stryker.conf.json', 'stryker.conf.js'],
+      detect: ['.config', '.conf'].flatMap((suffix) => ['mjs', 'json', 'js', 'cjs'].map((extension) => `stryker${suffix}.${extension}`)),
       command: 'pnpm',
       args: ['exec', 'stryker', 'run'],
       // Ships uncapped (`0`). A real mutation run legitimately takes 15–20 min, past
