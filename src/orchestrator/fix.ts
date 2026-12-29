@@ -11,7 +11,7 @@ import type { Adapter, Slot } from '../adapters.js';
 import type { CheckrideConfig, ResolvedCheck } from '../config.js';
 import { resolveChecks } from '../config.js';
 import type { Launch, LaunchContext, PackageManager } from '../launch/index.js';
-import { launchCheck, packEnv, pinChain } from '../launch/index.js';
+import { launchCheck, packEnv, pinChain, withoutEmptyEntries } from '../launch/index.js';
 import type { Suite } from '../suite.js';
 import { checkName, configuredTargets } from '../targets/index.js';
 import { packageManagerAt, resolveCommonOptions } from './context.js';
@@ -49,7 +49,7 @@ export type FixResult = { ok: boolean; exitCode: number; ran: string[] };
 
 function spawnInherit(command: string, args: string[], cwd: string, env: Readonly<Record<string, string>> = {}): Promise<FixOutcome> {
   return new Promise((resolveOutcome) => {
-    const proc = spawn(command, args, { cwd, stdio: 'inherit', env: { ...process.env, ...env } });
+    const proc = spawn(command, args, { cwd, stdio: 'inherit', env: withoutEmptyEntries({ ...process.env, ...env }) });
     proc.on('error', () => { resolveOutcome({ ok: false, exit_code: -1 }); });
     proc.on('close', (code) => { resolveOutcome({ ok: code === 0, exit_code: code ?? -1 }); });
   });

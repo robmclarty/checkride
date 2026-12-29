@@ -92,6 +92,20 @@ describe('withStaticOnly', () => {
     expect(checks.get('docs')?.skip).toBeNull();
   });
 
+  // `pnpm prettier` runs a package script of that name, where the repo has one.
+  test('an override that no longer opens with the row’s exec and tool never qualifies, since pnpm then runs something else', async () => {
+    const checks = await filtered({
+      checks: {
+        format: { use: 'prettier', args: ['prettier', '--check', '.'] },
+        spell: { use: 'cspell', args: [], changedArgs: ['cspell'] },
+        docs: { use: 'markdownlint-cli2', args: ['markdownlint-cli2', 'exec'] },
+      },
+    });
+    expect(checks.get('format')?.skip).toBe("static-only: prettier's entry swaps its command for pnpm prettier --check");
+    expect(checks.get('spell')?.skip).toBe("static-only: cspell's entry swaps its command for pnpm cspell");
+    expect(checks.get('docs')?.skip).toBe("static-only: markdownlint-cli2's entry swaps its command for pnpm markdownlint-cli2 exec");
+  });
+
   test('a preset the config extends that adds an argument drops the mark too', async () => {
     await put('presets/format.json', JSON.stringify({ checks: { format: { use: 'prettier', args: ['exec', 'prettier', '--plugin', './x.mjs', '--check', '.'] } } }));
     await put('checkride.config.json', JSON.stringify({ extends: './presets/format.json' }));
@@ -161,6 +175,14 @@ describe('withStaticOnly', () => {
       repo,
     );
     expect(checks.find((c) => c.slot === 'format' && c.target === 'web')?.skip).toBe('static-only: prettier.config.js is code prettier would run');
+  });
+
+  test('a root .oxlintrc.json naming a plugin skips the lint check of a target below it, since oxlint searches upward', async () => {
+    await put('.oxlintrc.json', '{ "jsPlugins": ["./rules.mjs"] }');
+    await put('web/src/index.ts');
+    const lint = { use: 'oxlint', args: ['exec', 'oxlint', '--format=json'] };
+    const checks = await withStaticOnly(resolveChecks({ slots: SLOTS, adapters: ADAPTERS, config: { targets: { web: { lang: 'ts', root: 'web', checks: { lint } } } }, cwd: repo }), repo);
+    expect(checks.find((c) => c.slot === 'lint' && c.target === 'web')?.skip).toBe('static-only: .oxlintrc.json sets jsPlugins, which loads code');
   });
 
   test('a config inside node_modules is never read, nor a dependency named prettier', async () => {

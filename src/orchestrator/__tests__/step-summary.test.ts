@@ -83,6 +83,13 @@ describe('stepSummaryText', () => {
     expect(text).not.toContain('Skipped');
   });
 
+  test('a name with a `|` stays in its cell, and one every object inherits has the keys it has', () => {
+    const text = stepSummaryText(summaryOf([check({ name: 'a|b' }), check({ name: 'constructor' }), check({ name: 'c|d', skipped: true })]), READ);
+    expect(text).toContain('| `a\\|b` | ✔ pass | 1.2s | 0 | 0 | 0 |');
+    expect(text).toContain('| `constructor` | ✔ pass | 1.2s | 0 | 0 | 0 |');
+    expect(text).toContain('Skipped: `c|d`.');
+  });
+
   test('a base that can’t be read drops the two key columns and says why', () => {
     const text = stepSummaryText(summaryOf([check({ name: 'lint' })]), { ok: false, ref: 'origin/main', why: 'no such ref' });
     expect(text).toContain("Baseline keys not counted: the base `origin/main` can't be read (no such ref).\n");

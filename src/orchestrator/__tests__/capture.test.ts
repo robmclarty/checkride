@@ -5,7 +5,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -87,6 +87,18 @@ describe('capture (R11.1)', () => {
     expect(existsSync(join(dir, '.check', 'reports'))).toBe(false);
   });
 
+  test('a check whose name holds a folder keeps its raw files there, and clears them there', async () => {
+    const custom = (script: string): Promise<RunResult> => runChecks({
+      cwd: dir, slots: [], adapters: [], config: { checks: { 'db/lint': { command: 'node', args: ['-e', script] } } }, json: true, stdout: sink().out, stderr: sink().out,
+    });
+    const { summary } = await custom('console.log("out"); console.error("err"); process.exit(1)');
+    expect(summary.checks).toMatchObject([{ name: 'db/lint', ok: false, exit_code: 1, output_file: null }]);
+    expect(await read('db/lint.stdout.txt')).toBe('out\n');
+    expect(await read('db/lint.stderr.txt')).toBe('err\n');
+    await custom('');
+    expect(await readdir(join(dir, '.check', 'db'))).toEqual([]);
+  });
+
   test("a declared file's folder never brings back an output directory the check removed", async () => {
     const run = runTypes({ outputFile: 'reports/types.json' }, async () => {
       await rm(join(dir, '.check'), { recursive: true });
@@ -106,6 +118,16 @@ describe('capture (R11.1)', () => {
     const { result } = await runTypes({ outputFile: 'types.jsonl' }, prints(`Already up to date\n${JSONL}`));
     expect(result.summary.checks[0]?.output_file).toBe('types.jsonl');
     expect(await read('types.jsonl')).toBe(JSONL);
+  });
+
+  test('what pnpm prints after a failed script is no part of its report', async () => {
+    const said = '[ELIFECYCLE] Command failed with exit code 1.\n';
+    const { result } = await runTypes({ outputFile: 'types.json' }, prints(`{"errors":[1]}\n${said}`, 1));
+    expect(result.summary.checks[0]).toMatchObject({ ok: false, exit_code: 1, output_file: 'types.json' });
+    expect(await read('types.json')).toBe('{"errors":[1]}\n');
+    // Nor where the report holds bytes that aren't UTF-8.
+    await runTypes({ outputFile: 'types.json' }, printsBytes(Buffer.from(`{"note":"caf\xE9"}\n${said}`, 'latin1')));
+    expect(await readFile(join(dir, '.check', 'types.json'))).toEqual(Buffer.from('{"note":"caf\xE9"}\n', 'latin1'));
   });
 
   test.each([

@@ -15,9 +15,9 @@
 
 import { appendFile } from 'node:fs/promises';
 
-import type { Baseline } from '../baseline/index.js';
 import type { DeclaredAt, ShardMap } from '../baseline/index.js';
-import { BASELINE_SCHEMA_VERSION, diffBaselines, readShards, readShardsAt, treeAt } from '../baseline/index.js';
+import { diffBaselines, EMPTY_BASELINE, readShards, readShardsAt, treeAt } from '../baseline/index.js';
+import { errorMessage } from '../errors.js';
 import type { GitRunner } from '../git.js';
 import type { Named } from '../suite.js';
 import type { Out, Summary, SummaryCheck } from './types.js';
@@ -62,7 +62,6 @@ export type BaseKeys =
   | { ok: true; ref: string; sha: string; added: Record<string, string[]>; removed: Record<string, string[]> }
   | { ok: false; ref: string; why: string };
 
-const EMPTY: Baseline = { schema_version: BASELINE_SCHEMA_VERSION, slots: {} };
 
 /**
  * The files a run's baseline is spread over, and how the base's own config
@@ -83,10 +82,10 @@ export async function baseKeysOf(git: GitRunner, cwd: string, ref: string, file:
   if (unread !== undefined) return { ok: false, ref, why: `${unread.file} in the working tree can't be ${unread.state === 'outside' ? 'read' : 'parsed'}` };
   try {
     const committed = await readShardsAt(await treeAt(git, ref), ref, current.map, files?.declared ?? null);
-    const delta = diffBaselines(committed.baseline, current.baseline ?? EMPTY);
+    const delta = diffBaselines(committed.baseline, current.baseline ?? EMPTY_BASELINE);
     return { ok: true, ref, sha: committed.sha, added: delta.restored, removed: delta.absent };
   } catch (err) {
-    return { ok: false, ref, why: (err instanceof Error ? err.message : String(err)).replace(/^baseline diff: /, '') };
+    return { ok: false, ref, why: errorMessage(err).replace(/^baseline diff: /, '') };
   }
 }
 
@@ -141,10 +140,15 @@ function baseLineOf(keys: BaseKeys): string {
   return `Baseline against \`${keys.ref}\` (${keys.sha.slice(0, 7)}): ${keyCount(keys.added)} key(s) added, ${keyCount(keys.removed)} removed.`;
 }
 
-/** One check's row, with its key counts when the base was read. */
+/** How many keys one side of a diff holds for `check`: its own only, as a check can share a name with something every object inherits. */
+function countOf(side: Record<string, string[]>, check: string): string {
+  return String(Object.hasOwn(side, check) ? side[check]?.length : 0);
+}
+
+/** One check's row, with its key counts when the base was read. A `|` in its name would end the cell, inside backticks too, unless it is escaped. */
 function rowOf(check: SummaryCheck, keys: BaseKeys): string {
-  const cells = [`\`${check.name}\``, statusOf(check), timeOf(check.duration_ms), newOf(check)];
-  if (keys.ok) cells.push(String(keys.added[check.name]?.length ?? 0), String(keys.removed[check.name]?.length ?? 0));
+  const cells = [`\`${check.name.replaceAll('|', '\\|')}\``, statusOf(check), timeOf(check.duration_ms), newOf(check)];
+  if (keys.ok) cells.push(countOf(keys.added, check.name), countOf(keys.removed, check.name));
   return `| ${cells.join(' | ')} |`;
 }
 
@@ -190,6 +194,6 @@ export async function writeStepSummary(option: StepSummaryOption, summary: Summa
   try {
     await appendFile(option.file, stepSummaryText(summary, keys));
   } catch (err) {
-    scope.stderr.write(`--summary ${option.format}: can't append to ${option.file} (${err instanceof Error ? err.message : String(err)})\n`);
+    scope.stderr.write(`--summary ${option.format}: can't append to ${option.file} (${errorMessage(err)})\n`);
   }
 }

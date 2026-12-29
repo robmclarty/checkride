@@ -22,6 +22,7 @@
 import { realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
+import { realPath } from '../contain.js';
 import { rawPointer } from '../digest/index.js';
 import type { KeyedFinding } from '../findings/index.js';
 import type { Named } from '../suite.js';
@@ -86,15 +87,6 @@ export function escapeMessage(text: string): string {
 /** A workflow command's property value, escaped as GitHub reads it back: a message's escapes, and the two characters that end a property. */
 export function escapeProperty(text: string): string {
   return escapeMessage(text).replaceAll(':', '%3A').replaceAll(',', '%2C');
-}
-
-/** `path` with its symlinks resolved, or as it is when it can't be read. */
-function realPath(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
 }
 
 /** The real path of `path` when it is a regular file on disk, else `null`. */

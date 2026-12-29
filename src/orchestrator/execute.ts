@@ -11,11 +11,13 @@ import { access, mkdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 
-import type { Adapter, Order } from '../adapters.js';
+import type { Adapter } from '../adapters.js';
 import { writeFileAtomic } from '../atomic.js';
 import type { Baseline, BaselineEntry, Excess, FallowVerdict, RanWith, Tally } from '../baseline/index.js';
-import { applyBaseline, baselineDrift, entryFor, findingText, observedTally, printedByKey, reportVerdict, stoppedShortReason } from '../baseline/index.js';
+import { applyBaseline, baselineDrift, entryFor, findingText, observedTally, printedByKey, reportFailure, reportVerdict, stoppedShortReason, tally } from '../baseline/index.js';
 import type { ResolvedCheck } from '../config.js';
+import { scheduleGroup } from '../config.js';
+import { parserFor } from '../findings/index.js';
 import { failureLine, isAvailableUnder, packEnv, packToolchain, pinChain } from '../launch/index.js';
 import type { CheckOutcome, SpawnedOutcome } from '../links.js';
 import { checkName } from '../targets/index.js';
@@ -38,31 +40,33 @@ function ownBytes(outcome: SpawnedOutcome, stream: 'stdout' | 'stderr'): string 
 /**
  * What a declared `outputFile` holds this run, or `null` when stdout doesn't
  * take the file's form: JSON lines for a `.jsonl` file, one JSON value for any
- * other (R11.1). Either read tolerates a launcher preamble and returns the
- * tool's own bytes from the first JSON character on, so the artifact parses.
- * They come as text, or, where the text doesn't give them back, out of `raw`: a
- * line break is one byte in UTF-8 and part of no other character, so the two
- * hold the same lines ahead of the JSON.
+ * other (R11.1). Either read tolerates a launcher's lines around the JSON and
+ * returns the tool's own bytes without them, so the artifact parses. They come
+ * as text, or, where the text doesn't give them back, out of `raw`, read the
+ * same way with a character to each byte, which JSON holds as it holds text.
  */
 function capturedJson(outputFile: string, { stdout, raw }: SpawnedOutcome): string | Uint8Array | null {
-  const text = (outputFile.endsWith('.jsonl') ? parseToolJsonLines(stdout) : parseToolJson(stdout))?.text ?? null;
+  const parse = outputFile.endsWith('.jsonl') ? parseToolJsonLines : parseToolJson;
+  const text = parse(stdout)?.text ?? null;
   if (text === null || raw === undefined) return text;
-  const preamble = stdout.slice(0, stdout.length - text.length).split('\n').length - 1;
-  let start = 0;
-  for (let line = 0; line < preamble; line++) start = raw.stdout.indexOf('\n', start) + 1;
-  return raw.stdout.subarray(start);
+  const own = parse(raw.stdout.toString('latin1'))?.text;
+  return own === undefined ? text : Buffer.from(own, 'latin1');
 }
 
 /**
- * Make the folder an `outputFile` such as `reports/lint.json` sits in, inside
- * the output directory `dir`. That directory is the run's own to make, once: a
- * run whose check removed it can't write its files, and still ends saying so.
+ * Write `file` in the output directory `dir`, atomically, making the folder
+ * it sits in when it names one, as an `outputFile` of `reports/lint.json` or
+ * a check called `db/lint` does. The directory itself is the run's own to
+ * make, once: a run whose check removed it can't write its files, and still
+ * ends saying so.
  */
-async function makeFolderOf(outputFile: string, dir: string): Promise<void> {
-  const folder = dirname(outputFile);
-  if (folder === '.') return;
-  await access(dir);
-  await mkdir(join(dir, folder), { recursive: true });
+async function writeOutput(dir: string, file: string, data: string | Uint8Array): Promise<void> {
+  const folder = dirname(file);
+  if (folder !== '.') {
+    await access(dir);
+    await mkdir(join(dir, folder), { recursive: true });
+  }
+  await writeFileAtomic(join(dir, file), data);
 }
 
 /**
@@ -83,16 +87,14 @@ async function makeFolderOf(outputFile: string, dir: string): Promise<void> {
  * ENOENT while the real bytes sit in `<slot>.stdout.txt` beside it.
  */
 async function persistOutput(dir: string, adapter: Adapter, outcome: SpawnedOutcome): Promise<string | null> {
-  if (outcome.stderr.trim()) await writeFileAtomic(join(dir, `${adapter.slot}.stderr.txt`), ownBytes(outcome, 'stderr'));
-  if (adapter.outputFile && outcome.stdout.trim()) {
-    const text = capturedJson(adapter.outputFile, outcome);
-    if (text !== null) {
-      await makeFolderOf(adapter.outputFile, dir);
-      await writeFileAtomic(join(dir, adapter.outputFile), text);
-      return adapter.outputFile;
-    }
+  if (outcome.stderr.trim()) await writeOutput(dir, `${adapter.slot}.stderr.txt`, ownBytes(outcome, 'stderr'));
+  if (!outcome.stdout.trim()) return null;
+  const text = adapter.outputFile ? capturedJson(adapter.outputFile, outcome) : null;
+  if (adapter.outputFile && text !== null) {
+    await writeOutput(dir, adapter.outputFile, text);
+    return adapter.outputFile;
   }
-  if (outcome.stdout.trim()) await writeFileAtomic(join(dir, `${adapter.slot}.stdout.txt`), ownBytes(outcome, 'stdout'));
+  await writeOutput(dir, `${adapter.slot}.stdout.txt`, ownBytes(outcome, 'stdout'));
   return null;
 }
 
@@ -145,6 +147,14 @@ type MaskResult = {
    * `reason`. Its verdict is the tool's own.
    */
   stoppedShort?: string;
+  /** What a run that stopped short found, by key: enough to list what's new in it, and never observed. */
+  partial?: Tally;
+  /**
+   * The reason of a report verdict that a gate of the tool's own failed, as
+   * fallow's `parse-error` does, which its entry records, since no finding
+   * says it.
+   */
+  gated?: string;
   /**
    * For a check that failed on findings the baseline doesn't grandfather, and
    * whose keys leave part of a message out (tsc's), each key's findings as the
@@ -205,7 +215,7 @@ function maskOutcome(adapter: Adapter, outcome: RunnerOutcome, baseline: Baselin
   const read = readingOf(adapter, scope);
   const current = entry !== null ? observedTally(adapter.name, outcome, read.argv, read.root, read.repoRoot) : null;
   if (entry !== null && current !== null) return maskObserved(adapter, outcome, entry, current, read);
-  return unmasked(adapter, outcome, entry !== null, current, read);
+  return unmasked(adapter, outcome, entry, read);
 }
 
 /** How a check's output is read: the argv it ran with, its root, and the repo root its paths are named from. */
@@ -230,20 +240,39 @@ function maskObserved(adapter: Adapter, outcome: RunnerOutcome, entry: BaselineE
 /**
  * A run no baseline entry masks: its raw verdict, and, where a baseline is
  * present and the run's tool stopped short of some errors, why it masked
- * nothing.
+ * nothing, and what it found that the baseline doesn't hold.
  */
-function unmasked(adapter: Adapter, outcome: RunnerOutcome, hasBaseline: boolean, observed: Tally | null, read: Reading): MaskResult {
-  const short = hasBaseline && outcome.exit_code !== -1 ? stoppedShortReason(adapter.name, outcome, read.argv, read.root, read.repoRoot) : null;
-  const stoppedShort = short === null ? {} : { stoppedShort: `${short}, so the baseline neither masked its findings nor pruned its keys` };
-  return { ok: outcome.ok, ...UNMASKED, reason: failureLine(outcome), observed, ...stoppedShort };
+function unmasked(adapter: Adapter, outcome: RunnerOutcome, entry: BaselineEntry | null, read: Reading): MaskResult {
+  const raw = { ok: outcome.ok, ...UNMASKED, reason: failureLine(outcome), observed: null };
+  const short = entry !== null && outcome.exit_code !== -1 ? stoppedShortReason(adapter.name, outcome, read.argv, read.root, read.repoRoot) : null;
+  if (entry === null || short === null) return raw;
+  const stoppedShort = `${short}, so the baseline neither masked its findings nor pruned its keys`;
+  return { ...raw, ...(outcome.ok ? {} : newBeside(adapter, outcome, entry, read)), stoppedShort };
+}
+
+/**
+ * What a failed run that stopped short found that its `entry` doesn't hold,
+ * since its reason names one finding at most. Nothing of a tool whose keys
+ * leave part of a message out (tsc's): there the one the reason names is the
+ * one to fix first.
+ */
+function newBeside(adapter: Adapter, outcome: RunnerOutcome, entry: BaselineEntry, read: Reading): Partial<MaskResult> {
+  if (parserFor(adapter.name)?.printed !== undefined) return {};
+  const partial = tally(adapter.name, findingText(adapter.name, outcome), read.argv, read.root, read.repoRoot);
+  if (partial === null) return {};
+  const { newKeys, excess, newFindings } = applyBaseline(partial, entry, false);
+  return { newKeys, excess, newFindings, partial };
 }
 
 /** {@link maskOutcome} for an adapter whose report, not its exit code, is the verdict: `v`, that verdict. */
 function maskByReport(v: FallowVerdict, outcome: CheckOutcome): MaskResult {
-  const observed = v.observed && outcome.exit_code !== -1 ? v.findings : null;
+  // Timed out or killed: it reached no verdict, whatever report it had printed by then.
+  if (outcome.exit_code === -1) return { ok: false, ...UNMASKED, reason: verdictReason(v.reason, false, outcome), observed: null };
+  const observed = v.observed ? v.findings : null;
   const { ok, baselined, newKeys, excess, newFindings } = v;
   const stopped = v.stopped === true && v.reason !== null ? { stopped: v.reason } : {};
-  return { ok, baselined, newKeys, excess, newFindings, reason: verdictReason(v.reason, observed !== null, outcome), observed, ...stopped };
+  const gated = v.gated === true && v.reason !== null ? { gated: v.reason } : {};
+  return { ok, baselined, newKeys, excess, newFindings, reason: verdictReason(v.reason, observed !== null, outcome), observed, ...stopped, ...gated };
 }
 
 /**
@@ -267,16 +296,19 @@ function settledOutcome<T extends CheckOutcome>(adapter: Adapter, outcome: T, ma
 }
 
 /**
- * A check's outcome after its adapter's `failOnOutput` verdict, and the reason
- * that verdict failed it (R8.3). A tool such as `gofmt -l` reports what it found
- * by printing it and exits 0 anyway, so an adapter that declares `failOnOutput`
- * fails on any non-whitespace stdout behind a clean exit, keeping the tool's
- * `exit_code: 0`. Any other outcome passes through with no reason: a non-zero
- * exit already fails on its own.
+ * A check's outcome after the verdict on what it printed, and the reason that
+ * verdict failed it (R8.3). A tool such as `gofmt -l` reports what it found by
+ * printing it and exits 0 anyway, so an adapter that declares `failOnOutput`
+ * fails on any non-whitespace stdout behind a clean exit, and one whose report
+ * decides, as clippy's does (`reportFailure`), on a finding in it. Either keeps
+ * the tool's `exit_code: 0`. Any other outcome passes through with no reason: a
+ * non-zero exit already fails on its own.
  */
-function outputVerdict<T extends CheckOutcome>(adapter: Adapter, outcome: T): { outcome: T; reason: string | null } {
-  if (adapter.failOnOutput !== true || outcome.exit_code !== 0 || outcome.stdout.trim() === '') return { outcome, reason: null };
-  return { outcome: { ...outcome, ok: false }, reason: `${adapter.name} exited 0 but reported findings on stdout` };
+function outputVerdict<T extends CheckOutcome>(adapter: Adapter, outcome: T, argv: readonly string[]): { outcome: T; reason: string | null } {
+  if (outcome.exit_code !== 0) return { outcome, reason: null };
+  const printed = adapter.failOnOutput === true && outcome.stdout.trim() !== '';
+  const reason = printed ? `${adapter.name} exited 0 but reported findings on stdout` : reportFailure(adapter.name, outcome, argv);
+  return reason === null ? { outcome, reason } : { outcome: { ...outcome, ok: false }, reason };
 }
 
 /**
@@ -396,13 +428,13 @@ const NEW_KEYS_PRINTED = 10;
  * the first {@link NEW_KEYS_PRINTED} of them, then how many more: a key it
  * doesn't hold, with how many findings share it when more than one, and a
  * key it holds found more often than it grandfathers, with both counts.
- * Where the key leaves part of a message out (tsc's), its findings follow it
- * as the tool printed them ({@link printedUnder}). The keys sort as the
+ * Where the key leaves part of a message out (tsc's, or a place one names),
+ * its findings follow it as the tool printed them ({@link printedUnder}). The keys sort as the
  * summary's `new` does, so the ones listed are the first it lists.
  */
 function newFindingLines(mask: MaskResult): string[] {
   const lines = mask.newKeys.map((key) => {
-    const found = mask.observed?.get(key) ?? 1;
+    const found = (mask.observed ?? mask.partial)?.get(key) ?? 1;
     return { key, line: found > 1 ? `${visibleKey(key)} (${found} found)` : visibleKey(key) };
   });
   for (const { key, found, allowed } of mask.excess) lines.push({ key, line: `${visibleKey(key)} (${found} found, ${allowed} grandfathered)` });
@@ -485,7 +517,7 @@ function checkRun(r: ResolvedCheck, adapter: Adapter, outcome: RunnerOutcome): C
 
 /**
  * What an executed check produced beyond its outcome: the file it wrote, its
- * duration, and the reason a `failOnOutput` verdict failed it, if one did.
+ * duration, and the reason the verdict on what it printed failed it, if one did.
  */
 type Produced = { file: string | null; place: Place; durationMs: number; reason: string | null };
 
@@ -497,7 +529,7 @@ type Produced = { file: string | null; place: Place; durationMs: number; reason:
  * wrote, named relative to the output directory, `<target>/` included.
  */
 function executedEntry(r: ResolvedCheck, run: CheckRun, mask: MaskResult, written: Produced, multiTarget: boolean): SummaryCheck {
-  const reason = entryReason(written, run.outcome) ?? mask.stoppedShort ?? null;
+  const reason = entryReason(written, run.outcome) ?? mask.stoppedShort ?? mask.gated ?? null;
   return {
     ...checkIdentity(r, multiTarget),
     adapter: run.adapter.name,
@@ -515,7 +547,7 @@ function executedEntry(r: ResolvedCheck, run: CheckRun, mask: MaskResult, writte
 }
 
 /**
- * Why a failed check failed, when its entry says: its `failOnOutput` verdict,
+ * Why a failed check failed, when its entry says: the verdict on what it printed,
  * the refusal that kept its tool from starting, or, for one that never
  * reached a verdict (exit -1), what stopped it, a timeout's
  * `timed out after <N>s` among them.
@@ -562,18 +594,19 @@ async function runOneCheck(r: ResolvedCheck, adapter: Adapter, place: Place, ctx
   if (skipReason !== null) {
     return { entry: handleSkip({ ...r, skip: skipReason }, null, ctx), run: null, observed: null, newKeys: [] };
   }
-  const { outcome, reason } = outputVerdict(adapter, ran);
+  const scope = { key: name, root: r.root, repoRoot: ctx.cwd, base: ctx.changedBase?.ref ?? null, out: place.outArg };
+  const read = readingOf(adapter, scope);
+  const { outcome, reason } = outputVerdict(adapter, ran, read.argv);
   const file = await persistOutput(place.dir, adapter, outcome);
 
   // Masking is always on (even under a partial run); only the ratchet is gated.
   // The raw `<slot>.json` is persisted untouched — masking changes the
   // pass/fail verdict, never the authoritative output.
-  const scope = { key: name, root: r.root, repoRoot: ctx.cwd, base: ctx.changedBase?.ref ?? null, out: place.outArg };
   const mask = maskOutcome(adapter, outcome, ctx.baseline, scope);
   const run = checkRun(r, adapter, settledOutcome(adapter, outcome, mask));
   const drift = driftOf(ctx.baseline, { name, tool: adapter.name, ran, ...toolchainOf(r) }, mask);
   const entry = { ...executedEntry(r, run, mask, { file, place, durationMs, reason }, ctx.targets !== null), ...driftField(drift) };
-  const red = redCheck(ctx, entry, mask, { run, read: readingOf(adapter, scope) });
+  const red = redCheck(ctx, entry, mask, { run, read });
   reportCheckResult(ctx, name, entry, mask, red);
   const observed = ratchetFeed(name, mask, drift, sawWhole(r, adapter, scope.base));
   return { entry, run, observed, newKeys: mask.newKeys, ...(drift !== null ? { drift } : {}), ...redField(red, ctx.annotate) };
@@ -624,17 +657,20 @@ function driftField(drift: Drift | null): Pick<SummaryCheck, 'baseline_captured_
 /**
  * What a check feeds the ratchet: its observed findings, or nothing for a run
  * that observed none, or that ran another copy of its tool than its keys were
- * captured with, whose unseen keys another copy may still report.
+ * captured with, whose unseen keys another copy may still report. A check that
+ * failed feeds it nothing either: what fails it can hide the rest, as a syntax
+ * error hides every other finding in its file from a linter, and reading those
+ * as fixed would bring them back as new once the error is gone.
  */
 function ratchetFeed(name: string, mask: MaskResult, drift: Drift | null, whole: boolean): CheckResult['observed'] {
-  return mask.observed === null || drift !== null ? null : { key: name, fp: mask.observed, whole };
+  return !mask.ok || mask.observed === null || drift !== null ? null : { key: name, fp: mask.observed, whole };
 }
 
 /**
  * Run one selected check to a {@link CheckResult} — the concurrency-safe core
  * shared by the sequential (`--bail`) and wave paths. A skipped/unavailable slot
  * records a skip row and runs nothing; an active one runs, prints its status
- * line, and reports its fingerprint for the ratchet. All it shares with the
+ * line, and, once green, reports its fingerprint for the ratchet. All it shares with the
  * others is `claimed` ({@link clearSlotOutputs}), which it reads and adds to in
  * one step, so N of these can be in flight at once.
  */
@@ -676,45 +712,31 @@ function collect(res: CheckResult, acc: Execution): void {
 }
 
 /** A fresh, empty {@link Execution}. */
-function emptyExecution(brokeEarly = false): Execution {
-  return { checks: [], runs: [], observed: new Map(), narrowed: new Set(), newKeys: [], drifts: [], reds: [], brokeEarly };
+function emptyExecution(): Execution {
+  return { checks: [], runs: [], observed: new Map(), narrowed: new Set(), newKeys: [], drifts: [], reds: [], brokeEarly: false };
 }
 
 /**
- * Scheduling coordinates for a check on the order line: the group `rank` (firsts 0,
- * the numeric line 1, singles 2, lasts 3) and its position on the numeric line
- * (`'any'`/`'middle'` sit at 0 — the conservative placement). This must agree
- * with `config.ts`'s group sort, which already put `selected` in exactly this
- * sequence; here it only re-derives the wave *boundaries* the sort collapsed.
- */
-const SINGLE_RANK = 2;
-function scheduleGroup(order: Order): { rank: number; line: number } {
-  if (order === 'first') return { rank: 0, line: 0 };
-  if (order === 'single') return { rank: SINGLE_RANK, line: 0 };
-  if (order === 'last') return { rank: 3, line: 0 };
-  return { rank: 1, line: typeof order === 'number' ? order : 0 };
-}
-
-/**
- * Split the already-sorted `selected` into execution waves: the `'first'` group,
- * each distinct numeric value, and the `'last'` group each become one concurrent
- * wave, with a barrier between waves; every `'single'` is its own wave so it runs
- * with nothing else in flight. Adjacent items share a wave only when their (rank,
- * line) match and neither is a single.
+ * Split `selected`, already sorted by {@link scheduleGroup}, into execution
+ * waves: the `'first'` group, each distinct numeric value, and the `'last'`
+ * group each become one concurrent wave, with a barrier between waves; every
+ * `'single'` is its own wave so it runs with nothing else in flight. Adjacent
+ * items share a wave only when their (rank, line) match and neither is a single.
  */
 function partitionWaves<T extends { r: ResolvedCheck }>(items: readonly T[]): T[][] {
   const waves: T[][] = [];
   let current: T[] = [];
-  let prev: { rank: number; line: number } | null = null;
+  let prev: ReturnType<typeof scheduleGroup> | null = null;
   for (const item of items) {
-    const g = scheduleGroup(item.r.order ?? 'any');
-    const sameWave = prev !== null && prev.rank === g.rank && prev.line === g.line && g.rank !== SINGLE_RANK;
+    const order = item.r.order ?? 'any';
+    const at = scheduleGroup(order);
+    const sameWave = prev !== null && prev.rank === at.rank && prev.line === at.line && order !== 'single';
     if (!sameWave && current.length > 0) {
       waves.push(current);
       current = [];
     }
     current.push(item);
-    prev = g;
+    prev = at;
   }
   if (current.length > 0) waves.push(current);
   return waves;
@@ -814,16 +836,20 @@ async function runPool<T extends { key: string | null }>(items: readonly T[], wi
  * incompatible with already-launched concurrent work, so `--concurrency` is moot
  * here (the caller notes it if one was passed), and so are lock keys, since
  * nothing overlaps. For the default set (all `'any'`)
- * this is exactly the cheapest-first order.
+ * this is exactly the cheapest-first order. Each check the run never reached
+ * is still in the report, as a skipped row that names the one it stopped at.
  */
 async function executeBail(selected: readonly ResolvedCheck[], ctx: RunContext): Promise<Execution> {
   const acc = emptyExecution();
   const claimed = new Set<string>();
-  for (const r of selected) {
+  for (const [i, r] of selected.entries()) {
     // oxlint-disable-next-line no-await-in-loop -- --bail is fail-fast: checks run one at a time so the run can stop at the first failure.
     const res = await runSelectedCheck(r, ctx, claimed);
     collect(res, acc);
-    if (res.run && !res.entry.ok) return { ...acc, brokeEarly: true };
+    if (!res.run || res.entry.ok) continue;
+    const unreached = `not reached: --bail stopped at ${res.entry.name}`;
+    acc.checks.push(...selected.slice(i + 1).map((rest) => skippedEntry({ ...rest, skip: rest.skip ?? unreached }, ctx.targets !== null)));
+    return { ...acc, brokeEarly: true };
   }
   return acc;
 }

@@ -21,6 +21,9 @@ export function writeLine(out: Out, line: string): void {
   out.write(`${line}\n`);
 }
 
+/** An `Out` that drops what it's given. */
+export const NULL_OUT: Out = { write: () => true };
+
 /** An `Out` that can say whether what was last written to it ends in a blank line. */
 export type BlankAwareOut = Out & { endsBlank: () => boolean };
 
@@ -146,6 +149,11 @@ const NARROWED_AWAY: ReadonlySet<string> = new Set(['not in --only', 'skipped by
 /** Whether a summary entry is a check the run's `--only`/`--skip` selection kept from running, which would otherwise have run. */
 export function narrowedAway(check: SummaryCheck): boolean {
   return check.skipped === true && check.reason !== undefined && NARROWED_AWAY.has(check.reason);
+}
+
+/** Whether a summary entry is a check that ran and skipped itself, whose reason ends in the exit code that said so, rather than one checkride found nothing for. */
+export function skippedItself(check: SummaryCheck): boolean {
+  return check.skipped === true && / \(exit \d+\)$/.test(check.reason ?? '');
 }
 
 /**

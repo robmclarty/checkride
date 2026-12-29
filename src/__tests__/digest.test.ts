@@ -42,6 +42,11 @@ function astGrep(findings: [string, string, string][]): string {
 }
 
 /** One `go test -json` event of package `example.com/a`. */
+/** One finding of ruff's JSON report, in `a.py`. */
+function ruffIssue(row: number, code: string, message: string): object {
+  return { code, filename: 'a.py', location: { row, column: 1 }, end_location: { row, column: 2 }, message };
+}
+
 function goEvent(action: string, name?: string, output?: string): string {
   return JSON.stringify({ Action: action, Package: 'example.com/a', Test: name, Output: output });
 }
@@ -151,6 +156,13 @@ describe('buildDigest', () => {
     expect(text).not.toContain('f10.ts'); // beyond the cap
     expect(text).toContain('… 15 more (see `.check/lint.json`)');
     expect(text).toContain('Raw: `.check/lint.json` — 25 finding(s)');
+  });
+
+  test('counts findings rather than keys, and says how many share one', () => {
+    const lint = run(fakeAdapter({ name: 'oxlint', slot: 'lint' }), outcome({ stdout: oxlint([['a.ts', 'no-x', 'bad'], ['a.ts', 'no-x', 'bad'], ['b.ts', 'no-x', 'bad']]) }));
+    const md = buildDigest([lint], [check('lint', { adapter: 'oxlint', output_file: 'lint.json' })]);
+    expect(md).toContain('`.check/lint.json` — 3 finding(s)');
+    expect(md).toContain('- a.ts:no-x:bad (2 found)\n- b.ts:no-x:bad\n');
   });
 
   test('excludes a check the summary still marks ok (e.g. fully baselined)', () => {
@@ -317,6 +329,21 @@ describe('buildDigest', () => {
         "- src/b.ts(4,1): error TS2304: Cannot find name 'shippingCents'.\n",
     );
     expect(digest).not.toContain('grandfathered\'');
+  });
+
+  test('a finding whose key leaves out a place its message names is listed whole, whether or not a baseline masked its check', () => {
+    const ruff = fakeAdapter({ name: 'ruff', slot: 'lint' });
+    const stdout = JSON.stringify([
+      ruffIssue(12, 'F811', 'Redefinition of unused `f` from line 8'),
+      ruffIssue(20, 'F811', 'Redefinition of unused `f` from line 12'),
+      ruffIssue(1, 'F401', '`os` imported but unused'),
+      ruffIssue(2, 'F401', '`os` imported but unused'),
+    ]);
+    const whole = '- a.py:12:1: Redefinition of unused `f` from line 8 [F811]\n- a.py:20:1: Redefinition of unused `f` from line 12 [F811]\n';
+    const plain = buildDigest([run(ruff, outcome({ stdout }))], [check('lint', { adapter: 'ruff' })]) ?? '';
+    expect(plain).toContain(`4 finding(s)\n\n${whole}- a.py:F401:\`os\` imported but unused (2 found)\n`);
+    const masked = check('lint', { adapter: 'ruff', baselined: 2, new_count: 2, new: ['a.py:F811:Redefinition of unused `f` from line …'] });
+    expect(buildDigest([run(ruff, outcome({ stdout }))], [masked])).toContain(`2 grandfathered, not listed\n\n${whole}`);
   });
 
   /**

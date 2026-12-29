@@ -79,6 +79,32 @@ describe('goTestReport', () => {
     });
   });
 
+  /** Verbatim from go 1.27.2, over a `replace` to a module that doesn't compile. */
+  test("a package whose dependency failed to build shows that build's error, which its own output doesn't name", () => {
+    const stdout = [
+      '{"ImportPath":"example.com/ext","Action":"build-output","Output":"# example.com/ext\\n"}',
+      '{"ImportPath":"example.com/ext","Action":"build-output","Output":"../ext/ext.go:4:23: cannot use \\"s\\" (untyped string constant) as int value in return statement\\n"}',
+      '{"ImportPath":"example.com/ext","Action":"build-fail"}',
+      '{"Action":"start","Package":"example.com/api/uses"}',
+      '{"Action":"output","Package":"example.com/api/uses","Output":"FAIL\\texample.com/api/uses [build failed]\\n","OutputType":"frame"}',
+      '{"Action":"fail","Package":"example.com/api/uses","Elapsed":0,"FailedBuild":"example.com/ext"}',
+    ].join('\n');
+    expect(goTestReport(stdout)).toEqual({
+      failed: [{ pkg: 'example.com/api/uses', test: null, output: ['# example.com/ext', '../ext/ext.go:4:23: cannot use "s" (untyped string constant) as int value in return statement'] }],
+      running: [],
+    });
+  });
+
+  test('a hanging test that set an attribute, or asked for its artifact directory, is still running', () => {
+    const stdout = [
+      event('run', 'p', 'TestHang'),
+      event('output', 'p', 'TestHang', '=== ATTR  TestHang ticket ABC-1\n'),
+      event('attr', 'p', 'TestHang'),
+      event('artifacts', 'p', 'TestHang'),
+    ].join('\n');
+    expect(goTestReport(stdout)).toEqual({ failed: [], running: [{ pkg: 'p', test: 'TestHang', output: [] }] });
+  });
+
   test('output that holds no event is no report, and keeps only the last five lines a test printed', () => {
     expect(goTestReport('# example.com/e\ne.go:1:1: expected package\n')).toBeNull();
     const chatty = [event('run', 'p', 'T'), ...Array.from({ length: 8 }, (_, i) => event('output', 'p', 'T', `line ${i}\n`)), event('fail', 'p', 'T')].join('\n');

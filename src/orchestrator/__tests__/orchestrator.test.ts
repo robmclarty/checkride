@@ -469,8 +469,11 @@ describe('runChecks (injected runner)', () => {
       cwd: dir, slots: failFirst, adapters, config: null, runner: failLint, bail: true, json: true,
       stdout: sink().out, stderr: sink().out,
     });
-    expect(result.summary.checks).toHaveLength(1);
-    expect(result.summary.checks[0]?.name).toBe('lint');
+    expect(result.summary.checks_run).toBe(1);
+    expect(result.summary.checks).toMatchObject([
+      { name: 'lint', ok: false },
+      { name: 'types', ok: true, skipped: true, reason: 'not reached: --bail stopped at lint', output_file: null },
+    ]);
   });
 
   /**
@@ -646,7 +649,7 @@ describe('runChecks (wave scheduler)', () => {
     });
     expect(rec.maxInFlight()).toBe(1); // never overlapped despite --concurrency 4
     expect(rec.events).toEqual(['start:a', 'end:a', 'start:b', 'end:b']); // c never started
-    expect(result.summary.checks.map((c) => c.name)).toEqual(['a', 'b']);
+    expect(result.summary.checks.filter((c) => !c.skipped).map((c) => c.name)).toEqual(['a', 'b']);
   });
 
   test('--bail with --concurrency > 1 notes that concurrency was ignored', async () => {
@@ -1787,15 +1790,36 @@ describe('runChecks (baseline-aware)', () => {
 
   test('a run that --bail stopped early names it', async () => {
     const std = sink();
-    const two = [{ name: 'lint' }, { name: 'types' }];
-    const both = [...adapters, fakeAdapter({ name: 'tsc', slot: 'types' })];
+    const all = [...adapters, fakeAdapter({ name: 'tsc', slot: 'types' }), fakeAdapter({ name: 'knip', slot: 'dead' })];
     await runChecks({
-      cwd: dir, slots: two, adapters: both, config: null, bail: true,
-      runner: (r) => Promise.resolve(r.slot === 'lint' ? { ok: false, exit_code: 1, stdout: oxlint([['c.ts', 'no-z', 'new']]), stderr: '' } : { ok: true, exit_code: 0, stdout: '', stderr: '' }),
+      cwd: dir, slots: [{ name: 'lint' }, { name: 'types' }, { name: 'dead' }], adapters: all, config: null, bail: true,
+      runner: (r) => Promise.resolve({ ok: r.slot !== 'types', exit_code: r.slot === 'types' ? 1 : 0, stdout: r.slot === 'lint' ? oxlint([]) : '', stderr: '' }),
       baseline: { schema_version: 1, slots: { lint: [KEY_A] } },
       json: false, stdout: sink().out, stderr: std.out,
     });
     expect(std.lines.join('')).toContain('because a run --bail stopped early sees only part of the pipeline; a full run would prune at least 1');
+    expect(existsSync(baselineFile())).toBe(false);
+  });
+
+  /**
+   * What fails a check can hide the rest of its findings, as a syntax error
+   * hides every other one in its file from a linter, so a key a failed check
+   * doesn't report isn't known to be fixed.
+   */
+  test('a check that failed prunes none of its keys, and a green one beside it still prunes', async () => {
+    const TYPO = 'doc.md::teh';
+    const runWith = (lint: [string, string, string][]): Promise<RunResult> => runChecks({
+      cwd: dir, slots: [{ name: 'lint' }, { name: 'spell' }], adapters: [...adapters, fakeAdapter({ name: 'cspell', slot: 'spell' })], config: null,
+      runner: (r) => Promise.resolve(r.slot === 'lint' ? { ok: false, exit_code: 1, stdout: oxlint(lint), stderr: '' } : { ok: true, exit_code: 0, stdout: '', stderr: '' }),
+      baseline: { schema_version: 1, slots: { lint: [KEY_A, KEY_B], spell: [TYPO] } },
+      json: true, stdout: sink().out, stderr: sink().out,
+    });
+    // KEY_B is gone from the report, and something new fails the check.
+    expect((await runWith([...oneA, ['c.ts', 'no-z', 'new']])).exitCode).toBe(1);
+    expect((await readWritten()).slots).toEqual({ lint: [KEY_A, KEY_B], spell: [] });
+    // With that fixed, the check is green and KEY_B goes.
+    expect((await runWith(oneA)).exitCode).toBe(0);
+    expect((await readWritten()).slots).toEqual({ lint: [KEY_A], spell: [] });
   });
 
   test('a run reading a config outside the repo never prunes the baseline, and says so', async () => {
