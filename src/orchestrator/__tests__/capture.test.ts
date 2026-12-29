@@ -1,7 +1,8 @@
 /**
- * Capture and the `failOnOutput` verdict (S9): what a check's stdout becomes in
- * the output directory under R11.1, and how a tool that reports findings by
- * printing them, then exits 0, still fails its check (F13, F14).
+ * Capture and the verdict on a clean exit (S9): what a check's stdout becomes
+ * in the output directory under R11.1, and how a tool that reports findings by
+ * printing them, then exits 0, still fails its check (F13, F14), by any stdout
+ * under `failOnOutput`, and by its parsed report for a tool such as clippy.
  */
 
 import { existsSync } from 'node:fs';
@@ -253,5 +254,64 @@ describe('the failOnOutput verdict', () => {
     const { result } = await runFormat(prints('main.go\n'), false);
     expect(result.summary.checks[0]).toMatchObject({ ok: true, exit_code: 0 });
     expect(result.summary.checks[0]).not.toHaveProperty('reason');
+  });
+});
+
+describe("clippy's verdict, read from its report", () => {
+  let dir: string;
+  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-report-verdict-')); });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  const ARGS = ['clippy', '--message-format=json', '--', '-W', 'warnings'];
+  const FINISHED = '{"reason":"build-finished","success":true}\n';
+  /** One lint cargo reports, and goes past. */
+  const LINT = `${JSON.stringify({
+    reason: 'compiler-message',
+    message: { level: 'warning', message: 'unused variable: `x`', code: { code: 'unused_variables' }, spans: [{ file_name: 'src/main.rs', line_start: 2, column_start: 9, is_primary: true }] },
+  })}\n${FINISHED}`;
+
+  /** Run the `lint` slot's `clippy` over `stdout` and a clean exit. */
+  async function runClippy(stdout: string): Promise<{ result: RunResult; stderr: string }> {
+    const std = sink();
+    const result = await runChecks({
+      cwd: dir,
+      slots: [{ name: 'lint' }],
+      adapters: [fakeAdapter({ name: 'clippy', slot: 'lint', command: 'cargo', args: ARGS, outputFile: 'lint.jsonl' })],
+      runner: prints(stdout),
+      json: false,
+      stdout: sink().out,
+      stderr: std.out,
+    });
+    return { result, stderr: std.lines.join('') };
+  }
+
+  test('a lint fails it behind exit 0, naming why and listing the lint', async () => {
+    const { result, stderr } = await runClippy(LINT);
+    expect(result).toMatchObject({ ok: false, exitCode: 1 });
+    expect(result.summary.checks[0]).toMatchObject({ ok: false, exit_code: 0, reason: 'clippy exited 0 but reported findings on stdout', output_file: 'lint.jsonl' });
+    expect(stderr).toContain(
+      '           clippy exited 0 but reported findings on stdout\n           src/main.rs:2:9  unused variable: `x`  [unused_variables]\n           full output: .check/lint.jsonl\n',
+    );
+  });
+
+  test('a report with no lint passes it, and no report at all fails it, since nothing says it found none', async () => {
+    const clean = (await runClippy(FINISHED)).result;
+    expect(clean).toMatchObject({ ok: true, exitCode: 0 });
+    expect(clean.summary.checks[0]).not.toHaveProperty('reason');
+    const { result } = await runClippy('');
+    expect(result.summary.checks[0]).toMatchObject({ ok: false, exit_code: 0, reason: 'clippy exited 0 but printed no report checkride can read' });
+  });
+
+  /** Whether a repo's own check named `clippy`, run with `args`, passes on {@link LINT} and a clean exit. */
+  async function own(args: string[]): Promise<boolean | undefined> {
+    const config = { checks: { pedantic: { command: 'cargo', args, name: 'clippy' } } };
+    const { summary } = await runChecks({ cwd: dir, slots: [], adapters: [], config, runner: prints(LINT), json: true, stdout: sink().out, stderr: sink().out });
+    return summary.checks[0]?.ok;
+  }
+
+  test("a repo's own check under that name is read the same way, and by its exit code where its warnings pass", async () => {
+    expect(await own(ARGS)).toBe(false);
+    expect(await own(['clippy', '--message-format=json'])).toBe(true);
+    expect(await own(['clippy', '--', '-W', 'warnings'])).toBe(true);
   });
 });

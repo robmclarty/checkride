@@ -134,9 +134,29 @@ describe('staticcheck', () => {
   });
 });
 
+/** The rust pack's clippy argv, with `level` in place of its `-W warnings`. */
+function clippy(...level: string[]): string[] {
+  return ['cargo', 'clippy', '--workspace', '--all-targets', '--message-format=json', '--', ...level];
+}
+
+/** What cargo prints of a build that finished with one `compiler-message`. */
+function reported(message: Record<string, unknown>): string {
+  return `${JSON.stringify({ reason: 'compiler-message', message })}\n{"reason":"build-finished","success":true}\n`;
+}
+
+/** Why the clippy run that printed `stdout` stopped short under `argv`, or `null`. */
+function clippyShort(stdout: string, argv: readonly string[], stderr = ''): string | null | undefined {
+  const parser = parserFor('clippy');
+  const context = { argv, root: 'rs', output: { stdout, stderr } };
+  return parser?.stoppedShort?.(parser.parse(stdout, context) ?? [], context);
+}
+
 describe('clippy and cargo check', () => {
+  const WARN = clippy('-W', 'warnings');
+  const DENY = clippy('-D', 'warnings');
+
   test('under -D warnings every diagnostic is an error and gates, reported once though cargo prints it per target', () => {
-    const findings = parse('clippy', 'findings-clippy.jsonl', { root: 'rs' });
+    const findings = parse('clippy', 'findings-clippy.jsonl', { argv: DENY, root: 'rs' });
     expect(findings).toEqual([
       {
         file: 'rs/crates/core/src/lib.rs',
@@ -152,13 +172,70 @@ describe('clippy and cargo check', () => {
     ]);
   });
 
-  test('without -D warnings its warnings, rustc lints included, do not gate', () => {
-    const findings = parse('clippy', 'findings-clippy-warnings.jsonl', { root: 'rs' });
+  test("under -W warnings each lint gates as a warning, rustc's included, in the crate above one with a lint too", () => {
+    const findings = parse('clippy', 'findings-clippy-warnings.jsonl', { argv: WARN, root: 'rs' });
     expect(findings.map((f) => [f.file, f.rule, f.severity, f.gates])).toEqual([
-      ['rs/crates/core/src/lib.rs', 'clippy::needless_return', 'warning', false],
-      ['rs/crates/core/src/lib.rs', 'clippy::ptr_arg', 'warning', false],
-      ['rs/crates/cli/src/main.rs', 'unused_variables', 'warning', false],
+      ['rs/crates/core/src/lib.rs', 'clippy::needless_return', 'warning', true],
+      ['rs/crates/core/src/lib.rs', 'clippy::ptr_arg', 'warning', true],
+      ['rs/crates/cli/src/main.rs', 'unused_variables', 'warning', true],
     ]);
+  });
+
+  test.each<{ level: string[]; gates: boolean }>([
+    { level: ['-Wwarnings'], gates: true },
+    { level: ['--warn', 'warnings'], gates: true },
+    { level: ['--warn=warnings'], gates: true },
+    { level: ['-W', 'warnings', '-A', 'clippy::style'], gates: true },
+    { level: [], gates: false },
+    { level: ['-W', 'clippy::pedantic'], gates: false },
+    { level: ['-A', 'warnings'], gates: false },
+  ])('under `-- $level` a lint left a warning gates: $gates, and the report is the verdict where it does', ({ level, gates }) => {
+    const argv = clippy(...level);
+    expect(parse('clippy', 'findings-clippy-warnings.jsonl', { argv }).map((f) => f.gates)).toEqual([gates, gates, gates]);
+    expect(parserFor('clippy')?.reportDecides?.(argv)).toBe(gates);
+  });
+
+  test('its report is the verdict only where it prints one, and an argv nobody gave reads as the pack\'s', () => {
+    expect(parserFor('clippy')?.reportDecides?.(['cargo', 'clippy', '--', '-W', 'warnings'])).toBe(false);
+    expect(parserFor('clippy')?.reportDecides?.(['cargo', 'clippy', '--message-format', 'json', '--', '-W', 'warnings'])).toBe(true);
+    expect(parserFor('cargo-check')?.reportDecides).toBeUndefined();
+    expect(parse('clippy', 'findings-clippy-warnings.jsonl').every((f) => f.gates)).toBe(true);
+  });
+
+  test("clippy's word on its own config file names no lint and doesn't gate, while a lint with no place does", () => {
+    // From clippy 0.1.99 over a `clippy.toml` with a renamed field, which `-D warnings` never failed on either.
+    const deprecated = reported({ level: 'warning', message: 'use of a deprecated field', code: null, spans: [{ file_name: 'clippy.toml', line_start: 1, column_start: 1, is_primary: true }] });
+    expect(attempt('clippy', deprecated)).toMatchObject([{ file: 'clippy.toml', rule: '', gates: false }]);
+    const placeless = reported({ level: 'warning', message: 'no place', code: { code: 'clippy::some_lint' }, spans: [] });
+    expect(attempt('clippy', placeless)).toMatchObject([{ file: '', rule: 'clippy::some_lint', gates: true }]);
+  });
+
+  test('an error stops cargo short of the crates that depend on its own, and what gets past it is said where it can', () => {
+    const at = 'clippy stopped short at `` rs/crates/core/src/lib.rs:9:5 unneeded `return` statement [clippy::needless_return] `` (cargo checks no crate that depends on one with an error';
+    // The same report is a denied lint's under `-W warnings`, and any lint's under `-D warnings`.
+    expect(clippyShort(read('findings-clippy.jsonl'), WARN)).toBe(`${at}; set the lint to \`warn\`, which still fails the check)`);
+    expect(clippyShort(read('findings-clippy.jsonl'), DENY)).toBe(`${at}; run clippy with \`-W warnings\` instead of \`-D warnings\`, which still fails the check)`);
+    // Under an argv whose warnings pass, a warning wouldn't fail the check.
+    expect(clippyShort(read('findings-clippy.jsonl'), clippy())).toBe(`${at})`);
+    // No setting gets cargo past a crate that doesn't compile.
+    expect(clippyShort(read('findings-cargo-check.jsonl'), WARN)).toBe(
+      'clippy stopped short at `rs/crates/cli/src/main.rs:3:22 mismatched types [E0308]` (cargo checks no crate that depends on one with an error)',
+    );
+  });
+
+  test('a build that failed on no diagnostic stopped short too, for the reason on stderr', () => {
+    const failed = '{"reason":"build-finished","success":false}\n';
+    // Verbatim from cargo 1.99.0, over a crate whose build script panics.
+    const stderr = "   Compiling kit v0.1.0 (/tmp/fixture-repo/rs)\nerror: failed to run custom build command for `kit v0.1.0 (/tmp/fixture-repo/rs)`\n\nCaused by:\n  process didn't exit successfully: `build-script-build` (exit status: 101)\n";
+    expect(clippyShort(failed, WARN, stderr)).toBe('clippy stopped short: `` error: failed to run custom build command for `kit v0.1.0 (/tmp/fixture-repo/rs)` ``');
+    expect(clippyShort(failed, WARN)).toBe("clippy stopped short: cargo's build failed");
+  });
+
+  test('a run that reached every crate stopped short of none, whatever it found', () => {
+    expect(clippyShort(read('findings-clippy-warnings.jsonl'), WARN)).toBeNull();
+    // A message can quote the record of a failed build without being one.
+    const quoting = reported({ level: 'warning', message: 'found {"reason":"build-finished","success":false} in a string', code: { code: 'x' }, spans: [] });
+    expect(clippyShort(quoting, WARN)).toBeNull();
   });
 
   test("cargo check's type error is a finding, and its spanless failure-notes are none", () => {
@@ -222,6 +299,16 @@ describe('shellcheck', () => {
   test('an argv that hides shellcheck, or none at all, reads as the default', () => {
     expect(parse('shellcheck', 'findings-shellcheck.json', { argv: ['sh', '-c', 'lint.sh --severity=error'] }).every((f) => f.gates)).toBe(true);
     expect(parse('shellcheck', 'findings-shellcheck.json').every((f) => f.gates)).toBe(true);
+  });
+
+  /** Why a run that printed `stderr` stopped short, or `null`. */
+  const short = (stderr: string): string | null | undefined => parserFor('shellcheck')?.stoppedShort?.([], { argv: ARGV, root: undefined, output: { stdout: '', stderr } });
+
+  test("a script it couldn't open stops the run short", () => {
+    // Verbatim from shellcheck 0.11.0 over a script that was renamed away: exit 2, and `{"comments":[…]}` for the rest.
+    const missing = 'scripts/b.sh: scripts/b.sh: openBinaryFile: does not exist (No such file or directory)\n';
+    expect(short(missing)).toBe("shellcheck couldn't read `scripts/b.sh`");
+    expect(short('')).toBeNull();
   });
 
   test('output with no comments array is untrustworthy', () => {
@@ -500,6 +587,11 @@ const ODIN_REPO = '/private/tmp/fixture-odin';
 /** The vet row's registry args, under which a warning exits 1. */
 const ODIN_VET_ARGV = ['odin', 'check', '.', '-no-entry-point', '-json-errors', '-thread-count:1', '-max-error-count:100000', '-vet', '-warnings-as-errors'];
 
+/** An odin report of one entry of type `warning` at `b.odin:9:14`, saying `msgs`. */
+function odinWarning(msgs: string[]): string {
+  return JSON.stringify({ error_count: 1, errors: [{ type: 'warning', pos: { file: '/r/b.odin', offset: 0, line: 9, column: 14, end_column: 15 }, msgs }] });
+}
+
 describe('the odin pack’s parser', () => {
   test('one parser reads stderr for each row that runs odin check, and keys the baseline for each', () => {
     for (const adapter of ['odin-check', 'odin-vet', 'odin-unused']) {
@@ -534,6 +626,15 @@ describe('the odin pack’s parser', () => {
       key: '::Warning: given -define:UNUSED_THING is unused in the project',
     });
     expect(parse('odin-vet', 'findings-odin-null-pos.json', { root: 'game', argv: ODIN_VET_ARGV })[0]?.gates).toBe(true);
+  });
+
+  test('a warning with a position is one by its type alone, and a syntax error that carries that type stays an error', () => {
+    // Verbatim from odin dev-2026-11a over a call to a deprecated procedure, and an unterminated block.
+    const context = { root: undefined, repoRoot: '/r', argv: ['odin', 'check', '.', '-json-errors'] };
+    const [deprecated] = parserFor('odin-check')?.parse(odinWarning(['old_name is deprecated: use new_name']), context) ?? [];
+    expect(deprecated).toMatchObject({ file: 'b.odin', line: 9, severity: 'warning', gates: false });
+    const [syntax] = parserFor('odin-check')?.parse(odinWarning(["Syntax Error: Expected '}', got 'EOF'"]), context) ?? [];
+    expect(syntax).toMatchObject({ severity: 'error', gates: true });
   });
 
   test('a syntax error, which the compiler stops at before checking anything, is a finding of a run that stopped short', () => {

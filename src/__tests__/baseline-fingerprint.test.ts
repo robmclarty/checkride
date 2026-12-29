@@ -7,13 +7,13 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import type { Adapter, Slot } from '../adapters.js';
-import { ADAPTERS } from '../adapters.js';
 import type { Fingerprint } from '../baseline/index.js';
-import { applyBaseline, BASELINE_FILE, findingText, fingerprint, gatingFindings, isFingerprintable, observedTally, stoppedShortReason, tally } from '../baseline/index.js';
+import { applyBaseline, BASELINE_FILE, findingText, fingerprint, gatingFindings, isFingerprintable, observedTally, reportFailure, stoppedShortReason, tally } from '../baseline/index.js';
 import { runBaseline } from '../baseline-command.js';
 import type { CheckrideConfig } from '../config.js';
 import type { CheckRunner } from '../orchestrator/index.js';
 import { runChecks } from '../orchestrator/index.js';
+import { PACKS } from '../packs/index.js';
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const read = (name: string): string => readFileSync(join(FIXTURES, name), 'utf8');
@@ -34,7 +34,7 @@ const AST_GREP_SEVERITIES = read('baseline-ast-grep-severities.json');
 
 /** A registry adapter's argv, as it spawns with no config override: command, then args. */
 function registryArgv(name: string): string[] {
-  const adapter = ADAPTERS.find((a) => a.name === name);
+  const adapter = Object.values(PACKS).flatMap((pack) => pack.adapters).find((a) => a.name === name);
   if (!adapter) throw new Error(`no registry adapter named ${name}`);
   return [adapter.command, ...adapter.args];
 }
@@ -566,18 +566,33 @@ describe('fingerprint — support boundary', () => {
   });
 });
 
+/** What a check printed on stdout alone. */
+function onStdout(stdout: string): { stdout: string; stderr: string } {
+  return { stdout, stderr: '' };
+}
+
+/** A baseline file that grandfathers one of each of `keys` for the rust target's `lint`. */
+function rustBaseline(keys: readonly string[]): string {
+  return `${JSON.stringify({ schema_version: 1, slots: { 'rs:lint': keys }, counts: { 'rs:lint': {} } }, null, 2)}\n`;
+}
+
 describe('fingerprint — the go, rust and bash packs (step 50)', () => {
   // Real captures from a scratch repo at /tmp/fixture-repo: golangci-lint
   // 2.14.0 and staticcheck 0.8.2 over a module in svc/, clippy and cargo check
   // from Rust 1.99.0 over a workspace in rs/, and shellcheck 0.11.0 in scripts/.
   const STATICCHECK = read('findings-staticcheck.jsonl');
+  /** The workspace as clippy reports it with its lints left warnings, and with `core`'s made errors, which keep cargo from `cli`. */
+  const CLIPPY = read('findings-clippy-warnings.jsonl');
+  const CLIPPY_STOPPED = read('findings-clippy.jsonl');
+  const CLIPPY_ARGV = registryArgv('clippy');
 
   test("each linter's gating findings key the baseline, its paths from the repo root", () => {
     expect(fingerprint('golangci-lint', read('findings-golangci-lint.json'), undefined, 'svc')?.size).toBe(4);
-    expect(fingerprint('clippy', read('findings-clippy.jsonl'), undefined, 'rs')).toEqual(
+    expect(fingerprint('clippy', read('findings-clippy-warnings.jsonl'), CLIPPY_ARGV, 'rs')).toEqual(
       new Set([
         'rs/crates/core/src/lib.rs:clippy::needless_return:unneeded `return` statement',
         'rs/crates/core/src/lib.rs:clippy::ptr_arg:writing `&Vec` instead of `&[_]` involves a new object where a slice will do',
+        'rs/crates/cli/src/main.rs:unused_variables:unused variable: `unused`',
       ]),
     );
     // SC2086 fires twice in deploy.sh, and both key alike.
@@ -593,8 +608,26 @@ describe('fingerprint — the go, rust and bash packs (step 50)', () => {
     );
   });
 
-  test('clippy warnings that -D warnings would not fail key nothing: supported, but clean', () => {
-    expect(fingerprint('clippy', read('findings-clippy-warnings.jsonl'))).toEqual(new Set());
+  test('clippy warnings the argv lets pass key nothing: supported, but clean', () => {
+    expect(fingerprint('clippy', CLIPPY, ['cargo', 'clippy', '--message-format=json'])).toEqual(new Set());
+  });
+
+  test("a clippy run cargo stopped at a crate's error keys nothing, since the crates that depend on it went unchecked", () => {
+    expect(fingerprint('clippy', CLIPPY_STOPPED, CLIPPY_ARGV)).toBeNull();
+    expect(fingerprint('clippy', CLIPPY_STOPPED, [...CLIPPY_ARGV.slice(0, -2), '-D', 'warnings'])).toBeNull();
+    // A reader still sees what it found.
+    expect(tally('clippy', CLIPPY_STOPPED, CLIPPY_ARGV)?.size).toBe(2);
+  });
+
+  test('a clippy run that exited 0 failed all the same where its report holds a lint, or is none at all', () => {
+    expect(reportFailure('clippy', onStdout(CLIPPY), CLIPPY_ARGV)).toBe('clippy exited 0 but reported findings on stdout');
+    expect(reportFailure('clippy', onStdout('{"reason":"build-finished","success":true}\n'), CLIPPY_ARGV)).toBeNull();
+    expect(reportFailure('clippy', onStdout(''), CLIPPY_ARGV)).toBe('clippy exited 0 but printed no report checkride can read');
+    // Its exit code decides where its warnings pass, or print as text; and so does every other tool's.
+    expect(reportFailure('clippy', onStdout(CLIPPY), ['cargo', 'clippy', '--message-format=json'])).toBeNull();
+    expect(reportFailure('clippy', onStdout(''), ['cargo', 'clippy', '--', '-W', 'warnings'])).toBeNull();
+    expect(reportFailure('oxlint', onStdout(OXLINT), OXLINT_ARGV)).toBeNull();
+    expect(reportFailure('no-such-tool', onStdout('x'), [])).toBeNull();
   });
 
   test("cargo check's errors are never keyed, since it stops at the first crate with errors", () => {
@@ -616,6 +649,71 @@ describe('fingerprint — the go, rust and bash packs (step 50)', () => {
       expect(baseline.slots['svc:lint']).toEqual([...(fingerprint('staticcheck', STATICCHECK, undefined, 'svc', '/tmp/fixture-repo') ?? [])].toSorted());
       const run = await runChecks({ cwd: dir, config, runner, baseline, only: ['svc:lint'], stderr: quiet });
       expect(run.summary.checks.find((c) => c.name === 'svc:lint')).toMatchObject({ ok: true, baselined: 2 });
+    });
+
+    /** Run the rust pack's `lint` over `stdout`, against the baseline on disk. */
+    const lint = async (stdout: string, exit_code = 0, stderr = '') => {
+      const runner: CheckRunner = () => Promise.resolve({ ok: exit_code === 0, exit_code, stdout, stderr });
+      const quiet = { write: () => true };
+      const { summary } = await runChecks({ cwd: dir, config: RUST, runner, only: ['rs:lint'], stdout: quiet, stderr: quiet });
+      return summary.checks.find((c) => c.name === 'rs:lint');
+    };
+    const RUST: CheckrideConfig = { targets: { rs: { lang: 'rust', root: 'rs', checks: { lint: 'clippy' } } } };
+    const CORE = [
+      'rs/crates/core/src/lib.rs:clippy::needless_return:unneeded `return` statement',
+      'rs/crates/core/src/lib.rs:clippy::ptr_arg:writing `&Vec` instead of `&[_]` involves a new object where a slice will do',
+    ];
+    const CLI = 'rs/crates/cli/src/main.rs:unused_variables:unused variable: `unused`';
+
+    test("a baseline that holds one crate's clippy findings still fails on a new one in the crate that depends on it", async () => {
+      await writeFile(join(dir, BASELINE_FILE), rustBaseline(CORE));
+      expect(await lint(CLIPPY)).toMatchObject({
+        ok: false,
+        exit_code: 0,
+        reason: 'clippy exited 0 but reported findings on stdout',
+        baselined: 2,
+        new_count: 1,
+        new: [CLI],
+      });
+      await writeFile(join(dir, BASELINE_FILE), rustBaseline([CLI, ...CORE]));
+      const masked = await lint(CLIPPY);
+      expect(masked).toMatchObject({ ok: true, exit_code: 0, baselined: 3 });
+      expect(masked).not.toHaveProperty('reason');
+    });
+
+    test('a clippy run cargo stopped is masked by no baseline and prunes none of it, says why, and lists what it found that is new', async () => {
+      const held = rustBaseline(CORE);
+      await writeFile(join(dir, BASELINE_FILE), held);
+      const why = 'clippy stopped short at `` rs/crates/core/src/lib.rs:9:5 unneeded `return` statement [clippy::needless_return] `` (cargo checks no crate that depends on one with an error; set the lint to `warn`, which still fails the check), so the baseline neither masked its findings nor pruned its keys';
+      const stopped = await lint(CLIPPY_STOPPED, 101);
+      expect(stopped).toMatchObject({ ok: false, exit_code: 101, reason: why });
+      for (const field of ['baselined', 'new_count', 'new']) expect(stopped).not.toHaveProperty(field);
+      expect(await readFile(join(dir, BASELINE_FILE), 'utf8')).toBe(held);
+
+      await writeFile(join(dir, BASELINE_FILE), rustBaseline(CORE.slice(0, 1)));
+      expect(await lint(CLIPPY_STOPPED, 101)).toMatchObject({ ok: false, reason: why, new_count: 1, new: CORE.slice(1) });
+
+      // A build script that failed printed one crate's findings, and its own failure on stderr alone.
+      const failed = CLIPPY.replace('{"reason":"build-finished","success":true}', '{"reason":"build-finished","success":false}');
+      await writeFile(join(dir, BASELINE_FILE), rustBaseline([CLI, ...CORE]));
+      expect(await lint(failed, 101, 'error: failed to run custom build command for `x v0.1.0`\n')).toMatchObject({
+        ok: false,
+        reason: 'clippy stopped short: `` error: failed to run custom build command for `x v0.1.0` ``, so the baseline neither masked its findings nor pruned its keys',
+      });
+    });
+
+    test('a capture grandfathers clippy findings behind a clean exit, and keeps the keys it held where cargo stopped', async () => {
+      const said: string[] = [];
+      const capture = async (stdout: string, exit_code: number) => {
+        const runner: CheckRunner = () => Promise.resolve({ ok: exit_code === 0, exit_code, stdout, stderr: '' });
+        await runBaseline({ cwd: dir, config: RUST, runner, stdout: { write: () => true }, stderr: { write: (t: string) => { said.push(t); return true; } } });
+        return readFile(join(dir, BASELINE_FILE), 'utf8');
+      };
+      const captured = await capture(CLIPPY, 0);
+      expect(captured).toBe(rustBaseline([CLI, ...CORE]));
+      expect(await capture(CLIPPY_STOPPED, 101)).toBe(captured);
+      expect(said.join('')).toContain("baseline: rs:lint didn't reach every error (clippy stopped short at ");
+      expect(said.join('')).toContain('so it keeps its 3 previous key(s)\n');
     });
   });
 });
@@ -667,6 +765,58 @@ describe('fingerprint — the docs, spell and type-checker parsers (step 51)', (
       const run = await runChecks({ cwd: dir, config, runner: markdownRun, baseline, only: ['docs'], stderr: quiet });
       expect(run.summary.checks.find((c) => c.name === 'docs')).toMatchObject({ ok: true, baselined: 9 });
     });
+  });
+});
+
+describe('fingerprint — a tool a signal killed beneath its launcher or its shell', () => {
+  /** What cspell printed of the first file before it was killed: one of its four words. */
+  const PARTIAL = `${CSPELL.split('\n')[0] ?? ''}\n`;
+  const PNPM = '[ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL] Command was killed with SIGKILL (Forced termination): cspell lint --no-progress';
+  const YARN = 'error Command failed with signal "SIGKILL".';
+  type Outcome = { ok: boolean; exit_code: number; stdout: string; stderr: string };
+  const ended = (over: Partial<Outcome>): Outcome => ({ ok: false, exit_code: 1, stdout: PARTIAL, stderr: '', ...over });
+
+  test.each<{ by: string; outcome: Partial<Outcome>; says: string }>([
+    { by: "pnpm's line on stdout", outcome: { stdout: `${PARTIAL}undefined\n${PNPM}\n` }, says: `\`${PNPM}\`` },
+    { by: "yarn 1's line on stderr", outcome: { stderr: `${YARN}\n` }, says: `\`${YARN}\`` },
+    { by: "yarn 1's line for `yarn exec`", outcome: { stderr: 'error Command failed.\nExit signal: SIGKILL\nCommand: cspell\n' }, says: '`Exit signal: SIGKILL`' },
+    { by: 'a shell, for an abort', outcome: { exit_code: 134 }, says: 'killed by SIGABRT (exit 134)' },
+    { by: 'a shell, for an out-of-memory kill', outcome: { exit_code: 137 }, says: 'killed by SIGKILL (exit 137)' },
+  ])('is told by $by, and keys nothing, since it may not have reached every finding', ({ outcome, says }) => {
+    expect(observedTally('cspell', ended(outcome))).toBeNull();
+    expect(stoppedShortReason('cspell', ended(outcome))).toBe(`cspell stopped short: ${says}`);
+    // An adapter the baseline doesn't key has nothing to hold back.
+    expect(stoppedShortReason('go-build', ended(outcome))).toBeNull();
+  });
+
+  test('is never read into a run that passed, one that failed by itself, or an exit code no signal gives', () => {
+    expect(observedTally('cspell', ended({ ok: true, exit_code: 0, stdout: `${PARTIAL}${PNPM}\n` }))?.size).toBe(1);
+    expect(observedTally('cspell', ended({ stderr: 'error Command failed with exit code 1.\n' }))?.size).toBe(1);
+    for (const exit_code of [1, 2, 127, 128, 255]) expect(observedTally('cspell', ended({ exit_code }))?.size, String(exit_code)).toBe(1);
+    // A finding that quotes the line isn't the line.
+    const quoting = 'docs/a.md:1:1 - Unknown word (killed) in "Command was killed with SIGKILL"\n';
+    expect(observedTally('cspell', ended({ stdout: quoting }))?.size).toBe(1);
+  });
+
+  test('stays red with every finding grandfathered, saying why, and prunes no key it never reached', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'checkride-killed-'));
+    try {
+      const quiet = { write: () => true };
+      const slots: Slot[] = [{ name: 'spell' }];
+      const adapters: Adapter[] = [{ name: 'cspell', slot: 'spell', description: 'cspell', detect: [], command: 'pnpm', args: ['exec', 'cspell'], outputFile: null, devDeps: {} }];
+      const whole: CheckRunner = () => Promise.resolve(ended({ stdout: CSPELL }));
+      await runBaseline({ cwd: dir, slots, adapters, config: null, runner: whole, stdout: quiet, stderr: quiet });
+      const captured = await readFile(join(dir, BASELINE_FILE), 'utf8');
+      const killed: CheckRunner = () => Promise.resolve(ended({ stdout: `${PARTIAL}${PNPM}\n` }));
+      const { summary } = await runChecks({ cwd: dir, slots, adapters, config: null, runner: killed, stdout: quiet, stderr: quiet });
+      expect(summary.checks[0]).toMatchObject({
+        ok: false,
+        reason: `cspell stopped short: \`${PNPM}\`, so the baseline neither masked its findings nor pruned its keys`,
+      });
+      expect(await readFile(join(dir, BASELINE_FILE), 'utf8')).toBe(captured);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -758,6 +908,15 @@ describe('fingerprint — tsc', () => {
       expect(await run(BUILD)).toMatchObject({ ok: true, baselined: 8 });
     });
 
+    test("a content mapper's own error stays red beside grandfathered ones, since tsc checks none of the project it's in", async () => {
+      await runBaseline({ cwd: dir, slots, adapters, config: null, runner: tscPrinting(BUILD), stdout: quiet, stderr: quiet });
+      const captured = await readFile(join(dir, BASELINE_FILE), 'utf8');
+      // As tsc 7.1.2 prints one: under the mapper's prefix rather than `TS`, and with none of app's other errors.
+      const check = await run(`${LIB_ONLY}app/src/thing.box(1,1): error box42: the box is open\n`);
+      expect(check).toMatchObject({ ok: false, reason: expect.stringContaining('tsc stopped short at `app/src/thing.box(1,1): error box42: the box is open`') as unknown });
+      expect(await readFile(join(dir, BASELINE_FILE), 'utf8')).toBe(captured);
+    });
+
     test("a tsc killed under pnpm after printing only grandfathered errors stays red, and prunes none of the rest", async () => {
       await runBaseline({ cwd: dir, slots, adapters, config: null, runner: tscPrinting(BUILD), stdout: quiet, stderr: quiet });
       const captured = await readFile(join(dir, BASELINE_FILE), 'utf8');
@@ -797,6 +956,27 @@ describe('fingerprint — tsc', () => {
         "baseline: types didn't reach every error (tsc stopped short at `lib/src/broken.ts(1,34): error TS1005: ',' expected.`), so it keeps its 6 previous key(s)\n",
       );
       expect(await readFile(join(dir, BASELINE_FILE), 'utf8')).toBe(captured);
+    });
+
+    test('a new finding whose key leaves out a place its message names is shown whole beneath it, and any other by its key alone', async () => {
+      const issues = [
+        { FromLinter: 'dupl', Text: '13-29 lines are duplicate of `main.go:31-47`', Pos: { Filename: 'main.go', Line: 13, Column: 1 } },
+        { FromLinter: 'errcheck', Text: 'Error return value of `os.Remove` is not checked', Pos: { Filename: 'main.go', Line: 5, Column: 1 } },
+      ];
+      const go: CheckRunner = () => Promise.resolve({ ok: false, exit_code: 1, stdout: JSON.stringify({ Issues: issues }), stderr: '' });
+      await writeFile(join(dir, BASELINE_FILE), '{ "schema_version": 1, "slots": { "lint": [] } }\n');
+      const said: string[] = [];
+      await runChecks({
+        cwd: dir, slots: [{ name: 'lint' }], adapters: [{ name: 'golangci-lint', slot: 'lint', description: 'golangci-lint', detect: [], command: 'golangci-lint', args: [], outputFile: null, devDeps: {} }],
+        config: null, runner: go, stdout: quiet, stderr: { write: (t: string) => { said.push(t); return true; } },
+      });
+      expect(said.join('')).toContain(
+        '           2 new, not in baseline:\n' +
+          '             main.go:dupl:… lines are duplicate of `main.go:…`\n' +
+          '               main.go:13:1: 13-29 lines are duplicate of `main.go:31-47` [dupl]\n' +
+          '             main.go:errcheck:Error return value of `os.Remove` is not checked\n' +
+          '           full output:',
+      );
     });
 
     test("a run's new findings list each key, and beneath it the findings tsc printed under it", async () => {

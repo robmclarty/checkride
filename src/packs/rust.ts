@@ -65,7 +65,10 @@ export const RUST_PACK: Pack = {
       description: 'clippy: Rust lints, warnings included',
       detect: CARGO_ROOT,
       command: 'pnpm',
-      args: ['exec', 'cargo-clippy', '--workspace', '--all-targets', '--message-format=json', '--', '-D', 'warnings'],
+      // `-W warnings` and not `-D`: cargo checks no crate that depends on one
+      // with an error. clippy then exits 0 over a lint, and its report fails
+      // the check (`findings/parsers/cargo.ts`).
+      args: ['exec', 'cargo-clippy', '--workspace', '--all-targets', '--message-format=json', '--', '-W', 'warnings'],
       outputFile: 'lint.jsonl',
       fixArgs: ['exec', 'cargo-clippy', '--fix', '--allow-dirty', '--allow-staged', '--workspace', '--all-targets'],
       lock: LOCK,
@@ -75,7 +78,7 @@ export const RUST_PACK: Pack = {
       name: 'cargo-machete',
       slot: 'dead',
       description: 'cargo-machete: unused Rust dependencies',
-      // Unused code is rustc's dead_code lint, which clippy fails under -D warnings.
+      // Unused code is rustc's dead_code lint, which the clippy check fails on.
       detect: [],
       detectPin: 'cargo-machete',
       command: 'pnpm',

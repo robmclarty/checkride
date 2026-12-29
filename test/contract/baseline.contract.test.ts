@@ -60,6 +60,21 @@ const OXLINT_KEYS = [
 /** cspell's default reporter line. */
 const CSPELL_REPORT = 'docs/old.md:3:7 - teh\n';
 
+/** `cargo clippy --message-format=json`: the `compiler-message` of one lint, a warning cargo goes past or an error it stops at. */
+function cargoLint(level: string, code: string, line: number): string {
+  return JSON.stringify({ reason: 'compiler-message', message: { level, code: { code }, message: `${code} fired`, spans: [{ file_name: 'src/lib.rs', line_start: line, column_start: 1, is_primary: true }] } });
+}
+
+/** A clippy that printed `stdout` and exited `exit_code`. */
+function clippyPrinting(stdout: string, exit_code: number): CheckRunner {
+  return () => Promise.resolve({ ok: exit_code === 0, exit_code, stdout, stderr: '' });
+}
+
+/** The report of a build that printed `lints`, its last record saying whether it finished. */
+function cargoReport(success: boolean, ...lints: string[]): string {
+  return `${[...lints, JSON.stringify({ reason: 'build-finished', success })].join('\n')}\n`;
+}
+
 /** vale --output=JSON: an alert report with one error and one warning, and a runtime-error report. */
 const VALE_ALERTS = JSON.stringify({
   'docs/a.md': [
@@ -271,15 +286,14 @@ describe('checkride.baseline.json', () => {
     // staticcheck prints absolute paths, and a key names them from the repo root.
     const staticcheck = '{"code":"S1003","severity":"error","location":{"file":"/repo/svc/store.go","line":16,"column":5},"message":"use strings.Contains"}\n';
     expect(fingerprint('staticcheck', staticcheck, undefined, 'svc', '/repo')).toEqual(new Set(['svc/store.go:S1003:use strings.Contains']));
-    const cargo = [
-      JSON.stringify({
-        reason: 'compiler-message',
-        message: { level: 'error', code: { code: 'clippy::ptr_arg' }, message: 'writing `&Vec`', spans: [{ file_name: 'src/lib.rs', line_start: 13, column_start: 24, is_primary: true }] },
-      }),
-      JSON.stringify({ reason: 'build-finished', success: false }),
-    ].join('\n');
-    expect(fingerprint('clippy', cargo)).toEqual(new Set(['src/lib.rs:clippy::ptr_arg:writing `&Vec`']));
-    expect(fingerprint('cargo-check', cargo)).toBeNull();
+    const clippyArgv = ['cargo', 'clippy', '--message-format=json', '--'];
+    const warned = cargoReport(true, cargoLint('warning', 'clippy::ptr_arg', 13));
+    expect(fingerprint('clippy', warned, [...clippyArgv, '-W', 'warnings'])).toEqual(new Set(['src/lib.rs:clippy::ptr_arg:clippy::ptr_arg fired']));
+    expect(fingerprint('clippy', warned, clippyArgv)).toEqual(new Set());
+    // cargo checks no crate that depends on one with an error, so a run that hit one, as each lint is under `-D warnings`, keys nothing.
+    const stopped = cargoReport(false, cargoLint('error', 'clippy::ptr_arg', 13));
+    for (const level of ['-W', '-D']) expect(fingerprint('clippy', stopped, [...clippyArgv, level, 'warnings']), level).toBeNull();
+    expect(fingerprint('cargo-check', stopped)).toBeNull();
     const shellcheck = JSON.stringify({ comments: [{ file: 'deploy.sh', line: 9, column: 19, level: 'style', code: 2006, message: 'Use $(...).' }] });
     expect(fingerprint('shellcheck', shellcheck, ['shellcheck', '-f', 'json1'])).toEqual(new Set(['deploy.sh:SC2006:Use $(...).']));
     expect(fingerprint('shellcheck', shellcheck, ['shellcheck', '-f', 'json1', '--severity=warning'])).toEqual(new Set());
@@ -352,6 +366,31 @@ describe('checkride.baseline.json', () => {
     expect(types?.baselined).toBeUndefined();
     expect(types?.reason).toBe("tsc stopped short at `src/b.ts(2,1): error TS1005: ';' expected.`, so the baseline neither masked its findings nor pruned its keys");
     expect(validateSummary(result.summary), JSON.stringify(validateSummary.errors)).toBe(true);
+    expect(await readFile(baselinePath(), 'utf8')).toBe(before);
+  });
+
+  test('a clippy run cargo stopped, a baseline present, is unmasked and prunes nothing, says why, and lists the findings the baseline lacks', async () => {
+    const lintSlots: Slot[] = [{ name: 'lint' }];
+    const lintAdapters: Adapter[] = [{ ...adapter('clippy', 'lint', 'lint.jsonl'), command: 'cargo', args: ['clippy', '--message-format=json', '--', '-W', 'warnings'] }];
+    const over = { cwd: dir, slots: lintSlots, adapters: lintAdapters, config: null, stdout: sink().out, stderr: sink().out };
+
+    // A lint is a warning cargo goes past, so the run exits 0 and its report fails it.
+    await runBaseline({ ...over, runner: clippyPrinting(cargoReport(true, cargoLint('warning', 'clippy::a', 3)), 0) });
+    const before = await readFile(baselinePath(), 'utf8');
+    expect(JSON.parse(before)).toMatchObject({ slots: { lint: ['src/lib.rs:clippy::a:clippy::a fired'] } });
+
+    // A lint a crate denies is an error, which cargo stops at.
+    const denied = cargoReport(false, cargoLint('error', 'clippy::a', 3), cargoLint('warning', 'clippy::b', 9));
+    const { summary } = await runChecks({ ...over, runner: clippyPrinting(denied, 101), json: true });
+    expect(summary.checks[0]).toMatchObject({
+      ok: false,
+      exit_code: 101,
+      reason: 'clippy stopped short at `src/lib.rs:3:1 clippy::a fired [clippy::a]` (cargo checks no crate that depends on one with an error; set the lint to `warn`, which still fails the check), so the baseline neither masked its findings nor pruned its keys',
+      new_count: 1,
+      new: ['src/lib.rs:clippy::b:clippy::b fired'],
+    });
+    expect(summary.checks[0]?.baselined).toBeUndefined();
+    expect(validateSummary(summary), JSON.stringify(validateSummary.errors)).toBe(true);
     expect(await readFile(baselinePath(), 'utf8')).toBe(before);
   });
 
