@@ -79,14 +79,15 @@ export const AUDIT_LEVELS = ['low', 'moderate', 'high', 'critical'] as const;
 export type AuditLevel = (typeof AUDIT_LEVELS)[number];
 
 /**
- * The gate threshold the args declare. Absent flag → `'low'`, mirroring the
- * tool's own default so the invocation and the verdict can never disagree; an
+ * The gate threshold the args declare, as `--audit-level=high` or in two
+ * words, and by the last of them, as pnpm reads it. Absent flag → `'low'`,
+ * mirroring the tool's own default so the invocation and the verdict agree; an
  * unrecognized value also falls back to `'low'` (gate wider, never narrower,
  * on a typo).
  */
 export function auditLevelFromArgs(args: readonly string[]): AuditLevel {
-  const flag = args.find((a) => a.startsWith('--audit-level='));
-  const value = flag?.slice('--audit-level='.length);
+  const at = args.findLastIndex((a) => /^--audit-level(?:=|$)/.test(a));
+  const value = at === -1 ? undefined : (args[at]?.split('=')[1] ?? args[at + 1]);
   return AUDIT_LEVELS.find((l) => l === value) ?? 'low';
 }
 
@@ -127,10 +128,6 @@ function severityCounts(value: unknown): Record<string, number> | null {
     counts[severity] = typeof count === 'number' ? count : 0;
   }
   return counts;
-}
-
-function fail(stdout: string, stderr: string): CheckOutcome {
-  return { ok: false, exit_code: 1, stdout, stderr };
 }
 
 /**
@@ -175,8 +172,9 @@ function noVerdict(command: string, outcome: CheckOutcome, json: ReturnType<type
  * appended when an override dropped it, since the evaluator needs the payload,
  * and each `--fetch-<setting>` flag is passed as the variables pnpm reads it
  * from instead ({@link fetchSettings}), over `env`, the variables its launch
- * sets. Never throws: a spawn failure or unparseable output resolves to a
- * failing outcome that surfaces the tool's own message.
+ * sets. Never throws: an audit that never started or finished resolves to its
+ * own outcome, which says why, and unparseable output to a failing one that
+ * surfaces the tool's own message.
  */
 export async function checkSecurity(opts: {
   cwd: string;
@@ -192,6 +190,7 @@ export async function checkSecurity(opts: {
   const level = auditLevelFromArgs(args);
 
   const outcome = await spawn(command, args, cwd, timeoutSec, { ...opts.env, ...fetch.env });
+  if (outcome.exit_code === -1) return outcome;
   const json = parseToolJson(outcome.stdout);
   const counts = json ? severityCounts(json.value) : null;
   if (!counts) return noVerdict(command, outcome, json);
@@ -216,8 +215,10 @@ export async function checkSecurity(opts: {
   }
 
   const breakdown = above.map(([s, n]) => `${n} ${s}`).join(', ');
-  return fail(
-    outcome.stdout,
-    `check-security: advisories at or above --audit-level=${level}: ${breakdown}\n`,
-  );
+  return {
+    ok: false,
+    exit_code: 1,
+    stdout: outcome.stdout,
+    stderr: `check-security: advisories at or above --audit-level=${level}: ${breakdown}\n`,
+  };
 }
