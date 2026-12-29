@@ -1691,9 +1691,9 @@ describe('new-project generation for another language (--lang)', () => {
     expect(await readFile(join(dir, 'mise.toml'), 'utf8')).toBe([
       '[tools]',
       `"github:robmclarty/checkride" = "${await version()}"`,
-      'go = "1.27.2"',
+      'go = "1.27.5"',
       'golangci-lint = "2.14.0"',
-      'ast-grep = "0.51.3"',
+      'ast-grep = "0.51.4"',
       'rumdl = "0.2.79"',
       'typos = "1.51.1"',
       '',
@@ -1718,7 +1718,7 @@ describe('new-project generation for another language (--lang)', () => {
       '[tools]',
       'node = "22.18.0"',
       `"npm:checkride" = { version = "${await version()}", allow_low_downloads = true }`,
-      'go = "1.27.2"',
+      'go = "1.27.5"',
     ]);
     expect(out.text()).toContain(
       `  no standalone binary ships for ${named}, so mise.toml pins checkride from npm, with node beside it.\n  next, with the network:\n    mise trust\n    mise install\n    go get -tool`,

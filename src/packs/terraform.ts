@@ -18,7 +18,7 @@
  * installs under `.terraform/`, so it checks only a root module, which its
  * `.terraform.lock.hcl` marks, and fails naming `init -backend=false`, which
  * touches no backend, where that directory is missing. Each row was run
- * against OpenTofu 1.13.1, tflint 0.64.0 and trivy 0.76.0.
+ * against OpenTofu 1.13.13, tflint 0.64.0 and trivy 0.76.0.
  */
 
 import type { Pack } from './types.js';

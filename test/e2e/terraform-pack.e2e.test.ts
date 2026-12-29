@@ -33,7 +33,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const CLI = join(here, '..', '..', 'dist', 'cli.js');
 
 /** The OpenTofu release `.opentofu-version` pins, as the dev `mise.toml` does. */
-const TOFU = '1.13.1';
+const TOFU = '1.13.13';
 
 const ROOT_MAIN = [
   'terraform {',
