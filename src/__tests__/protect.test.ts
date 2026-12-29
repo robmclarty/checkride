@@ -174,6 +174,7 @@ const CASES: readonly Case[] = [
   { name: 'a file named by a number', payload: shell('cp .check/summary.json 2 > /dev/null'), denies: null },
   { name: 'a comment that names .check', payload: shell('rm -rf dist # .check stays'), denies: null },
   { name: 'an apostrophe in a comment', payload: shell("# don't keep it\nrm checkride.baseline.json"), denies: 'checkride.baseline.json' },
+  { name: 'a # in a word that opens with empty quotes', payload: shell("echo ''#x > checkride.baseline.json"), denies: 'checkride.baseline.json' },
   { name: 'a heredoc’s body', payload: shell("cat > clean.sh <<'EOF'\nrm -rf .check\nEOF"), denies: null },
   { name: 'a heredoc closed by a word with a hyphen', payload: shell("cat > notes.md <<'END-DOC'\nrm checkride.baseline.json\nEND-DOC"), denies: null },
   { name: 'a heredoc whose word is behind a backslash', payload: shell('cat > notes.md <<\\EOF\nrm checkride.baseline.json\nEOF'), denies: null },

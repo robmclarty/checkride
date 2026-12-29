@@ -141,6 +141,11 @@ function lexPlain(char: string, lexer: Lexer): void {
   if (char === '\n') lexer.tokens.push(';');
 }
 
+/** Whether the character at `at` starts a comment: a `#` where a word would start. After a quote one already has, as in `''#x`. */
+function startsComment(command: string, at: number, lexer: Lexer): boolean {
+  return command[at] === '#' && lexer.current === '' && !/["']/.test(command[at - 1] ?? '');
+}
+
 /** Read the character at `at`; returns where the next one to read is. */
 function lexChar(command: string, at: number, lexer: Lexer): number {
   const char = command.charAt(at);
@@ -154,7 +159,7 @@ function lexChar(command: string, at: number, lexer: Lexer): number {
     return at + 2;
   }
   // A comment runs to the end of its line.
-  if (char === '#' && lexer.current === '') {
+  if (startsComment(command, at, lexer)) {
     const end = command.indexOf('\n', at);
     return end === -1 ? command.length : end;
   }
