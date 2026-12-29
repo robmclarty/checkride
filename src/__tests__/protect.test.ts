@@ -375,7 +375,7 @@ describe('checkride protect, the command', () => {
   test('--help lists it as a hook command and has its own page', async () => {
     const stdout = capture();
     await runCli(['--help'], { cwd: tmpdir(), stdout, stderr: capture() });
-    expect(stdout.text()).toMatch(/^ {2}protect {2,}Decide whether an agent's edit touches the baseline or \.check\/\n.*hook protocol\. Invoked by the\n.*not run by hand\.$/m);
+    expect(stdout.text()).toMatch(/^ {2}protect {2,}Decide whether an agent's edit touches the baseline or \.check\/\n.*hook protocol\. Invoked by the\n.*generated Cursor hook in a repo that runs checkride from mise\n.*or PATH; not run by hand\.$/m);
     const own = capture();
     await runCli(['protect', '--help'], { cwd: tmpdir(), stdout: own, stderr: capture() });
     expect(own.text()).toContain('Usage: checkride protect --harness cursor');

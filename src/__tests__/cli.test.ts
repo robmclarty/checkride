@@ -359,6 +359,20 @@ describe('runCli agent-setup', () => {
     expect(existsSync(join(dir, '.claude', 'settings.json'))).toBe(true);
   });
 
+  test('refuses a flag only init takes, and --hook beside --no-hook, writing nothing', async () => {
+    for (const [args, said] of [
+      [['--shape', 'flat'], "Unknown option '--shape'"],
+      [['--baseline'], "Unknown option '--baseline'"],
+      [['--hook', 'gate', '--no-hook'], "--hook and --no-hook can't go together"],
+      [['--hook', 'gate', '--remove-hook', 'gate'], "'gate' named by both --hook and --remove-hook"],
+    ] as const) {
+      const err = sink();
+      expect(await runCli(['agent-setup', ...args], { cwd: dir, stdout: sink(), stderr: err })).toBe(2);
+      expect(err.text()).toContain(said);
+    }
+    expect(await readdir(dir)).toEqual([]);
+  });
+
   test('--no-hook skips the Stop hook', async () => {
     await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'legacy' }));
     const code = await runCli(['agent-setup', '--no-hook'], { cwd: dir, stdout: sink(), stderr: sink() });
