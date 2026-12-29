@@ -159,6 +159,12 @@ function firstField(item: Record<string, unknown>, fields: readonly string[]): s
   return '';
 }
 
+/** A test's titles, its suites' first (`low_signal_tests`), or `''` where one is computed, which fallow gives as `null`. */
+function testTitle(item: Record<string, unknown>): string {
+  const titles = asArray(item['title_path']).map(str);
+  return titles.every(Boolean) ? titles.join(' > ') : '';
+}
+
 /**
  * A finding's stable symbol identity: `<container>.<leaf>` when it carries both
  * (`Svc.unusedOne`), otherwise whichever half it has, otherwise `''`. Composing
@@ -168,7 +174,7 @@ function firstField(item: Record<string, unknown>, fields: readonly string[]): s
  * grandfathered finding resurfaces as new on the next unrelated edit.
  */
 function symbolIdentity(item: Record<string, unknown>): string {
-  return [firstField(item, CONTAINER_FIELDS), firstField(item, SYMBOL_FIELDS)].filter(Boolean).join('.');
+  return [firstField(item, CONTAINER_FIELDS), firstField(item, SYMBOL_FIELDS) || testTitle(item)].filter(Boolean).join('.');
 }
 
 /**

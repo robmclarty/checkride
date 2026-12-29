@@ -745,9 +745,10 @@ stderr. So does a gate of fallow's own that failed on something other than a
 finding: a file it couldn't parse under `failOnParseError`, a coverage gap
 under fallow 3's `coverage-gaps = "error"`, a score below its floor. Through 0.27 a
 duplicate export alias, a namespace escape, a dependency override, an uncaught
-error tag and a constant parameter keyed on their position; a baseline that
-holds one under it still grandfathers it there, until the next capture. A file
-in a key is
+error tag, a constant parameter and a test fallow calls low-signal keyed on
+their position; a baseline that holds one under it still grandfathers it
+there, until the next capture. Such a test keys on its titles now, and on its
+position only where one of them is computed. A file in a key is
 named from the repo root: a target's check prints paths relative to its root,
 and the key joins the root on, so `src/a.ts` from a target at `apps/web` keys
 as `apps/web/src/a.ts`. A check at the repo root keeps the path as printed. An

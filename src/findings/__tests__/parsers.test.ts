@@ -460,6 +460,20 @@ describe('the fallow parser', () => {
     ]);
   });
 
+  test('a test that proves nothing keys on its titles, and on its position only where one is computed', () => {
+    // Verbatim from fallow 4.1.0's report, trimmed to the fields read; 3.59.1 lists the same ones.
+    const report = parseFallowReport(deadCode(2, {
+      low_signal_tests: [
+        { path: 'src/a.test.ts', line: 5, col: 2, category: 'smoke', evidence: 'no assertion', title_path: ['one', 'says nothing'], test_id: 'src/a.test.ts::one > says nothing' },
+        { path: 'src/a.test.ts', line: 15, col: 0, category: 'empty-test-body', evidence: 'empty test body', title_path: [null], test_id: 'src/a.test.ts::computed ${one}' },
+      ],
+    }), { root: undefined });
+    expect(report.ok && report.findings.map((f) => [f.message, f.key])).toEqual([
+      ['one > says nothing', 'dead-code:low_signal_tests:src/a.test.ts:one > says nothing'],
+      ['', 'dead-code:low_signal_tests:src/a.test.ts:15:0'],
+    ]);
+  });
+
   test("a broken rule and a forbidden call say what they're about beside their position", () => {
     const report = parseFallowReport(deadCode(2, {
       policy_violations: [{ path: 'src/a.ts', line: 3, col: 0, rule_id: 'no-moment', severity: 'error', message: 'Use date-fns.' }],

@@ -101,8 +101,8 @@ function keysMiss(report: ReadReport): string | null {
 /**
  * The key an earlier release gave a dead-code finding whose symbol it didn't
  * read: its file and position. Through 0.27 that was a duplicate export alias,
- * a namespace escape, a dependency override, an uncaught error tag and a
- * constant parameter.
+ * a namespace escape, a dependency override, an uncaught error tag, a constant
+ * parameter and a low-signal test.
  */
 function positionalKey({ key, file, line, column }: KeyedFinding): string {
   const [, category = ''] = key.split(':');
