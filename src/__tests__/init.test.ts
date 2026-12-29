@@ -19,16 +19,12 @@ import { selectChecks } from '../orchestrator/index.js';
 import { configProblem } from '../targets/index.js';
 import { RELEASED_STANZAS } from './fixtures/released-stanzas.js';
 
-/** The product version `init` reads in place of this package's own, or null for the real one. */
+/** The product version `init` pins in place of this package's own, or null for the real one. */
 const product = vi.hoisted((): { version: string | null } => ({ version: null }));
 
 vi.mock('../resources.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../resources.js')>();
-  return {
-    ...real,
-    readResource: (relPath: string): string =>
-      relPath === 'package.json' && product.version !== null ? JSON.stringify({ version: product.version }) : real.readResource(relPath),
-  };
+  return { ...real, packageVersion: (): string => product.version ?? real.packageVersion() };
 });
 
 afterEach(() => { product.version = null; });
@@ -595,6 +591,36 @@ describe('new-project generation (flat)', () => {
     expect(existsSync(join(dir, 'src', '__tests__', `${stem}.test.ts`))).toBe(true);
     expect(await readFile(join(dir, 'src', 'index.ts'), 'utf8')).toContain(`from './${stem}.js';`);
   });
+
+  test.each([
+    ['2048-game', 'APP_2048_GAME', "'2048-game'"],
+    ["bob's app", 'BOB_S_APP', String.raw`'bob\'s app'`],
+    [String.raw`a\b`, 'A_B', String.raw`'a\\b'`],
+  ])('writes a starter that parses for a project named %j', async (name, id, literal) => {
+    await runInit({ cwd: dir, shape: 'flat', name });
+    const stem = name.replace(/[^a-z0-9]+/g, '-');
+    expect(await readFile(join(dir, 'src', `${stem}.ts`), 'utf8')).toBe(`export const ${id} = ${literal};\n`);
+    expect(await readFile(join(dir, 'src', 'index.ts'), 'utf8')).toBe(`export { ${id} } from './${stem}.js';\n`);
+    expect(await readFile(join(dir, 'src', '__tests__', `${stem}.test.ts`), 'utf8')).toContain(`expect(${id}).toBe(${literal});`);
+  });
+
+  test.each([
+    [{ name: '@acme/app' }],
+    [{ name: 'app', scope: '@acme' }],
+    [{ name: 'app', scope: 'acme' }],
+  ])('scopes every package to @acme, and puts the app in apps/app, for %j', async (options) => {
+    await runInit({ cwd: dir, shape: 'monorepo', ...options });
+    const names = await Promise.all(['.', 'apps/app', 'libs/core'].map(async (at) => (JSON.parse(await readFile(join(dir, at, 'package.json'), 'utf8')) as { name: string }).name));
+    expect(names).toEqual(['@acme/app', '@acme/app', '@acme/core']);
+    expect(await readdir(join(dir, 'apps'))).toEqual(['app']);
+  });
+
+  test('refuses a name with a slash that is no scope, and writes nothing', async () => {
+    await expect(runInit({ cwd: dir, shape: 'monorepo', name: 'acme/app' })).rejects.toThrow(
+      "init: 'acme/app' can't name a ts project; give it a name with --name, such as --name my-app",
+    );
+    expect(await readdir(dir)).toEqual([]);
+  });
 });
 
 const noFailures = (): Promise<string[]> => Promise.resolve([]);
@@ -659,7 +685,7 @@ describe('existing-project adoption (idempotent)', () => {
     expect(JSON.parse(await readFile(join(dir, 'checkride.baseline.json'), 'utf8')).slots).toEqual({ 'app:lint': ['a.ts:no-x:bad'] });
     expect(out.text()).toMatch(/discovered targets:\n {4}"targets": \{\n {6}"scripts": \{/);
     expect(out.text()).toContain('checkride.baseline.json: lint renamed app:lint (1 key)');
-    expect(result.written).toContain('checkride.config.json (targets)');
+    expect(result.written.filter((file) => file.startsWith('checkride.config.json'))).toEqual(['checkride.config.json (targets)']);
     // The stanza lists the checks as the config now names them.
     expect(await readFile(join(dir, 'AGENTS.md'), 'utf8')).toContain('app:lint');
   });
@@ -677,6 +703,15 @@ describe('existing-project adoption (idempotent)', () => {
     await runInit({ cwd: dir, probeFailures: noFailures, stdout: kept, discoverTargets: scriptsFirst });
     expect(kept.text()).not.toContain('discovered targets');
     expect(JSON.parse(await readFile(join(dir, 'checkride.config.json'), 'utf8'))).toEqual({ targets: { web: { lang: 'ts', root: '.' } } });
+
+    // An included file's targets are the config's as much as its own.
+    await mkdir(join(dir, 'services'));
+    await writeFile(join(dir, 'services', 'checkride.config.json'), JSON.stringify({ targets: { web: { lang: 'ts', root: '.' } } }));
+    await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({ include: ['services'] }));
+    const included = sink();
+    await runInit({ cwd: dir, probeFailures: noFailures, stdout: included, discoverTargets: scriptsFirst });
+    expect(included.text()).not.toContain('discovered targets');
+    expect(JSON.parse(await readFile(join(dir, 'checkride.config.json'), 'utf8'))).toEqual({ include: ['services'] });
   });
 
   /** A ts root with oxlint, and a scripts directory shellcheck lints, which discovery proposes as a bash target. */
@@ -1179,17 +1214,90 @@ describe('existing-project adoption (idempotent)', () => {
     expect(result.written).toContain('package.json (added check script)');
   });
 
-  test('never overwrites an existing check script', async () => {
+  test.each([
+    ['tabs', '{\n\t"name": "legacy",\n\t"scripts": {\n\t\t"build": "tsc"\n\t}\n}\n', '{\n\t"name": "legacy",\n\t"scripts": {\n\t\t"build": "tsc",\n\t\t"check": "checkride"\n\t}\n}\n'],
+    ['Windows line endings', '{\r\n    "name": "legacy"\r\n}\r\n', '{\r\n    "name": "legacy",\r\n    "scripts": {\r\n        "check": "checkride"\r\n    }\r\n}\r\n'],
+    ['no last newline', '{\n  "name": "legacy"\n}', '{\n  "name": "legacy",\n  "scripts": {\n    "check": "checkride"\n  }\n}'],
+  ])('adds it to a package.json laid out with %s, and keeps the layout', async (_, before, after) => {
+    await writeFile(join(dir, 'package.json'), before);
+    await runInit({ cwd: dir, probeFailures: noFailures });
+    expect(await readFile(join(dir, 'package.json'), 'utf8')).toBe(after);
+  });
+
+  test('never overwrites an existing check script, and says so when that script does not name checkride', async () => {
     await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'legacy', scripts: { check: 'make verify' } }));
-    const result = await runInit({ cwd: dir, probeFailures: noFailures });
+    const out = sink();
+    const result = await runInit({ cwd: dir, probeFailures: noFailures, stdout: out });
     const pkg = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
     expect(pkg.scripts['check']).toBe('make verify');
     expect(result.skipped).toContain('package.json (check script exists)');
+    const note = "  package.json: kept its own check script, `make verify`, which doesn't name checkride. The stanza and the gate run that script, so make sure it runs `checkride`.\n";
+    expect(out.text()).toContain(note);
+    const setup = sink();
+    await runAgentSetup({ cwd: dir, stdout: setup });
+    expect(setup.text()).toContain(note);
   });
 
-  test('throws a friendly error naming the file on a malformed package.json', async () => {
-    await writeFile(join(dir, 'package.json'), '{ not valid json');
-    await expect(runInit({ cwd: dir, probeFailures: noFailures })).rejects.toThrow('invalid package.json');
+  test.each([
+    ['itself', { check: 'checkride --bail' }],
+    ['through a script it names', { check: 'pnpm run lint && pnpm run verify', verify: 'checkride --all' }],
+  ])('says nothing of a check script that names checkride %s', async (_, scripts) => {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'legacy', scripts }));
+    const out = sink();
+    await runInit({ cwd: dir, probeFailures: noFailures, stdout: out });
+    expect(out.text()).not.toContain('package.json:');
+  });
+
+  /** `package.json`, by its dependencies, beside a `mise.toml` that pins checkride. */
+  test.each([
+    ['adds no check script where mise pins the only checkride, so the stanza and the gate run that one', {}, undefined, 'mise exec -- checkride'],
+    ['adds the check script where package.json lists checkride too', { devDependencies: { checkride: '0.27.0' } }, 'checkride', 'pnpm check'],
+  ])('%s', async (_, dependencies, script, command) => {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'legacy', ...dependencies }));
+    await writeFile(join(dir, 'mise.toml'), '[tools]\n"github:robmclarty/checkride" = "0.27.0"\n');
+    await runInit({ cwd: dir, hooks: ['gate'], probeFailures: noFailures });
+    const pkg = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')) as { scripts?: Record<string, string> };
+    expect(pkg.scripts?.['check']).toBe(script);
+    expect(await readFile(join(dir, 'AGENTS.md'), 'utf8')).toContain(`\`${command}\` is the single source of truth`);
+    expect((await readFile(join(dir, GATE_SCRIPT_FILE), 'utf8')).includes('mise exec -- checkride gate')).toBe(script === undefined);
+  });
+
+  test.each([
+    ['{ not valid json', 'invalid package.json: '],
+    ['null', 'invalid package.json: not a JSON object'],
+    ['[]', 'invalid package.json: not a JSON object'],
+  ])('stops at a malformed package.json, %j, naming it and writing nothing', async (text, message) => {
+    await writeFile(join(dir, 'package.json'), text);
+    await expect(runInit({ cwd: dir, probeFailures: noFailures })).rejects.toThrow(message);
+    await expect(runAgentSetup({ cwd: dir })).rejects.toThrow(message);
+    expect(await readdir(dir)).toEqual(['package.json']);
+  });
+
+  test('reads a package.json that opens with a byte order mark, as npm does', async () => {
+    await writeFile(join(dir, 'package.json'), `\uFEFF${JSON.stringify({ name: 'legacy' })}`);
+    await runInit({ cwd: dir, probeFailures: noFailures });
+    expect(JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'))).toEqual({ name: 'legacy', scripts: { check: 'checkride' } });
+  });
+
+  test("a failing check the repo's own config runs is left on, and the report says so", async () => {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'legacy' }));
+    const mine = JSON.stringify({ checks: { links: 'links' } });
+    await writeFile(join(dir, 'checkride.config.json'), mine);
+    const out = sink();
+    const result = await runInit({ cwd: dir, stdout: out, probeFailures: () => Promise.resolve([{ slot: 'links', kind: 'failed', cause: 'exited 1' }]) });
+    expect(result).toMatchObject({ kept: ['links'], disabled: [], grandfathered: [], setup: [] });
+    expect(await readFile(join(dir, 'checkride.config.json'), 'utf8')).toBe(mine);
+    expect(out.text()).toContain('  failing, left on as checkride.config.json has them: links (exited 1)\n');
+    expect(out.text()).not.toContain('disabled failing slots');
+  });
+
+  test('init --hook gate run twice leaves its own hook scripts out of discovery, and the config as it was', async () => {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'legacy' }));
+    await runInit({ cwd: dir, hooks: ['gate'], probeFailures: noFailures });
+    const before = await readFile(join(dir, 'checkride.config.json'), 'utf8');
+    const second = await runInit({ cwd: dir, hooks: ['gate'], probeFailures: noFailures });
+    expect(second.written).toEqual([]);
+    expect(await readFile(join(dir, 'checkride.config.json'), 'utf8')).toBe(before);
   });
 
   test('--add scaffolds blessed configs for empty slots', async () => {
@@ -1260,7 +1368,49 @@ describe('existing-project adoption (idempotent)', () => {
     await writeFile(join(dir, '.oxlintrc.json'), '{"sentinel":true}');
     const result = await runInit({ cwd: dir, add: ['lint'], probeFailures: noFailures });
     expect(await readFile(join(dir, '.oxlintrc.json'), 'utf8')).toContain('sentinel');
-    expect(result.skipped).toContain('.oxlintrc.json (exists)');
+    expect(result.skipped).toContain('--add lint (.oxlintrc.json configures it already)');
+  });
+
+  /** What `--add <slot>` leaves alone, given `files` in the repo, and the report's reason. */
+  const TAKEN: [string, string, Record<string, string>, string][] = [
+    ['the blessed tool’s config under another name', 'test', { 'vitest.config.mts': 'export default {};\n' }, '--add test (vitest.config.mts configures it already)'],
+    ['another tool’s config', 'lint', { 'biome.json': '{}' }, '--add lint (biome fills it already)'],
+    ['a config that names another tool', 'lint', { 'checkride.config.json': '{"checks":{"lint":"eslint"}}' }, '--add lint (eslint fills it already)'],
+    ['a config that opts another tool in', 'format', { 'checkride.config.json': '{"checks":{"format":"biome-format"}}' }, '--add format (biome-format fills it already)'],
+  ];
+
+  test.each(TAKEN)('--add writes no config beside %s, and the report says why', async (_, slot, files, why) => {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'legacy' }));
+    await Promise.all(Object.entries(files).map(([name, text]) => writeFile(join(dir, name), text)));
+    const before = (await readdir(dir)).toSorted();
+    const out = sink();
+    const result = await runInit({ cwd: dir, add: [slot], probeFailures: noFailures, hook: false, stdout: out, dryRun: true });
+    expect(result.skipped).toContain(why);
+    expect(out.text()).toContain(`  not scaffolded: ${why}\n`);
+    expect(result.written).not.toEqual(expect.arrayContaining([expect.stringMatching(/oxlintrc|prettierrc|vitest/)]));
+    expect((await readdir(dir)).toSorted()).toEqual(before);
+  });
+
+  test('--add scaffolds a config for a slot the repo’s config switched off, which no tool fills', async () => {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'legacy' }));
+    await writeFile(join(dir, 'checkride.config.json'), '{"checks":{"lint":false}}');
+    const result = await runInit({ cwd: dir, add: ['lint'], probeFailures: noFailures, hook: false });
+    expect(result.written).toContain('.oxlintrc.json');
+  });
+
+  test('--add dead,dupes writes the one fallow.toml both read, once', async () => {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'legacy' }));
+    const result = await runInit({ cwd: dir, add: ['dead', 'dupes'], probeFailures: noFailures, hook: false });
+    expect(result.written.filter((file) => file === 'fallow.toml')).toHaveLength(1);
+    expect(result.skipped).not.toEqual(expect.arrayContaining([expect.stringContaining('--add')]));
+  });
+
+  test('--add refuses a name that scaffolds nothing, naming what it takes, and writes nothing', async () => {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'legacy' }));
+    await expect(runInit({ cwd: dir, add: ['lint', 'bogus'], probeFailures: noFailures })).rejects.toThrow(
+      'init: --add bogus names nothing to scaffold; --add takes types, format, lint, struct, dead, dupes, health, test, docs, spell, prose, build, publint, attw, pack, smoke, snippets, publish, bundle here',
+    );
+    expect(await readdir(dir)).toEqual(['package.json']);
   });
 
   test('init writes protect by default, the stop gate only when asked, and --no-hook skips them', async () => {
@@ -1473,6 +1623,19 @@ describe('publish-ready bundle (existing mode, step 9)', () => {
     expect(checks['smoke']).toBe('smoke');
     expect(checks['snippets']).toBeUndefined(); // no tagged fence
     expect(hasSnippetsPointer(result)).toBe(true);
+  });
+
+  test('--add publish in a repo with its own config edits nothing there, and names the entries to add', async () => {
+    await writeFile(join(dir, 'package.json'), library());
+    const mine = JSON.stringify({ checks: { pack: 'pack' } });
+    await writeFile(join(dir, 'checkride.config.json'), mine);
+    const out = sink();
+    await runInit({ cwd: dir, add: ['publish'], probeFailures: noFailures, hook: false, stdout: out });
+    expect(await readFile(join(dir, 'checkride.config.json'), 'utf8')).toBe(mine);
+    expect(out.text()).toContain(
+      '  not enabled, since checkride.config.json is the repo\'s own: add "build": "build", "publint": "publint", "attw": "attw", "smoke": "smoke" to its checks\n',
+    );
+    expect(out.text()).not.toContain('enabled publish bundle');
   });
 
   test('--add naming a single publish slot enables only that slot', async () => {
@@ -1799,6 +1962,43 @@ describe('new-project generation for another language (--lang)', () => {
     const result = await runInit({ cwd: dir, lang: 'rust', name: 'demo', dryRun: true, hook: false });
     expect(result.written).toContain('Cargo.toml');
     expect(await readdir(dir)).toEqual([]);
+  });
+
+  test.each([
+    ['go', 'My App'],
+    ['go', '-app'],
+    ['rust', 'My App'],
+    ['rust', 'MyApp'],
+    ['rust', '2048-game'],
+    ['go', 'vendor'],
+    ['go', 'Aux.v2'],
+    ['go', 'demo~1'],
+    ['rust', 'fn'],
+    ['rust', 'test'],
+    ['rust', 'build'],
+  ] as const)('refuses to name a %s project %j, which its tools would, and writes nothing', async (lang, name) => {
+    await expect(runInit({ cwd: dir, lang, name })).rejects.toThrow(`init: '${name}' can't name a ${lang} project; give it a name with --name, such as --name my-app`);
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  test.each([
+    ['go', 'module', 'vendored'],
+    ['go', 'module', 'aux-pump'],
+    ['go', 'module', 'demo~x1'],
+    ['rust', 'crate', 'builder'],
+    ['rust', 'crate', 'fn-table'],
+    // Its crates are `test-core` and `test-cli`, so nothing is named for the keyword or the built-in alone.
+    ['rust', 'workspace', 'test'],
+  ] as const)('takes a %s %s named %s, which only looks like one its tools refuse', async (lang, shape, name) => {
+    const { written } = await runInit({ cwd: dir, lang, shape, name, dryRun: true, hook: false });
+    expect(written).toContain('checkride.config.json');
+  });
+
+  test.each(['go', 'rust'] as const)('a second init adopts the %s scaffold as it stands, and writes nothing', async (lang) => {
+    await runInit({ cwd: dir, lang, name: 'demo' });
+    const second = await runInit({ cwd: dir, probeFailures: noFailures });
+    expect(second.mode).toBe('existing');
+    expect(second.written).toEqual([]);
   });
 
   test('the written config resolves: a go target whose checks run under its pack', async () => {
