@@ -67,12 +67,17 @@ function commentFinding(c: Record<string, unknown>, context: ParseContext, floor
   };
 }
 
+/** The line shellcheck prints on stderr for a script it can't open: `<script>: <script>: openBinaryFile: <why>`. */
+const UNOPENED = /^(.+?): .*\bopenBinaryFile: /m;
+
 /**
  * Every comment that names a file and a message, keyed on its `SC` code.
  *
  * Returns `null` for output that holds no `comments` array: a run that
  * finished prints one, empty when clean, so anything else never read the
- * scripts.
+ * scripts. A run that couldn't open one of its scripts still reports the
+ * rest, exits 2 and says so only on stderr, so it stopped short: what it
+ * didn't read reads as fixed.
  */
 export const shellcheckParser: Parser = {
   stream: 'artifact',
@@ -86,5 +91,9 @@ export const shellcheckParser: Parser = {
       if (finding !== null) findings.push(finding);
     }
     return findings;
+  },
+  stoppedShort: (_findings, { output }) => {
+    const [, script] = UNOPENED.exec(output?.stderr ?? '') ?? [];
+    return script === undefined ? null : `shellcheck couldn't read \`${script}\``;
   },
 };

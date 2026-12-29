@@ -11,10 +11,10 @@
  *
  * `total_issues` stays the authoritative count (it is what checkride gates on),
  * and the buckets explain it — so the arrays that count leaves out (advice,
- * workspace diagnostics, the per-package refs of a `changedSince` run, the
- * opt-in health signals) are not buckets, or a clean run would read as one
- * non-empty bucket and zero issues. Which arrays those are is the findings
- * parser's call, {@link UNCOUNTED_DEAD_ARRAYS}, read here rather than copied
+ * workspace diagnostics, the per-package refs of a `changedSince` run, an
+ * opt-in signal that only warns) are not buckets, or a clean run would read as
+ * one non-empty bucket and zero issues. Which findings it counts is the
+ * findings parser's call, {@link countedArrays}, read here rather than copied
  * so the report and the baseline's keys never disagree. Each bucket carries a
  * couple of sample labels so the finding has a location without the file
  * being opened.
@@ -22,8 +22,8 @@
  * The `../qa` barrel is this module's only public surface.
  */
 
-import { asNumberOrNull, asRecord, asStringOrNull, isRecord } from '../artifacts/index.js';
-import { UNCOUNTED_DEAD_ARRAYS } from '../findings/index.js';
+import { asNumberOrNull, asRecord } from '../artifacts/index.js';
+import { countedArrays, deadLabel } from '../findings/index.js';
 
 /** Buckets listed; the rest are counted. */
 const TOP_BUCKETS = 8;
@@ -47,44 +47,15 @@ export type DeadExtract = {
   omittedBuckets: number;
 };
 
-/** Where a finding says it is, and what it says it is about. */
-const FILE_FIELDS = ['path', 'file'] as const;
-const SYMBOL_FIELDS = ['export_name', 'name', 'dependency'] as const;
+/** A finding's display label: what the baseline keys it on, or that it carries nothing to name it by. */
+const label = (category: string, item: unknown): string => deadLabel(category, item) ?? '(no location)';
 
-/** The first of `fields` holding a non-empty string, or `''` when none does. */
-function firstString(item: Record<string, unknown>, fields: readonly string[]): string {
-  for (const field of fields) {
-    const value = asStringOrNull(item[field]);
-    if (value !== null && value !== '') return value;
-  }
-  return '';
-}
-
-/**
- * A finding's display label: its file, plus whichever symbol field this
- * category happens to use. Purely for reading — unlike the baseline's
- * fingerprint it needs no stability across edits, so a finding with no symbol
- * falls back to a line number rather than to a synthesized identity.
- */
-function label(item: unknown): string {
-  if (!isRecord(item)) return '(unreadable finding)';
-  const file = firstString(item, FILE_FIELDS);
-  const symbol = firstString(item, SYMBOL_FIELDS);
-  const where = [file, symbol].filter(Boolean).join(':');
-  if (where === '') return '(no location)';
-  if (symbol !== '') return where;
-  const line = asNumberOrNull(item['line']);
-  return line === null ? where : `${where}:${line}`;
-}
-
-/** Every non-empty finding array, biggest first. */
-function collectBuckets(value: Record<string, unknown>): DeadBucket[] {
-  const buckets: DeadBucket[] = [];
-  for (const [name, entry] of Object.entries(value)) {
-    if (!Array.isArray(entry) || entry.length === 0 || UNCOUNTED_DEAD_ARRAYS.has(name)) continue;
-    buckets.push({ name, count: entry.length, samples: entry.slice(0, SAMPLES_PER_BUCKET).map(label) });
-  }
-  return buckets.toSorted((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+/** Every array holding a finding `total` counts, biggest first. */
+function collectBuckets(value: Record<string, unknown>, total: number): DeadBucket[] {
+  return countedArrays(value, total)
+    .filter(([, items]) => items.length > 0)
+    .map(([name, items]) => ({ name, count: items.length, samples: items.slice(0, SAMPLES_PER_BUCKET).map((item) => label(name, item)) }))
+    .toSorted((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
 /**
@@ -97,7 +68,7 @@ export function extractDead(value: Record<string, unknown>): DeadExtract | null 
   const totalIssues = asNumberOrNull(summary['total_issues']) ?? asNumberOrNull(value['total_issues']);
   if (totalIssues === null) return null;
 
-  const buckets = collectBuckets(value);
+  const buckets = collectBuckets(value, totalIssues);
   return {
     totalIssues,
     entryPoints: asNumberOrNull(asRecord(value['entry_points'])['total']),

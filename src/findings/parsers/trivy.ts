@@ -11,17 +11,8 @@
 import { isRecord } from '../../json.js';
 import { findingKey } from '../key.js';
 import { rebasePath } from '../paths.js';
-import { asArray, located, oneBased, parseJson, runsTool, str } from '../read.js';
+import { asArray, flagValue, located, oneBased, parseJson, runsTool, str } from '../read.js';
 import type { Argv, KeyedFinding, ParseContext, Parser } from '../types.js';
-
-/** The value an argv flag takes, as `--flag=value` or `--flag value`, from its first spelling found. */
-function flagValue(argv: readonly string[], spellings: readonly string[]): string | undefined {
-  for (const [i, arg] of argv.entries()) {
-    const spelling = spellings.find((s) => arg === s || arg.startsWith(`${s}=`));
-    if (spelling !== undefined) return arg === spelling ? argv[i + 1] : arg.slice(spelling.length + 1);
-  }
-  return undefined;
-}
 
 /**
  * Whether a misconfiguration of `severity` fails the run: never without a

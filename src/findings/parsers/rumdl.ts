@@ -75,8 +75,9 @@ function warningFinding(w: Record<string, unknown>, context: ParseContext, floor
 
 /**
  * Every warning that names a file and a message, keyed on its rule. rumdl
- * 0.2.79 reports a rule at `warning` unless its config sets the rule's
- * `severity`, and fails the run on every finding unless `--fail-on` says
+ * 0.2.79 reports a rule at the level its config's `severity` sets, else its
+ * own, `error` for a few (MD001, MD024 and MD051 among them) and `warning` for
+ * the rest, and fails the run on every finding unless `--fail-on` says
  * otherwise, so a finding gates when its severity is at or above that flag.
  *
  * Returns `null` for output that isn't an array: a run that finished prints

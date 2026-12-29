@@ -12,15 +12,17 @@
  *
  * The JSON is fallow's `schema_version` >= 7 shape, which fallow 2.104 and
  * every 3.x release emit; earlier 2.x releases emitted 3 or 4, with a
- * different layout, and are no longer supported. Its lines are 1-based and
- * its columns 0-based.
+ * different layout, and are no longer supported, and fallow 4 has another
+ * layout again ({@link laterFallow}). Its lines are 1-based and its columns
+ * 0-based.
  */
 
 import { isRecord } from '../../json.js';
 import { parseToolJson } from '../../tool-json.js';
+import { placeless } from '../key.js';
 import type { PathBase } from '../paths.js';
 import { rebasePath } from '../paths.js';
-import { located, oneBased } from '../read.js';
+import { asArray, located, oneBased } from '../read.js';
 import type { KeyedFinding, Parser } from '../types.js';
 
 /**
@@ -30,14 +32,15 @@ import type { KeyedFinding, Parser } from '../types.js';
  * emitted 7 for all three kinds; 3.22.0 emitted 11 for health and 9 for
  * dead-code and dupes; 3.31.0 emitted 11 for health, 9 for dead-code and 10
  * for dupes; 3.43.1 emitted 13 for health, 11 for dead-code and 10 for
- * dupes; and 3.55.0 emits 13 for health, 12 for dead-code and 10 for dupes.
+ * dupes; 3.55.0 emitted 13 for health, 12 for dead-code and 10 for dupes; and
+ * 3.59.1 emits 14 for health, 13 for dead-code and 10 for dupes.
  * Every field these parsers read (`findings[].path`/`.name`,
  * `summary.total_issues`, `clone_groups[].fingerprint`) is unchanged across
- * that span — re-verified against 3.55.0 output carrying a real finding of
+ * that span — re-verified against 3.59.1 output carrying a real finding of
  * each kind, since a shape drift here would read as zero findings and pass.
  * The fields a boundary import and a package cycle key on (`from_path` and
  * `to_path`, `package_roots`) are checked against 3.31.0, and the boundary
- * import's against 3.43.1 and 3.55.0 as well; a release
+ * import's against 3.43.1, 3.55.0 and 3.59.1 as well; a release
  * whose entries lack them reads as findings the keys miss, which keeps a
  * baseline from masking the check, never as a pass. Earlier 2.x releases
  * emitted 3 (2.0.0) or 4 (2.60.0), with an incompatible layout. A report below this floor — or one whose kind/shape we can't read —
@@ -58,13 +61,23 @@ const FALLOW_SCHEMA_MIN = 7;
  * before a key set collapses duplicates, so two findings sharing a key stay
  * fully tracked and the baseline coarsens rather than disabling. `unkeyed`
  * names the array of each counted finding that produced no key, one entry a
- * finding, so a reader can say which findings the keys miss. `stopped` marks
- * a reason fallow gave itself, in its own error report: it never ran its
- * analysis, so the check reached no verdict at all.
+ * finding, so a reader can say which findings the keys miss. `gates` names
+ * each gate of fallow's own that failed the run on something other than a
+ * finding ({@link failedGates}), and `unread` each file whose findings it may
+ * have missed ({@link unreadFiles}). `stopped` marks a reason fallow gave
+ * itself, in its own error report: it never ran its analysis, so the check
+ * reached no verdict at all.
  */
-export type FallowReport =
-  | { ok: true; kind: string; findings: KeyedFinding[]; issueCount: number; fullyTracked: boolean; unkeyed: string[] }
-  | { ok: false; reason: string; stopped?: true };
+export type FallowReport = (Analysis & { gates: FailedGate[]; unread: string[] }) | Unreadable;
+
+/** A gate that failed fallow's run: its name, and the first file it judged, `''` when it names none. */
+type FailedGate = { name: string; file: string };
+
+/** What one kind of report holds: its findings, the count it gates on, and what their keys miss. */
+type Analysis = { ok: true; kind: string; findings: KeyedFinding[]; issueCount: number; fullyTracked: boolean; unkeyed: string[] };
+
+/** A report that can't be read, and why. */
+type Unreadable = { ok: false; reason: string; stopped?: true };
 
 /** Read a field as a trimmed string, or `''` when missing/not a string. */
 function str(value: unknown): string {
@@ -80,10 +93,10 @@ type FindingFields = { file: string; line?: number; column?: number; rule: strin
 /**
  * A counted fallow finding from a report of `kind`. Every one gates, since the
  * verdict counts it; `severity` is the item's own, verbatim, when it carries
- * one.
+ * one, or, for a dead-code finding, the level its rule runs at.
  */
 function finding(kind: string, item: Record<string, unknown>, fields: FindingFields): KeyedFinding {
-  const severity = str(item['severity']);
+  const severity = str(item['severity']) || str(item['effective_severity']);
   return { ...fields, ...(severity ? { severity } : {}), gates: true, slot: KIND_SLOTS[kind] ?? kind };
 }
 
@@ -96,12 +109,13 @@ function at(item: Record<string, unknown>, line: string, col: string): { line?: 
  * Fields naming the declaration that owns a member-scoped finding, in priority
  * order. fallow reports an unused class/enum/store member as `parent_name` +
  * `member_name`, a component binding as `component_name` + `prop_name` /
- * `input_name` / `output_name` / `emit_name` / `event_name`, and a catalog entry
- * as `catalog_name` + `entry_name`. Both halves are needed: the leaf alone is
- * ambiguous (two classes in one file can each have a `render`), and the
+ * `input_name` / `output_name` / `emit_name` / `event_name`, a catalog entry
+ * as `catalog_name` + `entry_name`, and a parameter every call gives one value
+ * as `function_name` + `parameter_name`. Both halves are needed: the leaf alone
+ * is ambiguous (two classes in one file can each have a `render`), and the
  * container alone collapses every member of one declaration onto one key.
  */
-const CONTAINER_FIELDS = ['parent_name', 'component_name', 'catalog_name'] as const;
+const CONTAINER_FIELDS = ['parent_name', 'component_name', 'catalog_name', 'function_name'] as const;
 
 /** Finding fields that carry a stable leaf symbol, in priority order. */
 const SYMBOL_FIELDS = [
@@ -119,8 +133,14 @@ const SYMBOL_FIELDS = [
   'action_name',
   'key_name',
   'package_name',
+  'binary_name',
   'dependency',
   'specifier',
+  'local_name',
+  'raw_key',
+  'tag',
+  'parameter_name',
+  'component',
 ] as const;
 
 /** The first non-empty field of `fields` on a finding, or `''` when none is set. */
@@ -191,16 +211,25 @@ function namedUnit(name: string, file: string): boolean {
 /** A health key with a position appended to one of the units {@link namedUnit} can key without it. */
 const POSITIONAL_UNIT = /^health:(.+):(<component>|<template>)(?::\d+){1,2}$/;
 
+/** What every key of fallow's opens with, its report's kind, where another tool's opens with a file. */
+const FALLOW_KEY = /^(?:dead-code|dupes|health):/;
+
 /**
  * The key a finding takes now, for a key an earlier release wrote. Through
  * 0.18 a `<component>` roll-up and a markup file's `<template>` keyed with
  * their position appended, so an edit above one moved its key, and a baseline
  * that grandfathered it read it as new (#8). They key without it now
- * ({@link namedUnit}), and a baseline reads such a key in the old form as the
- * new one, so a file captured before still grandfathers them. Every other key
- * is returned as it is.
+ * ({@link namedUnit}). Through 0.27 every other tool's key kept each place its
+ * message names, which an edit moves the same way ({@link placeless}). A
+ * baseline reads such a key in the old form as the new one, so a file captured
+ * before still grandfathers them. Every other key is returned as it is.
  */
 export function currentKey(key: string): string {
+  if (!FALLOW_KEY.test(key)) {
+    // The file a key opens with is never a place, whatever it's called.
+    const colon = key.indexOf(':');
+    return `${key.slice(0, colon + 1)}${placeless(key.slice(colon + 1))}`;
+  }
   const match = POSITIONAL_UNIT.exec(key);
   if (match === null) return key;
   const [, file = '', unit = ''] = match;
@@ -249,20 +278,28 @@ function edgeFinding(category: string, item: Record<string, unknown>, base: Path
   return finding('dead-code', item, { file, ...at(item, 'line', 'col'), rule: category, message: `${file} -> ${target}`, key: `dead-code:${category}:${file}:${target}` });
 }
 
+/** The first record `list` holds, or an empty one. */
+function firstOf(list: unknown): Record<string, unknown> {
+  return asArray(list).find(isRecord) ?? {};
+}
+
+/** Where an item sits: itself, where it names a file, else the first of the places fallow lists for the name it's about. */
+function placeOf(item: Record<string, unknown>): Record<string, unknown> {
+  return str(item['path']) || str(item['file']) ? item : firstOf(item['used_in'] ?? item['imported_from'] ?? item['locations']);
+}
+
 /**
- * A binary a script or a file spawns that no dependency provides
- * (`unlisted_binaries`, counted from fallow 3.43), keyed on the binary's name
- * alone: fallow reports one per binary, with every place that runs it under
- * `used_in`, so the key holds whichever of them moves. Its file and line are
- * the first place's, rebased from `base`. Returns `null` for an item that
- * names no binary.
+ * A prop several components pass on unchanged (`prop_drilling_chains`), keyed
+ * on its name and the file of the component it starts from, which is where it
+ * sits, rebased from `base`. Returns `null` for an item that names no prop or
+ * no component.
  */
-function binaryFinding(category: string, item: Record<string, unknown>, base: PathBase): KeyedFinding | null {
-  const binary = str(item['binary_name']);
-  if (!binary) return null;
-  const used = Array.isArray(item['used_in']) ? item['used_in'].find(isRecord) : undefined;
-  const file = rebasePath(base, str(used?.['path']));
-  return finding('dead-code', item, { file, ...(used ? at(used, 'line', '') : {}), rule: category, message: binary, key: `dead-code:${category}:${binary}` });
+function chainFinding(category: string, item: Record<string, unknown>, base: PathBase): KeyedFinding | null {
+  const prop = str(item['prop']);
+  const source = firstOf(item['hops']);
+  const file = rebasePath(base, str(source['file']));
+  if (!prop || !file) return null;
+  return finding('dead-code', item, { file, ...at(source, 'line', 'col'), rule: category, message: prop, key: `dead-code:${category}:${file}:${prop}` });
 }
 
 /**
@@ -270,12 +307,15 @@ function binaryFinding(category: string, item: Record<string, unknown>, base: Pa
  * identity is a file and symbol (never a line or column, so the key survives
  * edits that only move the code). When a finding has a file but no symbol —
  * `stale_suppressions`, `policy_violations`, `boundary_coverage_violations`
- * and `boundary_call_violations` carry only a path — the path alone would
+ * and `boundary_call_violations` name none — the path alone would
  * collide with its siblings in the same file, so the position is appended to
- * keep them distinct, at the cost of a key that moves. An import across a
- * boundary keys on its two ends ({@link edgeFinding}), an unlisted binary on
- * its name ({@link binaryFinding}), and cross-file findings (cycles) on their
- * sorted membership ({@link cycleFinding}).
+ * keep them distinct, at the cost of a key that moves. A finding about a name
+ * fallow lists the places of — the scripts that run an unlisted binary, the
+ * imports of an unlisted package, the files that export one name — keys on
+ * that name alone, whichever of them moves, and sits at the first. An import
+ * across a boundary keys on its two ends ({@link edgeFinding}), a drilled prop
+ * on where it starts ({@link chainFinding}), and cross-file findings (cycles)
+ * on their sorted membership ({@link cycleFinding}).
  * Returns `null` when no stable identity can be read — the finding still
  * counts toward `issueCount`, it just can't be individually grandfathered
  * (which keeps the slot conservatively red, never silently green). Its file is
@@ -283,58 +323,71 @@ function binaryFinding(category: string, item: Record<string, unknown>, base: Pa
  */
 function deadFinding(category: string, item: unknown, base: PathBase): KeyedFinding | null {
   if (!isRecord(item)) return null;
-  const named = edgeFinding(category, item, base) ?? binaryFinding(category, item, base);
-  if (named !== null) return named;
-  const file = rebasePath(base, str(item['path']) || str(item['file']));
+  const across = edgeFinding(category, item, base) ?? chainFinding(category, item, base);
+  if (across !== null) return across;
+  const place = placeOf(item);
+  const file = rebasePath(base, str(place['path']) || str(place['file']));
   const symbol = symbolIdentity(item);
-  const where = at(item, 'line', 'col');
-  if (symbol) {
-    const key = `dead-code:${category}:${[file, symbol].filter(Boolean).join(':')}`;
-    return finding('dead-code', item, { file, ...where, rule: category, message: symbol, key });
-  }
-  if (file) return finding('dead-code', item, { file, ...where, rule: category, message: '', key: withPosition(`dead-code:${category}:${file}`, item) });
-  return cycleFinding(category, item, base);
+  const where = { file, ...at(place, 'line', 'col'), rule: category };
+  if (place !== item) return symbol ? finding('dead-code', item, { ...where, message: symbol, key: `dead-code:${category}:${symbol}` }) : cycleFinding(category, item, base);
+  if (symbol) return finding('dead-code', item, { ...where, message: symbol, key: `dead-code:${category}:${file}:${symbol}` });
+  return finding('dead-code', item, { ...where, message: str(item['message']) || str(item['callee']), key: withPosition(`dead-code:${category}:${file}`, item) });
+}
+
+/** What a dead-code finding's key names it by, for the `qa` reader's samples, or `null` when nothing keys it. */
+export function deadLabel(category: string, item: unknown): string | null {
+  return deadFinding(category, item, { root: undefined })?.key.slice(`dead-code:${category}:`.length) ?? null;
 }
 
 /**
  * Top-level arrays that are NOT counted in `total_issues`, so keying them would
  * push the key count past the issue count and leave the two out of step: the
- * advisory `next_steps`, the project-level `workspace_diagnostics`, the
+ * advisory `next_steps`, the project-level `workspace_diagnostics`, and the
  * `package_baselines` a `workspaces.changedSince` config makes fallow list,
- * one per package it applied a git ref to, and the three opt-in "health
- * signal" rules that fallow's own `issue-registry.json` marks
- * `counts_in_total: false`. They have to be skipped by name rather than left
- * to {@link deadFinding}: `workspace_diagnostics` carries a `path`, and
- * `thin_wrappers` and `duplicate_prop_shapes` a `file`, so all three key
- * readily, and a `package_baselines` entry, which keys on nothing, would read
- * as a finding the keys miss and keep a baseline from masking the check.
- * Verified against fallow 3.31.0's registry and report types; every other
- * array counts.
+ * one per package it applied a git ref to. They have to be skipped by name
+ * rather than left to {@link deadFinding}: a `workspace_diagnostics` entry
+ * carries a `path`, so it keys readily, and a `package_baselines` entry,
+ * which keys on nothing, would read as a finding the keys miss and keep a
+ * baseline from masking the check. Verified against fallow 3.31.0's,
+ * 3.55.0's and 3.59.1's registry and report types; every other array counts,
+ * less the {@link SIGNALS}.
+ */
+const UNCOUNTED: ReadonlySet<string> = new Set(['next_steps', 'workspace_diagnostics', 'package_baselines']);
+
+/**
+ * Three opt-in rules whose findings `total_issues` counts only at `error`,
+ * and only in a newer fallow: 3.31.0's `issue-registry.json` marks them
+ * `counts_in_total: false`, and 3.43.1's through 3.59.1's `true`.
+ */
+const SIGNALS: ReadonlySet<string> = new Set(['prop_drilling_chains', 'thin_wrappers', 'duplicate_prop_shapes']);
+
+/**
+ * The findings of a dead-code report that its `total`, fallow's
+ * `total_issues`, counts, under the array each sits in. The {@link SIGNALS}
+ * join them where the other arrays fall short of the total, which says this
+ * fallow counts them.
  *
  * Exported for the `qa` reader of `dead.json`, whose buckets explain the same
- * `total_issues`: one list, so the report and the fingerprints never disagree
- * on which arrays the count leaves out.
+ * total: one rule, so the report and the baseline's keys never disagree on
+ * which findings the count leaves out.
  */
-export const UNCOUNTED_DEAD_ARRAYS = new Set<string>([
-  'next_steps',
-  'workspace_diagnostics',
-  'package_baselines',
-  'prop_drilling_chains',
-  'thin_wrappers',
-  'duplicate_prop_shapes',
-]);
+export function countedArrays(j: Record<string, unknown>, total: number): [name: string, items: readonly unknown[]][] {
+  const arrays = Object.entries(j).flatMap(([name, value]): [string, readonly unknown[]][] => (Array.isArray(value) && !UNCOUNTED.has(name) ? [[name, value]] : []));
+  const always = arrays.filter(([name]) => !SIGNALS.has(name));
+  if (always.reduce((n, [, items]) => n + items.length, 0) >= total) return always;
+  return arrays.map(([name, items]) => [name, SIGNALS.has(name) ? items.filter((item) => isRecord(item) && item['effective_severity'] === 'error') : items]);
+}
 
 /**
  * Every counted finding in a dead-code report — duplicate keys intact, so a
  * collision stays visible to the caller's tracking check — and the array of
  * each item that carried no stable identity to key on.
  */
-function collectDeadFindings(j: Record<string, unknown>, base: PathBase): { findings: KeyedFinding[]; unkeyed: string[] } {
+function collectDeadFindings(j: Record<string, unknown>, total: number, base: PathBase): { findings: KeyedFinding[]; unkeyed: string[] } {
   const findings: KeyedFinding[] = [];
   const unkeyed: string[] = [];
-  for (const [category, value] of Object.entries(j)) {
-    if (!Array.isArray(value) || UNCOUNTED_DEAD_ARRAYS.has(category)) continue;
-    for (const item of value) {
+  for (const [category, items] of countedArrays(j, total)) {
+    for (const item of items) {
       const found = deadFinding(category, item, base);
       if (found === null) unkeyed.push(category);
       else findings.push(found);
@@ -350,19 +403,19 @@ function collectDeadFindings(j: Record<string, unknown>, base: PathBase): { find
  * keys: the summary aggregates a few categories under one name (for example dev and
  * optional deps both count as `unused_dependencies`) whose items live in
  * separately named arrays, so keying off the summary would miss them. Iterating
- * every array except the {@link UNCOUNTED_DEAD_ARRAYS} covers whatever categories
+ * every array the total counts ({@link countedArrays}) covers whatever categories
  * fallow reports — including ones added in a future minor — without a
  * hand-maintained list of the ones that do count. A category whose items carry
  * no stable identity simply isn't fingerprinted; it still counts toward
  * `total_issues`, so the slot stays red (never masked) until it's fixed.
  */
-function parseDeadCode(j: Record<string, unknown>, base: PathBase): FallowReport {
+function parseDeadCode(j: Record<string, unknown>, base: PathBase): Analysis | Unreadable {
   const summary = isRecord(j['summary']) ? j['summary'] : {};
   const total = summary['total_issues'] ?? j['total_issues'];
   if (typeof total !== 'number') {
     return { ok: false, reason: 'fallow dead-code JSON missing summary.total_issues' };
   }
-  const { findings, unkeyed } = collectDeadFindings(j, base);
+  const { findings, unkeyed } = collectDeadFindings(j, total, base);
   // Two independent ways the keys can fail to cover the findings, both required
   // because either alone has a blind spot. Counting the items we could not key
   // is direct and exact. Comparing against the authoritative `total` catches
@@ -386,7 +439,7 @@ function missed(name: string, items: readonly unknown[], findings: readonly Keye
  * which names no file. A finding names the group's first instance. The issue
  * count is the number of clone groups.
  */
-function parseDupes(j: Record<string, unknown>, base: PathBase): FallowReport {
+function parseDupes(j: Record<string, unknown>, base: PathBase): Analysis | Unreadable {
   const groups = j['clone_groups'];
   if (!Array.isArray(groups)) {
     return { ok: false, reason: 'fallow dupes JSON missing clone_groups' };
@@ -396,8 +449,7 @@ function parseDupes(j: Record<string, unknown>, base: PathBase): FallowReport {
     if (!isRecord(g)) continue;
     const fp = str(g['fingerprint']);
     if (!fp) continue;
-    const first: unknown = Array.isArray(g['instances']) ? g['instances'][0] : undefined;
-    const instance = isRecord(first) ? first : {};
+    const instance = firstOf(g['instances']);
     const file = rebasePath(base, str(instance['file']));
     findings.push(finding('dupes', g, { file, ...at(instance, 'start_line', 'start_col'), rule: 'code-duplication', message: fp, key: `dupes:${fp}` }));
   }
@@ -412,7 +464,7 @@ function parseDupes(j: Record<string, unknown>, base: PathBase): FallowReport {
  * every sibling in the file, so it gets a position appended to stay distinct.
  * The issue count is the number of findings. Each path is rebased from `base`.
  */
-function parseHealth(j: Record<string, unknown>, base: PathBase): FallowReport {
+function parseHealth(j: Record<string, unknown>, base: PathBase): Analysis | Unreadable {
   const items = j['findings'];
   if (!Array.isArray(items)) {
     return { ok: false, reason: 'fallow health JSON missing findings' };
@@ -442,6 +494,19 @@ function fallowSchemaError(j: Record<string, unknown>): string | null {
 }
 
 /**
+ * The reason a fallow 4 report, or a later one's, can't be read, or `null`
+ * for any other. Each carries a `protocol_version`, which no earlier release
+ * writes, and counts its `schema_version` from 1 again, so the floor alone
+ * would call a newer fallow too old. fallow 4's error report is answered the
+ * same way, since most name what fallow 4 took away, `fallow dupes` first
+ * (checked against 4.1.0). An error report names no version.
+ */
+function laterFallow(j: Record<string, unknown>): string | null {
+  if (j['protocol_version'] === undefined) return null;
+  return `unsupported fallow ${str(j['version']) || '4 or later'}; checkride reads fallow 3's reports. Pin it: \`pnpm add -D fallow@3\`.`;
+}
+
+/**
  * The first line of fallow's own error report, which it prints in place of a
  * report when it can't run at all, a `fallow.toml` holding a value it can't
  * read among the causes: an object with `error: true`, its `message` such as
@@ -453,6 +518,59 @@ function fallowSchemaError(j: Record<string, unknown>): string | null {
 function fallowError(j: Record<string, unknown>): string | null {
   if (j['error'] !== true) return null;
   return str(j['message']).split('\n').map((line) => line.trim()).find(Boolean) ?? 'it gave no message';
+}
+
+/**
+ * The gates that fail on what a report's findings already say: how many there
+ * are, how severe, or how much code they cover.
+ */
+const FINDING_GATES: ReadonlySet<string> = new Set([
+  'error-severity-findings', 'health-findings', 'health-min-severity', 'duplication-findings', 'duplication-threshold',
+]);
+
+/**
+ * Each gate that failed fallow's run on something other than a finding:
+ * `parse-error`, under `failOnParseError`, on a file it couldn't parse; a
+ * coverage gap; a score or a baseline of fallow's own. fallow exits 1 on each
+ * while the report counts no finding for it, so the count alone would read as
+ * clean. A gate fails the run when its `status` is `fail` and it's
+ * `enforced` (fallow 3.59.1's report types); a release that reports no
+ * `gate_outcomes` names none.
+ */
+function failedGates(j: Record<string, unknown>, base: PathBase): FailedGate[] {
+  const outcomes = isRecord(j['gate_outcomes']) ? j['gate_outcomes'] : {};
+  return Object.entries(outcomes).flatMap(([name, gate]) => {
+    if (FINDING_GATES.has(name) || !isRecord(gate) || gate['status'] !== 'fail' || gate['enforced'] !== true) return [];
+    return [{ name, file: rebasePath(base, str(firstOf(gate['files'])['path'])) }];
+  });
+}
+
+/** The `workspace_diagnostics` that say fallow read only part of a source file, or none of it. */
+const UNREAD: ReadonlySet<string> = new Set(['source-parse-degraded', 'source-nesting-too-deep', 'source-read-failure']);
+
+/**
+ * The files fallow couldn't read whole, a syntax error in one among the
+ * causes, rebased from `base`. It reports what it still finds and passes, so a
+ * finding in such a file that a report lacks may be there all the same.
+ */
+function unreadFiles(j: Record<string, unknown>, base: PathBase): string[] {
+  const diagnostics = asArray(j['workspace_diagnostics']).filter(isRecord);
+  return diagnostics.filter((d) => UNREAD.has(str(d['kind']))).map((d) => rebasePath(base, str(d['path']))).filter(Boolean);
+}
+
+/** The analysis a report's `kind` names, read, or why it can't be. */
+function analysisOf(j: Record<string, unknown>, base: PathBase): Analysis | Unreadable {
+  const kind = str(j['kind']);
+  switch (kind) {
+    case 'dead-code':
+      return parseDeadCode(j, base);
+    case 'dupes':
+      return parseDupes(j, base);
+    case 'health':
+      return parseHealth(j, base);
+    default:
+      return { ok: false, reason: `unrecognized fallow report kind '${kind || '(missing)'}'` };
+  }
 }
 
 /**
@@ -469,23 +587,16 @@ export function parseFallowReport(raw: string, base: PathBase): FallowReport {
   if (!parsed) return { ok: false, reason: 'fallow did not emit valid JSON' };
   const j = parsed.value;
   if (!isRecord(j)) return { ok: false, reason: 'fallow output was not a JSON object' };
+  const later = laterFallow(j);
+  if (later !== null) return { ok: false, reason: later };
   const error = fallowError(j);
   if (error !== null) return { ok: false, reason: `fallow could not run: ${error}`, stopped: true };
 
   const schemaError = fallowSchemaError(j);
   if (schemaError !== null) return { ok: false, reason: schemaError };
 
-  const kind = str(j['kind']);
-  switch (kind) {
-    case 'dead-code':
-      return parseDeadCode(j, base);
-    case 'dupes':
-      return parseDupes(j, base);
-    case 'health':
-      return parseHealth(j, base);
-    default:
-      return { ok: false, reason: `unrecognized fallow report kind '${kind || '(missing)'}'` };
-  }
+  const analysis = analysisOf(j, base);
+  return analysis.ok ? { ...analysis, gates: failedGates(j, base), unread: unreadFiles(j, base) } : analysis;
 }
 
 /**

@@ -72,6 +72,18 @@ describe('parseFindings', () => {
     expect(parseFindings('oxlint', raw, { argv: ['oxlint', '--deny-warnings'] })?.every((f) => f.gates)).toBe(true);
   });
 
+  test("oxlint's own config decides whether a warning gates, where repoRoot says where to read it", async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'checkride-findings-config-'));
+    try {
+      await writeFile(join(dir, '.oxlintrc.json'), '{"options":{"denyWarnings":true}}');
+      const raw = await read('baseline-oxlint.json');
+      expect(parseFindings('oxlint', raw, { repoRoot: dir })?.every((f) => f.gates)).toBe(true);
+      expect(parseFindings('oxlint', raw)?.filter((f) => f.gates)).toHaveLength(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("fallow's slot comes from its report, and an explicit slot wins", async () => {
     const raw = await read('baseline-fallow-dupes.json');
     expect(parseFindings('fallow', raw)?.map((f) => f.slot)).toEqual(['dupes']);

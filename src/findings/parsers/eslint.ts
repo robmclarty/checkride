@@ -4,7 +4,7 @@
  * per file it linted, its paths absolute and its line and column 1-based.
  * `severity` is 2 for an error and 1 for a warning, and a file eslint couldn't
  * parse holds one message with `fatal: true`, no `ruleId` and severity 2.
- * Checked against eslint 9.36.0.
+ * Checked against eslint 9.36.0 and 10.17.0.
  */
 
 import { isRecord } from '../../json.js';

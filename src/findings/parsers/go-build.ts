@@ -16,8 +16,8 @@ import type { KeyedFinding, ParseContext, Parser } from '../types.js';
 /** An error in a file: path, line, optional column, message. */
 const LOCATED = /^(.+?):(\d+)(?::(\d+))?: (.+)$/;
 
-/** A line that is go's own framing, never an error: a package header, or the cap on how many it prints. */
-const FRAMING = /^(# \S+|too many errors)$/;
+/** A line that is go's own framing, never an error: a package header, or the cap on how many it prints, which can carry a position. */
+const FRAMING = /^(# \S+|(?:.+: )?too many errors)$/;
 
 /** One error as read so far: its first line's fields, and the message its continuations extend. */
 type BuildError = { file: string; line?: number; column?: number; message: string };
