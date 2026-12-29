@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -137,7 +137,8 @@ describe('signal forwarding (SIGINT, SIGTERM, SIGHUP, SIGQUIT)', () => {
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const) {
     test(`${signal} mid-run reaps the check's grandchild; the CLI re-raises promptly`, async () => {
       // The check is a wrapper that spawns a long-lived grandchild (the step-9
-      // pattern): the grandchild records its pid, both hang until killed.
+      // pattern): the grandchild records its pid, both hang until killed. It
+      // prints a line first, so its capture is there to be written as it dies.
       const pidFile = join(dir, 'gc.pid');
       await writeFile(
         join(dir, 'gc.js'),
@@ -145,7 +146,7 @@ describe('signal forwarding (SIGINT, SIGTERM, SIGHUP, SIGQUIT)', () => {
       );
       await writeFile(
         join(dir, 'wrap.js'),
-        `require('node:child_process').spawn(process.execPath, [${JSON.stringify(join(dir, 'gc.js'))}], { stdio: 'ignore' }); setInterval(() => {}, 1000);`,
+        `console.log('partial'); require('node:child_process').spawn(process.execPath, [${JSON.stringify(join(dir, 'gc.js'))}], { stdio: 'ignore' }); setInterval(() => {}, 1000);`,
       );
       await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'victim' }));
       await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({
@@ -179,6 +180,8 @@ describe('signal forwarding (SIGINT, SIGTERM, SIGHUP, SIGQUIT)', () => {
       // the parent sees the signal, and a shell would report 128+n (130/143).
       expect(sig).toBe(signal);
       expect(code).toBe(null);
+      // It wrote nothing as it died, half-written temp files included.
+      expect(await readdir(join(dir, '.check'))).toEqual([]);
 
       await new Promise((r) => setTimeout(r, 300)); // let the group signal propagate to the grandchild
       const alive = isAlive(gcPid);
@@ -308,12 +311,22 @@ describe('a signal to a command that starts a run of its own', () => {
   beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-e2e-outer-')); });
   afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
-  for (const command of ['gate', 'triage'] as const) {
-    test(`SIGTERM to ${command} reaps the run it started, and that run's check`, async () => {
+  for (const { command, check, again } of [
+    { command: 'gate', check: 'a check', again: false },
+    { command: 'triage', check: 'a check', again: false },
+    // The run gives a check that ignores SIGTERM its grace before the SIGKILL, so the command has to give the run longer.
+    { command: 'gate', check: 'a stubborn check', again: false },
+    { command: 'triage', check: 'a stubborn check', again: false },
+    // An impatient second signal ends the command at once, and the run it already told still ends its check.
+    { command: 'gate', check: 'a stubborn check', again: true },
+    { command: 'triage', check: 'a stubborn check', again: true },
+  ] as const) {
+    test(`SIGTERM${again ? ', twice,' : ''} to ${command} reaps the run it started, and ${check} of that run`, async () => {
       // A harness that kills a slow hook signals the hook's process alone. The
       // run it started is a tree of its own, so it has to be told.
       const pidFile = join(dir, 'slow.pid');
-      await writeFile(join(dir, 'slow.js'), `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
+      const deaf = check === 'a stubborn check' ? "process.on('SIGTERM', () => {}); " : '';
+      await writeFile(join(dir, 'slow.js'), `${deaf}require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
       await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'victim', scripts: { check: `node ${JSON.stringify(CLI)}` } }));
       await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({
         checks: { links: false, slow: { command: 'node', args: [join(dir, 'slow.js')] } },
@@ -323,11 +336,20 @@ describe('a signal to a command that starts a run of its own', () => {
       const slowPid = await pidIn(pidFile);
 
       proc.kill('SIGTERM');
+      if (again) {
+        await new Promise((r) => setTimeout(r, 1500));
+        proc.kill('SIGTERM');
+      }
       const outcome = await Promise.race([exited, new Promise<'hung'>((resolve) => setTimeout(() => { resolve('hung'); }, 25_000))]);
       expect(outcome).not.toBe('hung');
       expect((outcome as { sig: string | null }).sig).toBe('SIGTERM');
 
-      await new Promise((r) => setTimeout(r, 500)); // let the inner run forward the signal to its check
+      // A command that died at once leaves its run to give the check its grace. Otherwise the run is over by now.
+      const deadline = Date.now() + (again ? 15_000 : 500);
+      while (isAlive(slowPid) && Date.now() < deadline) {
+        // oxlint-disable-next-line no-await-in-loop -- poll until the inner run has ended its check.
+        await new Promise((r) => setTimeout(r, 50));
+      }
       const alive = isAlive(slowPid);
       const report = alive ? processReport(slowPid) : '';
       if (alive) process.kill(slowPid, 'SIGKILL'); // never leak the orphan if this regresses

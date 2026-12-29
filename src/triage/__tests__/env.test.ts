@@ -108,6 +108,8 @@ describe('spawnCapture', () => {
     );
     // Died by signal, so no exit code — the gate reads this as off-contract.
     expect(outcome.code).toBeNull();
+    // And says whose limit it was, since a killed script can also exit with a code.
+    expect(outcome.timedOut).toBe(true);
     expect(outcome.signal).toBe('SIGKILL');
     // It took the SIGTERM grace to get there, but it did get there.
     expect(Date.now() - started).toBeLessThan(14_000);
@@ -143,5 +145,6 @@ describe('spawnCapture', () => {
   test('a run that finishes inside the budget is unaffected by it', async () => {
     const outcome = await spawnCapture(process.execPath, ['-e', 'process.exit(0)'], { cwd: dir, timeoutMs: 30_000 });
     expect(outcome).toMatchObject({ code: 0, signal: null, error: null });
+    expect(outcome.timedOut).toBeUndefined();
   });
 });

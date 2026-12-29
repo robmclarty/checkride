@@ -14,6 +14,23 @@ import { open, rename, rm } from 'node:fs/promises';
 /** How many atomic writes this process has started. */
 let writes = 0;
 
+/** The writes under way, which {@link holdWrites} waits for. */
+const underWay = new Set<Promise<void>>();
+
+/** Whether the process is stopping, so that no write may start. */
+let held = false;
+
+/**
+ * Start no write from now on, and resolve once those under way have finished.
+ * For a process about to die by a signal: a write cut off part way leaves its
+ * temp file behind, which nothing would ever remove, and a run whose checks
+ * were just killed has nothing worth writing.
+ */
+export async function holdWrites(): Promise<void> {
+  held = true;
+  await Promise.allSettled(underWay);
+}
+
 /**
  * Write `data` to `path` atomically: temp sibling, flushed to disk, then
  * renamed over.
@@ -29,8 +46,19 @@ let writes = 0;
  * *previous complete version*, which is exactly what is promised. Paying a
  * second fsync per artifact to also guarantee which of the two you get is not
  * worth it for a report that the next run rewrites anyway.
+ *
+ * After {@link holdWrites} it writes nothing and never settles, so its caller
+ * goes no further either.
  */
 export async function writeFileAtomic(path: string, data: string | Uint8Array): Promise<void> {
+  if (held) await new Promise<never>(() => {});
+  const write = replaceFile(path, data);
+  underWay.add(write);
+  await write.finally(() => { underWay.delete(write); });
+}
+
+/** One atomic write: the temp file, the flush and the rename. */
+async function replaceFile(path: string, data: string | Uint8Array): Promise<void> {
   // The count keeps two writes of one path in one process on temp files of their own.
   writes += 1;
   const tmp = `${path}.${process.pid}.${writes}.tmp`;
