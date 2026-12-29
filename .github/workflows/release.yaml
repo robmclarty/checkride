@@ -373,15 +373,15 @@ jobs:
         run: |
           set -euo pipefail
           tag="${INPUT_TAG:-$REF_NAME}"
-          mkdir held
-          gh release download "$tag" --pattern 'checkride-*.tar.gz' --dir held || true
-          cd held
-          set -- checkride-*.tar.gz
-          if [ ! -f "$1" ]; then
+          count="$(gh release view "$tag" --json assets --jq '[.assets[].name | select(test("^checkride-.*\\.tar\\.gz$"))] | length')"
+          if [ "$count" = 0 ]; then
             echo "::warning::the release holds no tarball, so no SHA256SUMS was written"
             exit 0
           fi
-          LC_ALL=C sha256sum "$@" > SHA256SUMS
+          mkdir held
+          gh release download "$tag" --pattern 'checkride-*.tar.gz' --dir held
+          cd held
+          LC_ALL=C sha256sum checkride-*.tar.gz > SHA256SUMS
           cat SHA256SUMS
           gh release upload "$tag" SHA256SUMS --clobber
 

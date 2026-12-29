@@ -172,6 +172,7 @@ jobs:
         with:
           name: check-report
           path: .check/
+          include-hidden-files: true
 
   # Not a required check. A red guard means the change grandfathers findings,
   # and a code owner of the baseline file merges over it on purpose.
