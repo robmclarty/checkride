@@ -1407,6 +1407,7 @@ async function dispatchProtect(argv: string[], deps: CliDeps): Promise<number> {
 function readerArgs(argv: string[], deps: CliDeps, startsRun = false): { cwd: string; out: string | null; suite: Suite } {
   const { rest } = detectCommand(argv);
   const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: READER_OPTIONS });
+  refuseWords(positionals.slice(1), 'it reads one repo, named by its path, and the whole of it');
   const cwd = positionals[0] ?? deps.cwd;
   const repo = resolve(deps.cwd, cwd);
   const env = deps.env ?? process.env;

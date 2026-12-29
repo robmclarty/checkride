@@ -83,7 +83,7 @@ describe('a word that belongs to no flag', () => {
   test('is refused by every command that takes none, before it does anything', async () => {
     const dir = await project(TWO);
     const before = await listing(dir);
-    for (const args of [['--changed', 'src/a.ts'], ['--bail', 'one'], ['fix', 'one'], ['doctor', 'one'], ['init', 'my-app'], ['agent-setup', 'one']]) {
+    for (const args of [['--changed', 'src/a.ts'], ['--bail', 'one'], ['fix', 'one'], ['doctor', 'one'], ['init', 'my-app'], ['agent-setup', 'one'], ['triage', '.', 'one'], ['qa', '.', 'one']]) {
       const { code, stderr } = await run(dir, args);
       expect(code, args.join(' ')).toBe(2);
       expect(stderr, args.join(' ')).toContain(`unexpected argument '${args.at(-1)}'`);

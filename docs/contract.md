@@ -995,7 +995,8 @@ of for itself.
 `--only lint types`, with its list cut short by a space, would otherwise be
 green without `types`. A bare `--` is ignored wherever it sits, so
 `pnpm check -- --only lint`, which hands it on, narrows the run as
-`npm run check -- --only lint` does.
+`npm run check -- --only lint` does. `triage` and `qa` take one word, the path
+of the repo to read, and exit 2 on a second.
 
 **`fix` runs the selected fixers over the repo as it stands.** It takes
 `--only`, `--skip`, `--include`, `--all`, `--concurrency`, `--config` and

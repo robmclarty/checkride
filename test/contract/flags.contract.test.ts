@@ -1072,7 +1072,7 @@ describe('CLI words that belong to no flag', () => {
   const deps = (stderr: { write: (t: string) => boolean }): CliDeps => ({ cwd: dir, stdout: capture(), stderr });
 
   test('a word that belongs to no flag is exit 2, and a bare `--` is ignored', async () => {
-    for (const argv of [['--only', 'links', 'spell'], ['fix', 'links'], ['doctor', 'links'], ['init', 'my-app'], ['agent-setup', 'claude']]) {
+    for (const argv of [['--only', 'links', 'spell'], ['fix', 'links'], ['doctor', 'links'], ['init', 'my-app'], ['agent-setup', 'claude'], ['triage', '.', 'lint'], ['qa', '.', 'health']]) {
       const stderr = capture();
       // oxlint-disable-next-line no-await-in-loop -- shared cwd; sequential keeps the per-argv assertion messages attributable.
       expect(await runCli(argv, deps(stderr)), argv.join(' ')).toBe(2);
