@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { GitResult, GitRunner } from '../git.js';
 import { changedPaths, DEFAULT_BASE, gitFailureError, readGitState, realGit, repoTopLevel, resolveChangedBase } from '../git.js';
+import { changedUnder } from '../targets/index.js';
 
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = 'b'.repeat(40);
@@ -288,7 +289,7 @@ describe.skipIf(!gitAvailable)('changedPaths in a real repository', () => {
     expect(await changedPaths(realGit(join(dir, 'proj')), { ref: 'main', sha })).toEqual({ ok: true, paths: ['web/a.ts', 'web/new.ts'] });
   });
 
-  test('a repository nested in this one is listed by its directory, as a changed submodule is', async () => {
+  test('a repository nested in this one is listed by its directory, as a changed submodule is, so a target inside it runs', async () => {
     gitIn('init', '-q', '-b', 'main');
     await writeFile(join(dir, 'README.md'), 'r\n');
     gitIn('add', '.');
@@ -299,6 +300,7 @@ describe.skipIf(!gitAvailable)('changedPaths in a real repository', () => {
     await writeFile(join(dir, 'vendor/lib/web/a.ts'), 'a\n');
     const changed = await changedPaths(realGit(dir), { ref: 'main', sha });
     expect(changed).toEqual({ ok: true, paths: ['vendor/lib'] });
+    expect(changed.ok && changedUnder(changed.paths, 'vendor/lib/web')).toBe(true);
   });
 
   test('a git that names no commit says so in the words it gives for a ref that resolves to nothing', async () => {

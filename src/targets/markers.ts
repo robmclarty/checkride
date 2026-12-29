@@ -82,9 +82,14 @@ export async function repoFiles(repo: string, git: GitRunner): Promise<string[]>
   return (await listFiles(repo, '.', git, 'the repo')).filter((path) => !underSkipped(path)).toSorted();
 }
 
-/** True when `dir` is `root` or lies below it. Every directory lies under `.`. */
-export function isWithin(dir: string, root: string): boolean {
-  return root === '.' || dir === root || dir.startsWith(`${root}/`);
+/** True when `path` is `root` or lies below it. Every path lies under `.`. */
+export function isWithin(path: string, root: string): boolean {
+  return root === '.' || path === root || path.startsWith(`${root}/`);
+}
+
+/** How many segments deep `dir` sits, `.` at 0. */
+export function depthOf(dir: string): number {
+  return dir === '.' ? 0 : dir.split('/').length;
 }
 
 /** `dir`'s last segment as a target name (V1), or `''` when nothing of it survives. */

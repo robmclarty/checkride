@@ -91,6 +91,15 @@ describe('discoverTargets', () => {
   });
 
   /** A name that says what it checks, whatever order discovery found the roots in (#18). */
+  test('the hook scripts agent-setup writes propose no bash target, and leave one where the repo’s own scripts are', async () => {
+    await put('README.md', '.claude/hooks/checkride-gate.sh', '.claude/hooks/checkride-protect.sh', '.cursor/hooks/checkride-gate.sh');
+    expect(await discoverTargets(repo)).toEqual([]);
+    await put('scripts/deploy.sh');
+    expect(await discoverTargets(repo)).toEqual([{ name: 'scripts', lang: 'bash', root: 'scripts' }]);
+    await put('.claude/hooks/mine.sh');
+    expect(await discoverTargets(repo)).toEqual([{ name: 'shell', lang: 'bash', root: '.' }]);
+  });
+
   test('targets whose names collide, or take a slot’s or a reserved name, take longer ones', async () => {
     await put('apps/web/package.json', 'libs/web/package.json', 'test/package.json', 'pkg/doc-snippets/package.json', 'x/My Lib/package.json');
     expect((await discoverTargets(repo)).map((t) => t.name)).toEqual(['apps-web', 'libs-web', 'pkg-doc-snippets', 'test-ts', 'my-lib']);

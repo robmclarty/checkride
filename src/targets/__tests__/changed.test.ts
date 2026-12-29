@@ -25,6 +25,11 @@ describe('changedUnder', () => {
     expect(changedUnder(['vendor/lib'], 'vendor/lib')).toBe(true);
   });
 
+  test('a submodule that holds the root counts, since git says no more than that it changed', () => {
+    expect(changedUnder(['vendor/lib'], 'vendor/lib/packages/web')).toBe(true);
+    expect(changedUnder(['vendor/lib'], 'vendor/library')).toBe(false);
+  });
+
   test('every path lies under the repo root, and with none changed nothing is affected', () => {
     expect(changedUnder(['README.md'], '.')).toBe(true);
     expect(changedUnder([], '.')).toBe(false);
@@ -55,11 +60,23 @@ describe('changedGoModules (R10.4)', () => {
   test('a change to go.work, go.work.sum or any go.mod moves the graph, so every module runs', () => {
     for (const path of ['go.work', 'go.work.sum', 'lib/go.mod', 'tools/go.mod']) expect(changedGoModules(DIRS, [path]), path).toBeNull();
   });
+
+  test('a submodule at a module, or above one, may have moved its go.mod, so every module runs', () => {
+    for (const path of ['lib', 'svc', '.']) expect(changedGoModules(DIRS, [path]), path).toBeNull();
+    expect(changedGoModules(['a/one', 'a/two', 'b'], ['a'])).toBeNull();
+    // One that holds no module belongs to the module it lies under.
+    expect(changedGoModules(DIRS, ['lib/third_party'])).toEqual(new Set([3]));
+  });
 });
 
 describe('pathsUnder', () => {
   test('keeps the paths under a root, made relative to it, and every path under the repo root', () => {
     expect(pathsUnder(['ws/a/a.go', 'ws2/x', 'web/b.ts'], 'ws')).toEqual(['a/a.go']);
     expect(pathsUnder(['a.go', 'x/y'], '.')).toEqual(['a.go', 'x/y']);
+  });
+
+  test('a submodule at the root, or above it, is the whole root', () => {
+    expect(pathsUnder(['ws', 'ws2'], 'ws')).toEqual(['.']);
+    expect(pathsUnder(['vendor/lib', 'web/b.ts'], 'vendor/lib/ws')).toEqual(['.']);
   });
 });

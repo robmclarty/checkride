@@ -253,6 +253,13 @@ describe('loading a defaults file', () => {
     expect(() => loadDefaultsFile(links, repo)).toThrow(`invalid ${links}: 'links' allowlist entry "(" is not a valid regular expression`);
   });
 
+  test('a check that gives nothing to run warns, naming the file', async () => {
+    const path = await write('idle.json', { checks: { licences: { comand: 'x' }, licenses: { command: 'x' } } });
+    const warned: string[] = [];
+    loadDefaultsFile(path, repo, (message) => warned.push(message));
+    expect(warned).toEqual([expect.stringContaining(`checkride: ${path} has a check "licences" that gives no command`)]);
+  });
+
   test('a top-level entry naming an adapter no pack has is an error, since it could fill nothing', async () => {
     for (const lint of ['oxlnt', { use: 'oxlnt' }]) {
       const path = await write('defaults.json', { checks: { lint } });

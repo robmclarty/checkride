@@ -15,13 +15,14 @@
 import { posix } from 'node:path';
 
 import { isRecord } from '../json.js';
+import { hasParentSegment, isAbsoluteForm, normalizeRoot } from './resolve.js';
 
 /** What an included file may hold: the targets it declares and the files it includes in turn. */
 const INCLUDED_KEYS: readonly string[] = ['$schema', 'note', 'targets', 'include'];
 
 /** True for a path that leaves the directory it is relative to, or is relative to none: absolute in any system's spelling, or through `..`. */
 function leaves(path: string): boolean {
-  return posix.isAbsolute(path) || /^[A-Za-z]:/.test(path) || path.startsWith('\\') || path.split(/[/\\]/).includes('..');
+  return isAbsoluteForm(path) || hasParentSegment(path);
 }
 
 /**
@@ -41,8 +42,7 @@ export function includeListProblem(include: unknown, file: string): string | nul
 
 /** The directory an `include` entry of the file in `dir` names, relative to the repo root, with `.` for the root itself. */
 export function includedDir(dir: string, entry: string): string {
-  const joined = posix.normalize(posix.join(dir, entry)).replace(/\/+$/, '');
-  return joined === '' ? '.' : joined;
+  return normalizeRoot(posix.join(dir, entry));
 }
 
 /**

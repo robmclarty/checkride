@@ -21,9 +21,9 @@
  */
 
 import { isRecord } from '../json.js';
-import { PACKS } from '../packs/index.js';
+import { packNamed } from '../packs/index.js';
 import { isWithin } from './markers.js';
-import { normalizeRoot } from './resolve.js';
+import { declaresTargets, normalizeRoot } from './resolve.js';
 
 /** A target as the config declares it. */
 export type TargetEntry = { lang: string; root: string; checks?: Record<string, unknown> };
@@ -156,7 +156,7 @@ function nestedOff(targets: Record<string, unknown>): { targets: Record<string, 
 
 /** The slots `entry` switches off for sitting inside another of `entries` of its nesting pack, none when it names one already. */
 function offInside(entry: TargetEntry, entries: readonly TargetEntry[]): string[] {
-  const off = Object.values(PACKS).find((p) => p.name === entry.lang)?.nests?.off ?? [];
+  const off = packNamed(entry.lang)?.nests?.off ?? [];
   const root = normalizeRoot(entry.root);
   const inside = entries.some((o) => o.lang === entry.lang && normalizeRoot(o.root) !== root && isWithin(root, normalizeRoot(o.root)));
   return inside && !off.some((slot) => Object.hasOwn(entry.checks ?? {}, slot)) ? [...off] : [];
@@ -177,15 +177,15 @@ export function picksTool(raw: Record<string, unknown>, targetSlots: ReadonlySet
 }
 
 /**
- * `raw` with `target` declared (R7.4). A repo with targets gains one more. A
- * repo without them is converted first, and a target of the implicit pack
+ * `raw` with `target` declared (R7.4). A repo with targets, its own or an
+ * included file's, gains one more. A repo without them is converted first, and a target of the implicit pack
  * rooted at `.` takes the implicit target over instead of sitting beside it;
  * an unmarked implicit target that no entry gives a tool is left out, and
  * `target` declared alone. Throws when the name is taken; every other rule is
  * the config's own, checked once the result is merged and validated.
  */
 export function addTarget(raw: Record<string, unknown>, target: TargetToAdd, rules: ConversionRules): TargetChange {
-  if (raw['targets'] !== undefined) {
+  if (declaresTargets(raw)) {
     const targets = isRecord(raw['targets']) ? raw['targets'] : {};
     if (Object.hasOwn(targets, target.name)) throw new Error(`target add: targets.${target.name} already exists`);
     const nested = nestedOff({ ...targets, [target.name]: entryOf(target) });
@@ -202,9 +202,10 @@ export function addTarget(raw: Record<string, unknown>, target: TargetToAdd, rul
   }
   const lifted = liftImplicit(raw, { name: rules.rootName, lang: rules.implicitPack }, rules.targetSlots);
   const targets = isRecord(lifted.config['targets']) ? lifted.config['targets'] : {};
+  const nested = nestedOff({ ...targets, [target.name]: entryOf(target) });
   return {
-    config: { ...lifted.config, targets: { ...targets, [target.name]: entryOf(target) } },
+    config: { ...lifted.config, targets: nested.targets },
     renames: lifted.renames,
-    changes: [...lifted.changes, ...addedLines(target)],
+    changes: [...lifted.changes, ...addedLines(target), ...nested.changes],
   };
 }

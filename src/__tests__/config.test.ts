@@ -46,6 +46,12 @@ function resolveSlot(
   return resolved;
 }
 
+/** The tool `slot` resolves to in a repo that holds one file alone, for each of `files`. */
+const toolsFor = (slot: string, files: readonly string[]): (string | undefined)[] => files.map((file) => resolveSlot(slot, null, present(file)).adapter?.name);
+
+/** A config, or a pack's block of one, that says only what `lint` is. */
+const picks = (lint: unknown): Record<string, unknown> => ({ checks: { lint } });
+
 describe('detection (no config)', () => {
   test('picks the blessed adapter when its config file is present', () => {
     const r = resolveSlot('lint', null, present('.oxlintrc.json'));
@@ -87,7 +93,7 @@ describe('detection (no config)', () => {
   test('publint/attw detect via their installed dependency', () => {
     const p = resolveSlot('publint', null, never, manifest({ deps: ['publint'] }));
     expect(p.adapter?.name).toBe('publint');
-    expect(p.detectedVia).toBe("dependency 'publint'");
+    expect(p.detectedBy).toBe('package.json: publint');
     const a = resolveSlot('attw', null, never, manifest({ deps: ['@arethetypeswrong/cli'] }));
     expect(a.adapter?.name).toBe('attw');
   });
@@ -104,7 +110,7 @@ describe('detection widening (detectScript / detectDeps — D18)', () => {
     const r = resolveSlot('build', null, never, manifest({ scripts: ['build'] }));
     expect(r.adapter?.name).toBe('build');
     expect(r.skip).toBeNull();
-    expect(r.detectedVia).toBe('scripts.build');
+    expect(r.detectedBy).toBe('package.json: scripts.build');
   });
 
   test('an opted-in build with no build script stands down as a skip, never red', () => {
@@ -125,13 +131,32 @@ describe('detection widening (detectScript / detectDeps — D18)', () => {
   test('detectDeps activates a configless-capable slot when the package is installed', () => {
     const r = resolveSlot('lint', null, never, manifest({ deps: ['oxlint'] }));
     expect(r.adapter?.name).toBe('oxlint');
-    expect(r.detectedVia).toBe("dependency 'oxlint'");
+    expect(r.detectedBy).toBe('package.json: oxlint');
   });
 
   test('a detect file wins over (and is named ahead of) the dep signal', () => {
     const r = resolveSlot('lint', null, present('.oxlintrc.json'), manifest({ deps: ['oxlint'] }));
     expect(r.adapter?.name).toBe('oxlint');
-    expect(r.detectedVia).toBe('.oxlintrc.json');
+    expect(r.detectedBy).toBe('.oxlintrc.json');
+  });
+
+  test('each config name a tool reads detects it, and one it never reads doesn’t', () => {
+    const scripts = ['js', 'mjs', 'cjs', 'ts', 'mts', 'cts'];
+    expect(new Set(toolsFor('lint', scripts.map((ext) => `eslint.config.${ext}`)))).toEqual(new Set(['eslint']));
+    expect(new Set(toolsFor('test', [...scripts, 'json'].map((ext) => `jest.config.${ext}`)))).toEqual(new Set(['jest']));
+    const stryker = ['stryker.config', 'stryker.conf'].flatMap((name) => ['js', 'mjs', 'cjs', 'json'].map((ext) => `${name}.${ext}`));
+    expect(new Set(toolsFor('mutation', stryker))).toEqual(new Set(['stryker']));
+    expect(new Set(toolsFor('test', scripts.map((ext) => `vitest.config.${ext}`)))).toEqual(new Set(['vitest']));
+    const prettier = ['.prettierrc', 'prettier.config'].flatMap((name) => scripts.map((ext) => `${name}.${ext}`));
+    expect(new Set(toolsFor('format', prettier))).toEqual(new Set(['prettier']));
+    const cspell = ['cspell', '.cspell', 'cspell.config', '.cspell.config'].flatMap((name) => ['json', 'jsonc', 'yaml', 'yml'].map((ext) => `${name}.${ext}`));
+    const cspellScripts = ['cspell.config', '.cspell.config'].flatMap((name) => ['toml', ...scripts].map((ext) => `${name}.${ext}`));
+    expect(new Set(toolsFor('spell', [...cspell, ...cspellScripts]))).toEqual(new Set(['cspell']));
+    expect(toolsFor('dead', ['.fallowrc.json', '.fallowrc.jsonc', '.fallow.toml', '.knip.jsonc', 'knip.ts'])).toEqual(['fallow', 'fallow', 'fallow', 'knip', 'knip']);
+    // oxlint reads its config as TypeScript, and passes over the other scripts.
+    expect(toolsFor('lint', ['.oxlintrc.jsonc', 'oxlint.config.ts', 'oxlint.config.mts', 'oxlint.config.js'])).toEqual(['oxlint', 'oxlint', 'oxlint', undefined]);
+    // markdownlint-cli2 reads .jsonc, .yaml, .cjs and .mjs, and passes over .json.
+    expect(toolsFor('docs', ['.markdownlint-cli2.jsonc', '.markdownlint-cli2.json'])).toEqual(['markdownlint-cli2', undefined]);
   });
 
   test('neither a detect file nor a dep leaves the slot undetected', () => {
@@ -144,7 +169,7 @@ describe('detection widening (detectScript / detectDeps — D18)', () => {
     const r = resolveSlot('links', null, never, NO_MANIFEST);
     expect(r.adapter?.name).toBe('links');
     // "always available" is not surfaced as a detection signal.
-    expect(r.detectedVia).toBeUndefined();
+    expect(r.detectedBy).toBeUndefined();
   });
 });
 
@@ -210,7 +235,6 @@ describe('provenance (origin and detectedBy per resolution arm, S21)', () => {
       expect(r.adapter).toBeNull();
       expect(r).not.toHaveProperty('origin');
       expect(r).not.toHaveProperty('detectedBy');
-      expect(r).not.toHaveProperty('detectedVia');
     }
     const [custom] = resolveChecks({
       slots: [],
@@ -232,6 +256,15 @@ describe('config resolution', () => {
   test('a string selects an adapter, beating detection', () => {
     const r = resolveSlot('lint', { checks: { lint: 'oxlint' } }, never);
     expect(r.adapter?.name).toBe('oxlint');
+  });
+
+  test('an adapter another slot lists writes files of the slot that names it, its report among them', () => {
+    const config: CheckrideConfig = { checks: { lint: 'oxlint', format: 'biome', docs: { use: 'links', exclude: ['drafts/**'] } } };
+    expect(resolveSlot('lint', config, never).adapter).toMatchObject({ slot: 'lint', outputFile: 'lint.json' });
+    expect(resolveSlot('format', config, never).adapter).toMatchObject({ name: 'biome', slot: 'format', outputFile: 'format.json' });
+    // Its options stay the tool's own, and an `outputFile` the entry gives stands.
+    expect(resolveSlot('docs', config, never).adapter).toMatchObject({ slot: 'docs', outputFile: 'docs.json', options: { links: { exclude: ['drafts/**'] } } });
+    expect(resolveSlot('format', { checks: { format: { use: 'biome', outputFile: 'lint-report.json' } } }, never).adapter?.outputFile).toBe('lint-report.json');
   });
 
   test('an unknown adapter name is skipped with a reason', () => {
@@ -566,6 +599,16 @@ describe('config resolution', () => {
     const licenses = resolved.find((r) => r.slot === 'licenses');
     expect(licenses?.adapter).toBeNull();
     expect(licenses?.skip).toBe('no detect file present');
+  });
+
+  test('one with optIn: true stays out of the default run when its marker file is absent too', () => {
+    const resolved = resolveChecks({
+      slots: SLOTS,
+      adapters: ADAPTERS,
+      config: { checks: { licenses: { command: 'node', detect: ['foo.config.js'], optIn: true } } },
+      fileExists: never,
+    });
+    expect(resolved.find((r) => r.slot === 'licenses')).toMatchObject({ skip: 'no detect file present', optIn: true });
   });
 
   test('a custom check with detect is active when a marker file is present', () => {
@@ -1242,6 +1285,51 @@ describe('targets and packs (the R2.3 rules, S3)', () => {
     );
   });
 
+  test('a timeout is a number of seconds, 0 or more, wherever it sits', () => {
+    for (const bad of ['30s', '30', -1, null, true]) {
+      const reason = `timeout must be a number of seconds, 0 or more (got ${JSON.stringify(bad)})`;
+      expect(problem({ timeout: bad })).toBe(reason);
+      expect(problem({ checks: { slow: { command: 'node', timeout: bad } } })).toBe(`'slow' ${reason}`);
+      expect(problem({ checks: { lint: { timeout: bad } } })).toBe(`'lint' ${reason}`);
+      expect(problem({ packs: { ts: { checks: { lint: { use: 'oxlint', timeout: bad } } } } })).toBe(`'packs.ts.checks.lint' ${reason}`);
+      expect(problem({ targets: { web: { ...web, checks: { gen: { command: 'node', timeout: bad } } } } })).toBe(`'targets.web.checks.gen' ${reason}`);
+      expect(configProblem({ timeout: bad }, { cwd: dir, layer: 'defaults' })).toBe(reason);
+    }
+    for (const good of [0, 0.5, 600]) expect(problem({ timeout: good, checks: { slow: { command: 'node', timeout: good } } })).toBeNull();
+  });
+
+  test('a key whose value is of another kind is refused by name, wherever the check sits, before anything runs it', () => {
+    const wrong: [Record<string, unknown>, string][] = [
+      [{ use: 5 }, 'use must be a string (got 5)'],
+      [{ command: 5 }, 'command must be a program to run (got 5)'],
+      [{ command: null }, 'command must be a program to run (got null)'],
+      [{ command: ' ' }, 'command must be a program to run (got " ")'],
+      [{ command: 'node', args: '-e 0' }, 'args must be a list of strings (got "-e 0")'],
+      [{ command: 'node', args: ['-e', 0] }, 'args must be a list of strings (got ["-e",0])'],
+      [{ command: 'node', changedArgs: {} }, 'changedArgs must be a list of strings (got {})'],
+      [{ command: 'node', fixArgs: 'x' }, 'fixArgs must be a list of strings (got "x")'],
+      [{ command: 'node', detect: 'x.json' }, 'detect must be a list of strings (got "x.json")'],
+    ];
+    for (const [entry, reason] of wrong) {
+      expect(problem({ checks: { gen: entry } })).toBe(`'gen' ${reason}`);
+      expect(defaults({ checks: { gen: entry } })).toBe(`'gen' ${reason}`);
+      if (!('use' in entry)) expect(problem({ targets: { web: { ...web, checks: { gen: entry } } } })).toBe(`'targets.web.checks.gen' ${reason}`);
+    }
+    for (const checks of [[], 'lint', null]) expect(problem({ checks })).toBe(`checks must be an object of check entries (got ${JSON.stringify(checks)})`);
+    expect(problem({ note: 5 })).toBe('note must be a string (got 5)');
+    expect(problem({ note: 'why', checks: { gen: { command: 'node', args: [], changedArgs: [], fixArgs: [], detect: [] } } })).toBeNull();
+  });
+
+  test('a check named out of its artifact directory is refused, in every block, and one that names a folder stands', () => {
+    const check = { command: 'node' };
+    for (const name of ['../notes', 'a/../../notes', '..\\notes', '..']) {
+      expect(problem({ checks: { [name]: check } })).toMatch(/^checks has a check named "[^"]+", and its files, .* outside the output directory/);
+      expect(problem({ packs: { ts: { checks: { [name]: check } } } })).toMatch(/^packs\.ts\.checks has a check named/);
+      expect(problem({ targets: { web: { ...web, checks: { [name]: false } } } })).toMatch(/^targets\.web\.checks has a check named/);
+    }
+    for (const name of ['db/lint', 'a..b', '...']) expect(problem({ checks: { [name]: check } })).toBeNull();
+  });
+
   test('a target names a pack, holds only known keys, and its note is a string', () => {
     expect(problem({ targets: { web: { root: 'apps/web' } } })).toMatch(/targets\.web has no lang: name its pack \(packs: ts, bash, go, rust, python, terraform, odin\)/);
     expect(problem({ targets: { web: { lang: 'cobol', root: 'apps/web' } } })).toMatch(/targets\.web\.lang "cobol" isn't a pack/);
@@ -1287,6 +1375,22 @@ describe('targets and packs (the R2.3 rules, S3)', () => {
     expect(configuredSlots(dir)).toEqual(['licenses']);
     await write({ targets: {} });
     expect(configuredSlots(dir)).toBeNull();
+  });
+
+  test('configuredSlots counts a pack’s entries only where the repo has that language', async () => {
+    const packs = { ts: { checks: { dead: 'fallow', dupes: 'fallow' } }, go: { checks: { security: 'govulncheck' } } };
+    await write({ packs, checks: { spell: 'cspell' } });
+    expect(configuredSlots(dir)).toEqual(['dead', 'dupes', 'spell']);
+    await writeFile(join(dir, 'go.mod'), 'module example.com/x\n');
+    expect(configuredSlots(dir)).toEqual(['security', 'spell']);
+    await write({ packs, targets: { web }, checks: { spell: 'cspell' } });
+    expect(configuredSlots(dir)).toEqual(['dead', 'dupes', 'spell']);
+  });
+
+  test('configuredSlots counts what a local target’s own file names', async () => {
+    await writeFile(join(dir, web.root, 'checkride.config.json'), JSON.stringify({ lang: 'ts', checks: { health: 'fallow' } }));
+    await write({ targets: { web: { root: web.root, local: true } } });
+    expect(configuredSlots(dir)).toEqual(['health']);
   });
 });
 
@@ -1552,6 +1656,34 @@ describe('loadConfig', () => {
     expect(() => loadConfig(dir)).not.toThrow();
   });
 
+  test('a check that gives nothing to run warns, by its name, and the config still loads', async () => {
+    const run = { command: 'node' };
+    const targets = { web: { lang: 'ts', root: '.', checks: { tuned: { timeout: 5 }, typo: { comand: 'node' } } } };
+    const checks = { licences: { comand: 'node', args: [] }, lnt: 'oxlint', own: { use: 'oxlint' }, noted: { note: 'later' }, off: false, unset: null, whole: run };
+    const packs = { ts: { checks: { tuned: run, lint: 'oxlint' } } };
+    await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({ checks, packs, targets }));
+    const warned: string[] = [];
+    expect(loadConfig(dir, (message) => warned.push(message))).toMatchObject({ checks });
+    expect(warned.map((line) => /has a check "([^"]+)" that gives no command, so it never runs/.exec(line)?.[1])).toEqual(['licences', 'lnt', 'own', 'noted', 'typo']);
+    expect(warned[0]).toMatch(/^checkride: checkride\.config\.json has a check "licences" .* needs a "command"; the slots are .*\blint, /);
+  });
+
+  test('a check a local target’s file, an included file or a preset gives nothing to run warns too, and one a preset completes doesn’t', async () => {
+    const put = async (file: string, body: unknown): Promise<void> => {
+      await mkdir(dirname(join(dir, file)), { recursive: true });
+      await writeFile(join(dir, file), JSON.stringify(body));
+    };
+    await put('base.json', { checks: { shared: { command: 'node' }, stale: { arg: 1 } } });
+    await put('web/checkride.config.json', { lang: 'ts', checks: { local: { comand: 'node' } } });
+    await put('services/checkride.config.json', { targets: { api: { lang: 'go', root: 'api', checks: { gen: { comand: 'go' } } } } });
+    await mkdir(join(dir, 'services', 'api'));
+    await put('checkride.config.json', { extends: './base.json', checks: { shared: { timeout: 9 } }, include: ['services'], targets: { web: { root: 'web', local: true } } });
+    const warned: string[] = [];
+    loadConfig(dir, (message) => warned.push(message));
+    expect(new Set(warned.map((line) => /has a check "([^"]+)"/.exec(line)?.[1]))).toEqual(new Set(['gen', 'local', 'stale']));
+    expect(warned).toHaveLength(3);
+  });
+
   test('a --config file’s unknown key names that file', async () => {
     const path = join(dir, 'review.json');
     await writeFile(path, JSON.stringify({ check: {} }));
@@ -1563,6 +1695,12 @@ describe('loadConfig', () => {
   test('reads and parses checkride.config.json', async () => {
     await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({ checks: { spell: false } }));
     expect(loadConfig(dir)).toEqual({ checks: { spell: false } });
+  });
+
+  test('reads one that opens with a byte order mark, and a base that does', async () => {
+    await writeFile(join(dir, 'base.json'), `\uFEFF${JSON.stringify({ timeout: 60 })}`);
+    await writeFile(join(dir, 'checkride.config.json'), `\uFEFF${JSON.stringify({ extends: './base.json', checks: { spell: false } })}`);
+    expect(loadConfig(dir)).toEqual({ timeout: 60, checks: { spell: false } });
   });
 
   test('throws a friendly error on malformed JSON', async () => {
@@ -1695,6 +1833,68 @@ describe('loadConfig', () => {
     // The preset's own pack block beats a pick moved into it.
     expect(config?.packs).toEqual({ ts: { checks: { lint: 'oxlint', test: 'jest' } } });
     expect(toolsOf(config)).toMatchObject({ 'web:lint': 'oxlint', 'api:lint': 'golangci-lint', 'web:test': 'jest', 'api:test': 'go-test' });
+  });
+
+  /** Each target's `lint` check, for a repo with a ts target `web` and a go one `api`, given its presets by file name and the repo's own keys. */
+  const lints = async (presets: Record<string, unknown>, own: Record<string, unknown>): Promise<Record<string, { name: string | null; timeout?: number | undefined }>> => {
+    for (const [file, value] of Object.entries({ ...presets, 'web/package.json': {}, 'api/go.mod': {} })) {
+      await mkdir(dirname(join(dir, file)), { recursive: true });
+      await writeFile(join(dir, file), JSON.stringify(value));
+    }
+    const targets = { web: { lang: 'ts', root: 'web' }, api: { lang: 'go', root: 'api' } };
+    await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({ extends: Object.keys(presets).map((file) => `./${file}`), targets, ...own }));
+    const checks = resolveChecks({ slots: SLOTS, adapters: ADAPTERS, config: loadConfig(dir), cwd: dir }).filter((c) => c.slot === 'lint');
+    return Object.fromEntries(checks.map((c) => [c.target ?? '', { name: c.adapter?.name ?? null, ...(c.adapter?.timeout === undefined ? {} : { timeout: c.adapter.timeout }) }]));
+  };
+
+  describe('what a later file says of a slot whose pick moved to its pack', () => {
+    test('the repo’s own false drops the check, and its tuning beats the preset’s', async () => {
+      expect((await lints({ 'a.json': picks('oxlint') }, picks(false)))['web']).toEqual({ name: null });
+      expect((await lints({ 'a.json': picks({ use: 'oxlint', timeout: 60 }) }, picks({ timeout: 1 })))['web']).toEqual({ name: 'oxlint', timeout: 1 });
+      expect((await lints({ 'a.json': picks('oxlint') }, picks({ timeout: 1 })))['web']).toEqual({ name: 'oxlint', timeout: 1 });
+    });
+
+    test('false reaches the pick of every pack', async () => {
+      const both = { 'ts.json': picks('oxlint'), 'go.json': picks('staticcheck') };
+      expect(await lints(both, {})).toEqual({ web: { name: 'oxlint' }, api: { name: 'staticcheck' } });
+      expect(await lints(both, picks(false))).toEqual({ web: { name: null }, api: { name: null } });
+    });
+
+    test('a later preset beats an earlier one’s pick, its false and its own pack block included', async () => {
+      expect((await lints({ 'a.json': picks('eslint'), 'b.json': picks('oxlint') }, {}))['web']).toEqual({ name: 'oxlint' });
+      expect((await lints({ 'a.json': picks('eslint'), 'b.json': picks(false) }, {}))['web']).toEqual({ name: null });
+      expect((await lints({ 'a.json': { packs: { ts: picks('eslint') } }, 'b.json': picks('oxlint') }, {}))['web']).toEqual({ name: 'oxlint' });
+    });
+
+    test('a preset beats the one it extends', async () => {
+      await writeFile(join(dir, 'base.json'), JSON.stringify(picks('eslint')));
+      expect((await lints({ 'strict.json': { extends: './base.json', ...picks('oxlint') } }, {}))['web']).toEqual({ name: 'oxlint' });
+      expect((await lints({ 'strict.json': { extends: './base.json', ...picks(false) } }, {}))['web']).toEqual({ name: null });
+    });
+
+    test.each([
+      ['false', false, 'oxlint', { name: 'oxlint' }],
+      ['a command', { command: 'true' }, 'oxlint', { name: 'oxlint' }],
+      ['tuning', { timeout: 7 }, 'oxlint', { name: 'oxlint' }],
+      ['tuning, where the pick is an object that takes it along', { timeout: 7 }, { use: 'oxlint' }, { name: 'oxlint', timeout: 7 }],
+    ])('a preset’s pick replaces what the preset it extends says of the slot, for every pack: %s', async (_, below, pick, web) => {
+      await writeFile(join(dir, 'base.json'), JSON.stringify(picks(below)));
+      await mkdir(join(dir, 'api'));
+      await writeFile(join(dir, 'api', '.golangci.yml'), 'version: "2"\n');
+      expect(await lints({ 'strict.json': { extends: './base.json', ...picks(pick) } }, {})).toEqual({ web, api: { name: 'golangci-lint' } });
+    });
+
+    test('an entry in the pack’s own block stands over the top level, as it does in one file', async () => {
+      expect((await lints({ 'a.json': picks('oxlint') }, { packs: { ts: picks('eslint') }, ...picks(false) }))['web']).toEqual({ name: 'eslint' });
+    });
+  });
+
+  test('a preset’s pick moves to its pack where only an included file declares targets', async () => {
+    await mkdir(join(dir, 'services', 'web'), { recursive: true });
+    await writeFile(join(dir, 'preset.json'), JSON.stringify({ checks: { lint: 'oxlint' } }));
+    await writeFile(join(dir, 'services', 'checkride.config.json'), JSON.stringify({ targets: { web: { lang: 'ts', root: 'web' } } }));
+    await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({ extends: './preset.json', include: ['services'] }));
+    expect(toolsOf(loadConfig(dir))).toMatchObject({ 'web:lint': 'oxlint' });
   });
 
   test('the repo’s own top-level pick keeps the rules it always has, once targets are declared', async () => {

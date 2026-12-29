@@ -12,15 +12,15 @@
 
 import { posix, relative, resolve } from 'node:path';
 
-import { SLOTS } from '../adapters.js';
+import { errorMessage } from '../errors.js';
 import type { GitRunner } from '../git.js';
 import { realGit } from '../git.js';
 import type { CheckOutcome } from '../links.js';
-import { PACKS } from '../packs/index.js';
+import { packNamed } from '../packs/index.js';
 import { excluded, globRegExp } from './files.js';
 import { isWithin, markerKind, repoFiles, slugName } from './markers.js';
 import { nameTargets } from './names.js';
-import { nestingPack } from './resolve.js';
+import { nestingPack, RESERVED_NAMES } from './resolve.js';
 
 /** A target as `unclaimed` reads it: the pack that checks it, from its root. */
 export type Claimant = { readonly name: string; readonly pack: string; readonly root: string };
@@ -65,7 +65,7 @@ function outPrefix(repo: string, out: string | undefined): string | null {
 export async function findUnclaimed(repo: string, input: UnclaimedInput, git: GitRunner = realGit(repo)): Promise<Unclaimed[]> {
   const ignore = (input.ignore ?? []).map(globRegExp);
   const out = outPrefix(repo, input.out);
-  const taken = new Set([...SLOTS.map((s) => s.name), ...input.targets.map((t) => t.name), ...(input.taken ?? [])]);
+  const taken = new Set([...RESERVED_NAMES, ...input.targets.map((t) => t.name), ...(input.taken ?? [])]);
   const paths = await repoFiles(repo, git);
   const found = paths.flatMap((path) => {
     const kind = markerKind(path);
@@ -100,7 +100,7 @@ function remedy({ suggest }: Unclaimed, targets: readonly Claimant[]): string {
 
 /** The slots a nested target of `lang`'s pack switches off, as a reader names them. */
 function nestedSlots(lang: string): string {
-  return (Object.values(PACKS).find((p) => p.name === lang)?.nests?.off ?? []).join(', ');
+  return (packNamed(lang)?.nests?.off ?? []).join(', ');
 }
 
 /**
@@ -128,7 +128,7 @@ export async function checkUnclaimed(repo: string, input: UnclaimedInput, git?: 
   try {
     found = await findUnclaimed(repo, input, git);
   } catch (error) {
-    const why = error instanceof Error ? error.message : String(error);
+    const why = errorMessage(error);
     return { ok: false, exit_code: -1, stdout: '', stderr: `check-unclaimed: ${why}\n` };
   }
   const stdout = `${JSON.stringify({ unclaimed: found }, null, 2)}\n`;
