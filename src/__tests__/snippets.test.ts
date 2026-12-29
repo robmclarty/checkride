@@ -26,6 +26,11 @@ function md(...lines: string[]): string {
   return lines.join('\n');
 }
 
+/** A doc whose one snippet, `code`, is tagged to be checked. */
+function tagged(...code: string[]): string {
+  return md('<!-- snippet: check -->', '```ts', ...code, '```', '');
+}
+
 describe('the marker/fence regexes match fascicle byte-for-byte (D11)', () => {
   test('exact patterns', () => {
     expect(CHECK_MARKER_RE.source).toBe('<!--\\s*snippet:\\s*check\\s*-->');
@@ -159,6 +164,14 @@ describe('planSnippets', () => {
     expect(plan.skipped).toBe(0);
   });
 
+  test('two docs whose names differ only in what a slug drops each keep their own file', () => {
+    const paths = ['docs/a-b.md', 'docs/a_b.md', 'docs/a b.md', 'docs/指南.md', 'docs/教程.md'];
+    const { entries, checked } = planSnippets(paths.map((relPath) => ({ relPath, text: tagged(relPath) })));
+    expect(checked).toBe(5);
+    expect(entries.map((e) => e.name)).toEqual(['docs_a_b_md__1.ts', '_docs_a_b_md__1.ts', '__docs_a_b_md__1.ts', 'docs_md__1.ts', '_docs_md__1.ts']);
+    expect(entries.map((e) => [e.file, e.code])).toEqual(paths.map((path) => [path, path]));
+  });
+
   test('an empty doc set is an empty plan', () => {
     expect(planSnippets([])).toEqual({ entries: [], checked: 0, skipped: 0 });
   });
@@ -199,6 +212,10 @@ describe('generateSnippetTsconfig', () => {
     });
   });
 
+  test('without paths it names none, so the ones the repo wrote are inherited', () => {
+    expect(generateSnippetTsconfig({ extendsPath: '../../tsconfig.json', up: '../..' }).compilerOptions).not.toHaveProperty('paths');
+  });
+
   test('clears the parent exclude so emitted snippet files are seen (include ./*.ts, exclude [])', () => {
     const cfg = generateSnippetTsconfig({ extendsPath: '../../tsconfig.json', paths: {}, up: '../..' });
     expect(cfg.include).toEqual(['./*.ts']);
@@ -207,39 +224,38 @@ describe('generateSnippetTsconfig', () => {
 });
 
 describe('deriveSrcPaths (Q1 — src-mode path mapping)', () => {
-  test('remaps to the depth it is given', () => {
-    const tsconfigPaths = { '@x/core': ['./packages/core/src/index.ts'] };
-    expect(deriveSrcPaths({ manifestName: null, tsconfigPaths, hasSrcIndex: false, up: '../..' })).toEqual({ '@x/core': ['../../packages/core/src/index.ts'] });
-    expect(deriveSrcPaths({ manifestName: null, tsconfigPaths, hasSrcIndex: false, up: '../../../..' })).toEqual({ '@x/core': ['../../../../packages/core/src/index.ts'] });
-    expect(deriveSrcPaths({ manifestName: 'pkg', tsconfigPaths: null, hasSrcIndex: true, up: '../../../..' })).toEqual({ pkg: ['../../../../src/index.ts'] });
+  const srcIndex = '/repo/src/index.ts';
+
+  test.each([
+    ['@acme/core', '@acme/core'],
+    ['@acme/*', '@acme/core'],
+    ['@*/core', '@acme/core'],
+  ])('leaves the repo tsconfig’s own paths to be inherited when %s maps the package', (key, manifestName) => {
+    expect(deriveSrcPaths({ manifestName, ownPaths: { [key]: ['/repo/lib/*'] }, srcIndex })).toEqual({});
   });
 
-  test('prefers the repo tsconfig paths when present, remapped two directories deeper', () => {
-    const mapped = deriveSrcPaths({
-      manifestName: 'fascicle',
-      tsconfigPaths: { fascicle: ['./src/index.ts'], '#core': ['src/core/index.ts'] },
-      hasSrcIndex: true,
-      up: '../..',
+  test.each(['@/*', '*', '@acme/core/*', '@acme/core-utils', '@acme/c*core'])('maps the package beside an own %s, which says nothing of it', (key) => {
+    expect(deriveSrcPaths({ manifestName: '@acme/core', ownPaths: { [key]: ['/repo/lib/*'] }, srcIndex })).toEqual({
+      paths: { [key]: ['/repo/lib/*'], '@acme/core': [srcIndex] },
     });
-    expect(mapped).toEqual({ fascicle: ['../../src/index.ts'], '#core': ['../../src/core/index.ts'] });
+  });
+
+  test('leaves the repo’s own paths to be inherited when there is no package name or no src/index.ts to map', () => {
+    const ownPaths = { '@acme/a': ['/repo/packages/a/src/index.ts'] };
+    expect(deriveSrcPaths({ manifestName: null, ownPaths, srcIndex })).toEqual({});
+    expect(deriveSrcPaths({ manifestName: 'acme', ownPaths, srcIndex: null })).toEqual({});
   });
 
   test('falls back to the src/index.ts convention when tsconfig has no paths', () => {
-    const mapped = deriveSrcPaths({ manifestName: 'checkride', tsconfigPaths: null, hasSrcIndex: true, up: '../..' });
-    expect(mapped).toEqual({ checkride: ['../../src/index.ts'] });
-  });
-
-  test('an empty tsconfig paths object also falls back to the convention', () => {
-    const mapped = deriveSrcPaths({ manifestName: 'checkride', tsconfigPaths: {}, hasSrcIndex: true, up: '../..' });
-    expect(mapped).toEqual({ checkride: ['../../src/index.ts'] });
+    expect(deriveSrcPaths({ manifestName: 'checkride', ownPaths: {}, srcIndex })).toEqual({ paths: { checkride: [srcIndex] } });
   });
 
   test('returns null (recommend snippets-dist) when there is no manifest name', () => {
-    expect(deriveSrcPaths({ manifestName: null, tsconfigPaths: null, hasSrcIndex: true, up: '../..' })).toBeNull();
+    expect(deriveSrcPaths({ manifestName: null, ownPaths: {}, srcIndex })).toBeNull();
   });
 
   test('returns null when there is no src/index.ts and no tsconfig paths', () => {
-    expect(deriveSrcPaths({ manifestName: 'checkride', tsconfigPaths: null, hasSrcIndex: false, up: '../..' })).toBeNull();
+    expect(deriveSrcPaths({ manifestName: 'checkride', ownPaths: {}, srcIndex: null })).toBeNull();
   });
 });
 
@@ -416,7 +432,7 @@ describe('checkSnippets (fixture repo, real subprocess)', () => {
     const tsconfig = JSON.parse(await readFile(join(own, 'tsconfig.json'), 'utf8')) as { extends: string; compilerOptions: { rootDir: string; paths: Record<string, string[]> } };
     expect(tsconfig.extends).toBe('../../../../tsconfig.json');
     expect(tsconfig.compilerOptions.rootDir).toBe('../../../..');
-    expect(tsconfig.compilerOptions.paths).toEqual({ 'fixture-pkg': ['../../../../src/index.ts'] });
+    expect(tsconfig.compilerOptions.paths).toEqual({ 'fixture-pkg': [join(dir, 'src', 'index.ts')] });
     expect(existsSync(join(dir, '.check', 'doc-snippets', 'theirs.ts'))).toBe(true);
 
     // And the other way round: a default run clears only its own.
@@ -442,6 +458,53 @@ describe('checkSnippets (fixture repo, real subprocess)', () => {
     expect(spawned).toBe(false);
     expect(outcome.ok).toBe(false);
     expect(outcome.stderr).toContain('refusing to pass vacuously');
+  });
+
+  test.each([
+    ['a comment', '{\n  // our own source, by name\n  "compilerOptions": { /* one entry */ "paths": { "fixture-pkg": ["./src/lib.ts"] } }\n}'],
+    ['a trailing comma', '{ "compilerOptions": { "paths": { "fixture-pkg": ["./src/lib.ts",], }, }, // the end\n}'],
+    ['a glob that reads as a comment', '{ "include": ["src/**/*.ts", "a//b", ",]"], "compilerOptions": { "paths": { "fixture-pkg": ["./src/lib.ts"] } } }'],
+  ])('src mode reads the paths of a tsconfig that holds %s', async (_, tsconfig) => {
+    await writeFile(join(dir, 'tsconfig.json'), tsconfig);
+    await writeFile(join(dir, 'README.md'), ['<!-- snippet: check -->', '```ts', 'const x = 1;', '```', ''].join('\n'));
+    const outcome = await checkSnippets({ cwd: dir, mode: 'src', pm: 'pnpm', spawn: () => Promise.resolve({ ok: true, exit_code: 0, stdout: '', stderr: '' }), scratch: '.check' });
+    // With no package name and no src/index.ts, a tsconfig whose paths went unread would fail here.
+    expect(outcome.ok).toBe(true);
+  });
+
+  test('src mode resolves the repo’s own paths from the tsconfig that holds them, and dist mode clears them', async () => {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'fixture-pkg', version: '1.0.0' }));
+    await writeFile(join(dir, 'tsconfig.json'), JSON.stringify({ compilerOptions: { ...TSCONFIG.compilerOptions, paths: { 'fixture-pkg': ['./lib/entry.ts'] } } }));
+    await mkdir(join(dir, 'lib'));
+    await writeFile(join(dir, 'lib', 'entry.ts'), 'export const answer = 42;\n');
+    const checked = async (mode: 'src' | 'dist', type: string): Promise<{ ok: boolean; stderr: string }> => {
+      await writeFile(join(dir, 'README.md'), tagged("import { answer } from 'fixture-pkg';", `export const x: ${type} = answer;`));
+      return checkSnippets({ cwd: dir, mode, pm: 'pnpm', spawn: realSpawn, scratch: '.check' });
+    };
+    expect((await checked('src', 'number')).ok).toBe(true);
+    expect((await checked('src', 'string')).stderr).toContain('TS2322');
+    expect((await checked('dist', 'number')).stderr).toContain('TS2307');
+  }, 30000);
+
+  test('src mode checks the package’s own source where the tsconfig maps only aliases, which that source uses', async () => {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'fixture-pkg', version: '1.0.0' }));
+    await writeFile(join(dir, 'tsconfig.json'), `{\n  // compiler\n  "compilerOptions": ${JSON.stringify({ ...TSCONFIG.compilerOptions, paths: { '@/*': ['./src/*'] } })}\n}\n`);
+    await mkdir(join(dir, 'src'));
+    await writeFile(join(dir, 'src', 'answer.ts'), 'export const answer = 42;\n');
+    await writeFile(join(dir, 'src', 'index.ts'), "export { answer } from '@/answer.js';\n");
+    const checked = async (type: string): Promise<{ ok: boolean; stderr: string }> => {
+      await writeFile(join(dir, 'README.md'), tagged("import { answer } from 'fixture-pkg';", `export const x: ${type} = answer;`));
+      return checkSnippets({ cwd: dir, mode: 'src', pm: 'pnpm', spawn: realSpawn, scratch: '.check' });
+    };
+    expect(await checked('number')).toMatchObject({ ok: true });
+    expect((await checked('string')).stderr).toContain('TS2322');
+  }, 30000);
+
+  test('a compile that never finished reports why, as any check does', async () => {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'fixture-pkg', version: '1.0.0' }));
+    await writeFile(join(dir, 'README.md'), tagged('const x = 1;'));
+    const timedOut = { ok: false, exit_code: -1, stdout: '', stderr: 'timed out after 5s\n' };
+    expect(await checkSnippets({ cwd: dir, mode: 'dist', pm: 'pnpm', spawn: () => Promise.resolve(timedOut), scratch: '.check' })).toEqual(timedOut);
   });
 
   test('src mode with no tsconfig paths and no src/index.ts fails with a snippets-dist recommendation, never spawning', async () => {
