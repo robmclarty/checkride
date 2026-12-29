@@ -8,6 +8,9 @@
  * file to exactly the rules that must fire on it. Every path is planted twice:
  * at the root, the way the flat shape lays it out, and under a monorepo
  * package, where the rules' shape-agnostic globs have to reach too.
+ *
+ * The other shipped rules read code, and each form one must catch, or let
+ * pass, is a file here too.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -59,6 +62,30 @@ function casesUnder(home: string): Case[] {
     [`${home}src/plan/__tests__/deep.test.ts`, `import { value } from '../../report/leak.js';\nexport { value };\n`, ['no-deep-sibling-import']],
     [`${home}src/report/reexport.ts`, `export { value } from '${HELPER}';\n`, ['src-never-imports-test']],
     [`${home}src/report/lazy.ts`, `export const load = () => import('${HELPER}');\n`, ['src-never-imports-test']],
+    // Every form that names a path past a sibling's index, and none that doesn't.
+    [`${home}src/report/deep-reexport.ts`, "export { value } from '../plan/parse.js';\n", ['no-deep-sibling-import']],
+    [`${home}src/report/deep-star.ts`, "export * from '../plan/parse.js';\n", ['no-deep-sibling-import']],
+    [`${home}src/report/deep-effect.ts`, "import '../plan/parse.js';\n", ['no-deep-sibling-import']],
+    [`${home}src/report/deep-lazy.ts`, "export const load = () => import('../plan/parse.js');\n", ['no-deep-sibling-import']],
+    [`${home}src/report/through-index.ts`, "export { value } from '../plan/index.js';\n", []],
+    [`${home}src/report/styled.ts`, "import '../plan/theme.css';\n", []],
+    // The extension, in the same forms, and never the same text in a comment or a string.
+    [`${home}src/plan/bare.ts`, "import { value } from './old';\nexport { value };\n", ['require-js-extension']],
+    [`${home}src/plan/bare-effect.ts`, "import './old';\n", ['require-js-extension']],
+    [`${home}src/plan/bare-lazy.ts`, "export const load = () => import('./old');\n", ['require-js-extension']],
+    [`${home}src/plan/moved.ts`, "/** Moved from './old'. */\nexport const hint = \"import it from './old'\"; // from './old'\n", []],
+    [`${home}src/plan/common.ts`, "export { value } from './value.cjs';\n", []],
+    [`${home}src/plan/a-value.ts`, "export default './old';\n", ['no-default-export']],
+    // A default export under its other spellings, and a class with no name.
+    [`${home}src/plan/renamed.ts`, "const value = 1;\nexport { value as default };\n", ['no-default-export']],
+    [`${home}src/plan/passed-on.ts`, "export { default } from './value.js';\n", ['no-default-export']],
+    [`${home}src/plan/named-default.ts`, "export { default as value } from './value.js';\n", []],
+    [`${home}src/plan/unnamed-class.ts`, 'export const make = () => class {};\n', ['no-class']],
+    // A barrel re-exports, and its types and directives aren't logic.
+    [`${home}src/barrel/index.ts`, "'use client';\nexport { value } from './value.js';\nexport type Kind = string;\n", []],
+    [`${home}src/named/index.ts`, "export { value } from './value.js';\nnamespace Types {\n  export type Kind = string;\n}\nexport type { Types };\n", []],
+    [`${home}src/kinds/index.ts`, 'export enum Kind { A }\n', ['no-logic-in-barrel']],
+    [`${home}src/runs/index.ts`, "import { start } from './start.js';\nstart();\n", ['no-logic-in-barrel']],
     // Fixtures are data: every misplaced file above, planted under test/fixtures/, stays silent.
     [`${home}test/fixtures/repo/src/parse.test.ts`, EXPORT, []],
     [`${home}test/fixtures/repo/src/parse.spec.ts`, EXPORT, []],

@@ -12,13 +12,30 @@ ignores:
 rule:
   any:
     - kind: function_declaration
+    - kind: generator_function_declaration
     - kind: class_declaration
     - kind: abstract_class_declaration
+    - kind: enum_declaration
     - all:
-        - kind: lexical_declaration
+        - any:
+            - kind: lexical_declaration
+            - kind: variable_declaration
+        - inside:
+            kind: program
+    # A statement that runs, and not a directive such as 'use client', nor a
+    # `namespace`, which the grammar reads as one too.
+    - all:
+        - kind: expression_statement
+        - not:
+            has:
+              any:
+                - kind: string
+                - kind: internal_module
         - inside:
             kind: program
     - all:
         - kind: export_statement
         - has:
-            kind: lexical_declaration
+            any:
+              - kind: lexical_declaration
+              - kind: variable_declaration

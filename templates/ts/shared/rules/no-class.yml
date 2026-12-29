@@ -8,3 +8,8 @@ rule:
   any:
     - kind: class_declaration
     - kind: abstract_class_declaration
+    # A class expression: the `class` keyword is a node of the same kind.
+    - all:
+        - kind: class
+        - has:
+            kind: class_body
