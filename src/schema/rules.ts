@@ -23,13 +23,13 @@ import { formatOfPath, isSchemaFormat, SCHEMA_EXTENSIONS } from './formats.js';
 
 export type { SchemaFormat, SchemaRule };
 
-/** `items` as an error lists alternatives: `a, b or c`. */
-function oneOf(items: readonly string[]): string {
-  return `${items.slice(0, -1).join(', ')} or ${items.at(-1) ?? ''}`;
+/** `items` as a sentence lists them: `a`, `a and b`, `a, b and c`, or with `or` for alternatives. */
+export function listed(items: readonly string[], joining: 'and' | 'or' = 'and'): string {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} ${joining} ${items.at(-1) ?? ''}`;
 }
 
 /** The formats, as an error lists them. */
-const FORMAT_LIST = oneOf(SCHEMA_FORMATS);
+const FORMAT_LIST = listed(SCHEMA_FORMATS, 'or');
 
 /** `glob` with a closing `{a,b}` group expanded, one glob for each alternative; itself when it closes on none. */
 function endings(glob: string): string[] {
@@ -54,12 +54,7 @@ export function ruleFormats(rule: SchemaRule): SchemaFormat[] {
 function unplacedGlob(files: readonly string[], where: string): string | null {
   const glob = files.find((candidate) => globFormats(candidate) === null);
   if (glob === undefined) return null;
-  return `${where}.files has ${show(glob)}, whose extension doesn't say how to read what it matches (${oneOf(SCHEMA_EXTENSIONS)}): set ${where}.format to ${FORMAT_LIST}`;
-}
-
-/** `names` as a sentence lists them: `a, b and c`. */
-function listed(names: readonly string[]): string {
-  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`;
+  return `${where}.files has ${show(glob)}, whose extension doesn't say how to read what it matches (${listed(SCHEMA_EXTENSIONS, 'or')}): set ${where}.format to ${FORMAT_LIST}`;
 }
 
 /** Why a rule's `schema` names no schema checkride ships, when it names a bundled one. */

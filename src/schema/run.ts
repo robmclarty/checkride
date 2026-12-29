@@ -6,6 +6,7 @@
  * check's runner bare, so a rejection here would end the whole run.
  */
 
+import { errorMessage } from '../errors.js';
 import type { GitRunner } from '../git.js';
 import type { CheckOutcome } from '../links.js';
 import { checkSchemas } from './check.js';
@@ -38,6 +39,6 @@ export async function runSchemaCheck(options: SchemaOptions, at: LibrariesAt & {
     return await checkSchemas(at.repo, { ...options, libraries: loaded.libraries, ...(at.git === undefined ? {} : { git: at.git }) });
   } catch (error) {
     // Nothing the check does may end the run: whatever it didn't foresee fails this check, with what was thrown.
-    return { refusal: `checkride: the schema check stopped on an error it didn't expect: ${error instanceof Error ? error.message : String(error)}.\n` };
+    return { refusal: `checkride: the schema check stopped on an error it didn't expect: ${errorMessage(error)}.\n` };
   }
 }
