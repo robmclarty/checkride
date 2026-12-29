@@ -261,6 +261,15 @@ export type Adapter = {
    */
   flagDeps?: Readonly<Record<string, readonly string[]>>;
   /**
+   * The arguments the tool takes in place of the row's `args` from a later
+   * major on, for one that renamed its commands, as fallow 4 did. Resolution
+   * reads the copy a check would run: the one the lockfile installed, or, with
+   * nothing installed, the lowest release its package.json admits. Where
+   * neither says, the row runs as written, and a config entry's own `args`
+   * stand on either major.
+   */
+  fromMajor?: { major: number; args: string[] };
+  /**
    * How the row reads where its check runs without one of its `flagDeps`
    * arguments, whether resolution dropped it or a config entry's own `args`
    * leave it out: the `description` the check reports, unless the entry

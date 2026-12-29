@@ -20,6 +20,7 @@ import { dirname, join } from 'node:path';
 import { isRecord, parseRecord } from '../json.js';
 import { TOOLS } from '../packs/index.js';
 import { readText } from '../read.js';
+import { lowestMajor } from '../semver.js';
 import type { PackageManager } from './package-manager.js';
 import { LOCKFILE_NAMES } from './package-manager.js';
 import { translateExec } from './translate.js';
@@ -114,6 +115,13 @@ export function toolSpawn(tool: string, args: readonly string[], site: ToolSite)
 /** The `package.json` dependency blocks a lockfile installs from. */
 const DEPENDENCY_KEYS = ['dependencies', 'devDependencies', 'optionalDependencies'] as const;
 
+/** The range `pkg`, a parsed `package.json`, asks for of `tool`'s package, or `undefined` when it doesn't depend on it. */
+function declaredRange(pkg: Record<string, unknown> | null, tool: string): unknown {
+  const name = npmPackage(tool);
+  const deps = DEPENDENCY_KEYS.map((key) => pkg?.[key]).filter(isRecord).find((block) => Object.hasOwn(block, name));
+  return deps?.[name];
+}
+
 /**
  * Whether the `js-lockfile` source declares `tool` for a check in `cwd`: its
  * package is a dependency in the nearest `package.json` from `cwd` up to
@@ -121,12 +129,7 @@ const DEPENDENCY_KEYS = ['dependencies', 'devDependencies', 'optionalDependencie
  * installs that directory from.
  */
 export function jsLockfileDeclares(cwd: string, repo: string, tool: string): boolean {
-  const pkg = nearestManifest(cwd, repo);
-  const name = npmPackage(tool);
-  return DEPENDENCY_KEYS.some((key) => {
-    const deps = pkg?.[key];
-    return typeof deps === 'object' && deps !== null && Object.hasOwn(deps, name);
-  });
+  return declaredRange(nearestManifest(cwd, repo), tool) !== undefined;
 }
 
 /** The version of the package `pkg` installed under `dir/node_modules`, from its `package.json`, or `undefined` when none is there. */
@@ -150,6 +153,18 @@ export function jsLockfileVersion(cwd: string, repo: string, tool: string): stri
     if (version !== undefined) return version;
   }
   return undefined;
+}
+
+/**
+ * The major of the `tool` a check in `cwd` runs: the installed copy's, or,
+ * with nothing installed to ask, as under Plug'n'Play, the lowest that the
+ * nearest `package.json` to name it admits. `undefined` where neither says,
+ * as a `catalog:` range doesn't.
+ */
+export function jsLockfileMajor(cwd: string, repo: string, tool: string): number | undefined {
+  const declared = (): unknown => dirsUpTo(cwd, repo).map((dir) => declaredRange(parseRecord(readText(join(dir, 'package.json'))), tool)).find((range) => range !== undefined);
+  const release = jsLockfileVersion(cwd, repo, tool) ?? declared();
+  return typeof release === 'string' ? lowestMajor(release, '*') : undefined;
 }
 
 /**

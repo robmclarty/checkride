@@ -37,7 +37,7 @@ import { isRecord, isStringArray, keysOf, parseRecord, withoutMark } from './jso
 import { schemaRulesProblem } from './schema/index.js';
 import type { Suite } from './suite.js';
 import { declaresItsChecks, DEFAULT_SUITE } from './suite.js';
-import { chainCanRun, dirsUpTo, pinChain, pinDeclaration } from './launch/index.js';
+import { chainCanRun, dirsUpTo, execTool, jsLockfileMajor, pinChain, pinDeclaration } from './launch/index.js';
 import type { Pack } from './packs/index.js';
 import { packNamed, PACKS } from './packs/index.js';
 import { readText } from './read.js';
@@ -1655,7 +1655,9 @@ function hasAnySignal(a: Adapter): boolean {
  * layer, since that would only trade a skip for a refusal, and the repo's
  * own config naming it still does. `declared` is every package the
  * package.json files from there up to the repo root declare, or `null` when
- * there's none to read, which a row's `flagDeps` are checked against.
+ * there's none to read, which a row's `flagDeps` are checked against, and
+ * `major` the major of the copy of a tool a check there runs, which its
+ * `fromMajor` is, or `undefined` when nothing says.
  */
 type Detection = {
   fileExists: (file: string) => boolean;
@@ -1664,6 +1666,7 @@ type Detection = {
   pinned: (bin: string) => string | null;
   admits: (adapter: Adapter) => boolean;
   declared: () => ReadonlySet<string> | null;
+  major: (tool: string) => number | undefined;
   /**
    * True while resolving a named suite, which runs exactly the checks its
    * config declares: an entry that tunes a slot and names no tool is a config
@@ -1680,6 +1683,7 @@ const NO_DETECTION: Detection = {
   pinned: () => null,
   admits: () => true,
   declared: () => null,
+  major: () => undefined,
 };
 
 /**
@@ -1693,25 +1697,34 @@ function declaredUpTo(dir: string, repo: string): ReadonlySet<string> | null {
   return found.length === 0 ? null : new Set(found.flatMap((d) => [...readManifest(d).deps]));
 }
 
-/** `read`, called at most once, on first use: detection reads a package.json chain only for a row that asks. */
-function once<T>(read: () => T): () => T {
-  let value: { v: T } | null = null;
-  return () => {
-    value ??= { v: read() };
-    return value.v;
+/** `read`, called at most once for each argument, on first use: detection reads a package.json chain, or an installed copy, only for a row that asks. */
+function once<T, K = void>(read: (of: K) => T): (of: K) => T {
+  const seen = new Map<K, { v: T }>();
+  return (of) => {
+    const found = seen.get(of) ?? { v: read(of) };
+    seen.set(of, found);
+    return found.v;
   };
 }
 
 /**
- * The registry rows as a check under `detection` runs them: an argument whose
- * `flagDeps` no package.json there declares is dropped (see
- * {@link Adapter.flagDeps}). With no package.json to read, the rows stay as
- * written, so a resolution driven by injected files alone sees the registry.
+ * The registry rows as a check under `detection` runs them: with a later
+ * major's arguments where that is the copy it runs ({@link Adapter.fromMajor}),
+ * and without an argument whose `flagDeps` no package.json there declares
+ * ({@link Adapter.flagDeps}). With nothing to read, the rows stay as written,
+ * so a resolution driven by injected files alone sees the registry.
  */
-function withDeclaredFlags(adapters: readonly Adapter[], detection: Detection): readonly Adapter[] {
-  if (!adapters.some((a) => a.flagDeps !== undefined)) return adapters;
-  const declared = detection.declared();
-  return declared === null ? adapters : adapters.map((a) => dropUndeclared(a, declared));
+function rowsUnder(adapters: readonly Adapter[], detection: Detection): readonly Adapter[] {
+  const rows = adapters.map((a) => atMajor(a, detection));
+  const declared = rows.some((a) => a.flagDeps !== undefined) ? detection.declared() : null;
+  return declared === null ? rows : rows.map((a) => dropUndeclared(a, declared));
+}
+
+/** `a` with its `fromMajor` arguments, where the copy of its tool a check under `detection` runs is of that major or a later one. */
+function atMajor(a: Adapter, detection: Detection): Adapter {
+  if (a.fromMajor === undefined) return a;
+  const major = detection.major(execTool(a.command, a.args) ?? a.name);
+  return major === undefined || major < a.fromMajor.major ? a : { ...a, args: a.fromMajor.args };
 }
 
 /** `a` without each argument none of whose packages `declared` holds, from every argv it carries. */
@@ -2165,7 +2178,7 @@ function resolveOne(
   if (detection.declaredOnly === true && isEntryObject(entry) && !decides(entry)) {
     invalidConfig(`checks.${slot.name} names no tool: a suite runs exactly the checks its config declares, so give it a "use" or a "command"`);
   }
-  const resolved = withoutFlagsShown(resolveConfigOrDetect(slot, entry, withDeclaredFlags(adapters, detection), detection, explicit), entry);
+  const resolved = withoutFlagsShown(resolveConfigOrDetect(slot, entry, rowsUnder(adapters, detection), detection, explicit), entry);
   // Config may override the slot's opt-in default (configure-without-opting-in).
   const overridden = applyOptIn(resolved, entry, slot.name);
   // A script-gated adapter (build) stands down — never red — when its script is
@@ -2310,7 +2323,8 @@ function detectionAt(input: ResolveInput, root: string, pack?: string): Detectio
     : () => null;
   const tableIn = repo !== undefined ? (signal: TableSignal) => tableAt(join(repo, root), signal) : () => null;
   const declared = repo !== undefined ? once(() => declaredUpTo(join(repo, root), repo)) : () => null;
-  return { fileExists, tableIn, manifest, pinned, admits: (adapter) => chainCanRun(pack, adapter), declared, declaredOnly: declaredOnlyOf(input) };
+  const major = repo !== undefined ? once((tool: string) => jsLockfileMajor(join(repo, root), repo, tool)) : () => undefined;
+  return { fileExists, tableIn, manifest, pinned, admits: (adapter) => chainCanRun(pack, adapter), declared, major, declaredOnly: declaredOnlyOf(input) };
 }
 
 /**

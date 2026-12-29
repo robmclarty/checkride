@@ -711,6 +711,92 @@ describe('flagDeps: an argument whose package nothing declares', () => {
   });
 });
 
+/**
+ * fallow 4 renamed the commands two of its rows run. A check runs the names its
+ * own copy answers to: the one installed, or, with nothing installed, the
+ * lowest its package.json admits (`fromMajor`).
+ */
+describe('fromMajor: the arguments a later major of a tool takes', () => {
+  let dir: string;
+  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-frommajor-')); });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  const V3 = ['exec', 'fallow', 'dupes', '--format', 'json', '--quiet'];
+  const V4 = ['exec', 'fallow', 'duplication', '--format', 'json', '--quiet'];
+
+  /** Write `path`'s package.json, asking for fallow at `range`. */
+  const declares = async (path: string, range: string): Promise<void> => {
+    await mkdir(join(dir, path), { recursive: true });
+    await writeFile(join(dir, path, 'package.json'), JSON.stringify({ name: 'x', devDependencies: { fallow: range } }));
+  };
+  /** Install fallow at `version` under `path`. */
+  const installs = async (path: string, version: string): Promise<void> => {
+    const at = join(dir, path, 'node_modules', 'fallow');
+    await mkdir(at, { recursive: true });
+    await writeFile(join(at, 'package.json'), JSON.stringify({ name: 'fallow', version }));
+  };
+  const resolved = (slot: string, config: CheckrideConfig | null = { checks: { dupes: 'fallow' } }): Adapter | null | undefined =>
+    resolveChecks({ slots: SLOTS, adapters: ADAPTERS, config, cwd: dir }).find((c) => c.slot === slot)?.adapter;
+
+  test.each([
+    ['3.59.1', V3],
+    ['4.0.0', V4],
+    ['4.1.0', V4],
+    ['5.0.0', V4],
+  ])('an installed fallow %s runs %j, whatever range asked for it', async (version, args) => {
+    await declares('.', '*');
+    await installs('.', version);
+    expect(resolved('dupes')?.args).toEqual(args);
+  });
+
+  test('`dead` asks fallow 4 for its architecture analysis too, where the cycles and boundaries went, and `health` reads the same on both', async () => {
+    const both: CheckrideConfig = { checks: { dead: 'fallow', health: 'fallow' } };
+    await installs('.', '3.59.1');
+    const before = { dead: resolved('dead', both), health: resolved('health', both) };
+    expect(before.dead?.args).toEqual(['exec', 'fallow', 'dead-code', '--format', 'json', '--quiet']);
+    await installs('.', '4.1.0');
+    expect(resolved('dead', both)).toEqual({ ...before.dead, args: ['exec', 'fallow', '--only-analyses', 'dead-code,architecture', '--format', 'json', '--quiet'] });
+    expect(resolved('health', both)).toEqual(before.health);
+  });
+
+  test.each([
+    ['^4.0.0', V4],
+    ['4.1.0', V4],
+    ['>=3.40.0', V3],
+    ['^3.59.1 || ^4.0.0', V3],
+    ['catalog:', V3],
+    ['latest', V3],
+    ['workspace:*', V3],
+  ])('with nothing installed, %s reads as the lowest release it admits, and one that names none as the row', async (range, args) => {
+    await declares('.', range);
+    expect(resolved('dupes')?.args).toEqual(args);
+  });
+
+  test('a repo with no package.json and nothing installed runs the row as written', () => {
+    expect(resolved('dupes')?.args).toEqual(V3);
+  });
+
+  test('a target runs the copy nearest it: its own, else the one the workspace root installed', async () => {
+    await declares('.', '^3.59.1');
+    await installs('.', '3.59.1');
+    await declares('apps/old', '^3.59.1');
+    await declares('apps/new', '^4.1.0');
+    await installs('apps/new', '4.1.0');
+    const checksOf = { dupes: 'fallow' };
+    const config: CheckrideConfig = { targets: { old: { lang: 'ts', root: 'apps/old', checks: checksOf }, new: { lang: 'ts', root: 'apps/new', checks: checksOf } } };
+    const checks = resolveChecks({ slots: SLOTS, adapters: ADAPTERS, config, cwd: dir });
+    const argsOf = (target: string): readonly string[] | undefined => checks.find((c) => c.slot === 'dupes' && c.target === target)?.adapter?.args;
+    expect(argsOf('old')).toEqual(V3);
+    expect(argsOf('new')).toEqual(V4);
+  });
+
+  test('an entry’s own args run as written on either major', async () => {
+    await installs('.', '4.1.0');
+    const args = ['exec', 'fallow', 'dead-code', '--format', 'json', '--quiet', '--production'];
+    expect(resolved('dead', { checks: { dead: { use: 'fallow', args } } })?.args).toEqual(args);
+  });
+});
+
 describe('effective order (precedence: config > adapter > slot > any)', () => {
   const orderedAdapter: Adapter = {
     name: 'tool', slot: 'lint', description: 'ordered tool', detect: [],

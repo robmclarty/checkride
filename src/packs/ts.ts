@@ -165,6 +165,9 @@ export const TS_PACK: Pack = {
       // adapter's *name* — see `REPORT_VERDICTS` in `baseline/fingerprint.ts`,
       // computed by `baseline/fallow.ts` — so the entry declares nothing for it.
       args: ['exec', 'fallow', 'dead-code', '--format', 'json', '--quiet'],
+      // fallow 4 moved cycles and boundaries out of `dead-code`, into an
+      // analysis of their own, and runs both in one report under this flag.
+      fromMajor: { major: 4, args: ['exec', 'fallow', '--only-analyses', 'dead-code,architecture', '--format', 'json', '--quiet'] },
       outputFile: 'dead.json',
       fixArgs: ['exec', 'fallow', 'fix'],
       devDeps: { fallow: '3.59.1' },
@@ -191,6 +194,8 @@ export const TS_PACK: Pack = {
       detect: [...FALLOW_CONFIGS],
       command: 'pnpm',
       args: ['exec', 'fallow', 'dupes', '--format', 'json', '--quiet'],
+      // fallow 4 renamed it, and refuses the old name.
+      fromMajor: { major: 4, args: ['exec', 'fallow', 'duplication', '--format', 'json', '--quiet'] },
       outputFile: 'dupes.json',
       // Report-gated by name, like `dead` above: see `REPORT_VERDICTS`.
       devDeps: { fallow: '3.59.1' },

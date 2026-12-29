@@ -31,7 +31,7 @@ export type { MiseAnswer } from './mise.js';
 export { loadPinsFile, miseHasInstalled, miseWhereVersion, PINS_ENV } from './mise.js';
 export { nixCopy } from './nix.js';
 export { findOnPath, isExecutable, withoutEmptyEntries } from './path.js';
-export { execTool, execUsesGlobalCache, installCommand, installedVersion, isPnPInstall, jsLockfileDeclares, resolveSlotTool, toolSpawn, writesNoBins } from './js-lockfile.js';
+export { execTool, execUsesGlobalCache, installCommand, installedVersion, isPnPInstall, jsLockfileDeclares, jsLockfileMajor, resolveSlotTool, toolSpawn, writesNoBins } from './js-lockfile.js';
 export type { Launch, LaunchContext, OverrideCause, Spawn } from './resolve.js';
 export {
   chainCanRun,
