@@ -15,7 +15,7 @@ import { join } from 'node:path';
 
 import { writeFileAtomic } from '../atomic.js';
 import { currentKey } from '../findings/index.js';
-import { isRecord } from '../json.js';
+import { isRecord, parseRecord } from '../json.js';
 import type { Tally } from './fingerprint.js';
 
 /** The committed baseline artifact, at repo root beside `checkride.config.json`. */
@@ -54,6 +54,9 @@ export type Baseline = {
    */
   counts?: Record<string, Record<string, number>>;
 };
+
+/** A baseline that grandfathers nothing: what a repo without a baseline file is read as. */
+export const EMPTY_BASELINE: Baseline = { schema_version: BASELINE_SCHEMA_VERSION, slots: {} };
 
 /**
  * One check's entry as masking reads it: its keys, and, for a counted check,
@@ -118,24 +121,20 @@ export function parseBaseline(raw: string): Baseline | null {
 
 /** {@link parseBaseline}, every key left in the form the file holds it in, an earlier release's included. */
 function parseAsWritten(raw: string): Baseline | null {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed) || !isRecord(parsed['slots'])) return null;
-    const version = parsed['schema_version'];
-    if (typeof version === 'number' && version > BASELINE_SCHEMA_VERSION) return null;
-    const slots: Record<string, string[]> = {};
-    for (const [slot, keys] of Object.entries(parsed['slots'])) {
-      if (Array.isArray(keys)) slots[slot] = keys.filter((k): k is string => typeof k === 'string');
-    }
-    return {
-      schema_version: typeof version === 'number' ? version : BASELINE_SCHEMA_VERSION,
-      slots,
-      ...withCaptured(parseCaptured(parsed['captured_with'], slots)),
-      ...withCounts(parseCounts(parsed['counts'], slots)),
-    };
-  } catch {
-    return null;
+  const parsed = parseRecord(raw);
+  if (parsed === null || !isRecord(parsed['slots'])) return null;
+  const version = parsed['schema_version'];
+  if (typeof version === 'number' && version > BASELINE_SCHEMA_VERSION) return null;
+  const slots: Record<string, string[]> = {};
+  for (const [slot, keys] of Object.entries(parsed['slots'])) {
+    if (Array.isArray(keys)) slots[slot] = keys.filter((k): k is string => typeof k === 'string');
   }
+  return {
+    schema_version: typeof version === 'number' ? version : BASELINE_SCHEMA_VERSION,
+    slots,
+    ...withCaptured(parseCaptured(parsed['captured_with'], slots)),
+    ...withCounts(parseCounts(parsed['counts'], slots)),
+  };
 }
 
 /**
@@ -214,7 +213,7 @@ function readCounts(entry: unknown, keys: readonly string[]): Record<string, num
 }
 
 /** `counts` as a baseline spreads it: present only when it names a check. */
-function withCounts(counts: Readonly<Record<string, Record<string, number>>> | undefined): Pick<Baseline, 'counts'> {
+export function withCounts(counts: Readonly<Record<string, Record<string, number>>> | undefined): Pick<Baseline, 'counts'> {
   return counts !== undefined && Object.keys(counts).length > 0 ? { counts: { ...counts } } : {};
 }
 
@@ -251,7 +250,7 @@ export function capturedRecord(ran: RanWith): Captured | undefined {
 }
 
 /** `captured_with` as a baseline spreads it: present only when it records a check. */
-function withCaptured(captured: Readonly<Record<string, Captured>> | undefined): Pick<Baseline, 'captured_with'> {
+export function withCaptured(captured: Readonly<Record<string, Captured>> | undefined): Pick<Baseline, 'captured_with'> {
   return captured !== undefined && Object.keys(captured).length > 0 ? { captured_with: { ...captured } } : {};
 }
 

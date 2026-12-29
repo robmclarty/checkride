@@ -17,9 +17,9 @@
 import type { GitRunner } from '../git.js';
 import { gitFailureError, realGit } from '../git.js';
 import type { Baseline, Captured } from './store.js';
-import { BASELINE_FILE, BASELINE_SCHEMA_VERSION, baselinesEqual, parseBaseline } from './store.js';
+import { BASELINE_FILE, BASELINE_SCHEMA_VERSION, baselinesEqual, parseBaseline, withCaptured, withCounts } from './store.js';
 
-/** At most this many distinct snapshots are presented — a small set to choose from. */
+/** At most this many distinct snapshots are presented from each list of commits — a small set to choose from. */
 const MAX_SNAPSHOTS = 5;
 
 /** Commits of file history walked when `--depth` is not given. */
@@ -33,7 +33,7 @@ export type Candidate =
   | { kind: 'union'; baseline: Baseline; folded: number };
 
 export type HistoryScan = {
-  /** Union first (when it adds anything), then distinct snapshots newest-first. */
+  /** Union first (when it adds anything), then distinct snapshots newest-first, the current line's ahead of those on a side a merge left out. */
   candidates: Candidate[];
   /** Commits whose snapshot was actually examined (≤ the log's length). */
   walked: number;
@@ -48,6 +48,30 @@ export type HistoryScan = {
  * contain anything printable, but never the unit or record separator bytes.
  */
 const LOG_FORMAT = '%H%x1f%h%x1f%cI%x1f%an%x1f%s%x1e';
+
+/**
+ * The newest `depth` commits that touched any of `files`, each given from the
+ * checkride root, where git runs and reads a pathspec from, unlike the path in
+ * `git show <sha>:<path>`. Where a merge took one side's file whole, git
+ * follows that side alone unless `flags` say otherwise. `--no-show-signature`
+ * keeps `log.showSignature` from printing ahead of a record.
+ */
+async function touching(git: GitRunner, depth: number, files: readonly string[], ...flags: string[]): Promise<BaselineRevision[]> {
+  const log = await git(['log', '-n', String(depth), ...flags, '--no-show-signature', `--format=${LOG_FORMAT}`, '--', ...files]);
+  if (!log.ok) throw gitFailureError(log);
+  return parseLog(log.stdout);
+}
+
+/**
+ * The commits {@link touching} leaves out of `along`, on the side a merge
+ * didn't take, which holds the entries a bad merge lost. The merges go too:
+ * `--full-history` lists each one whose file differs from either parent's,
+ * and a repo that merges often would spend the whole depth on them.
+ */
+async function leftOut(git: GitRunner, depth: number, files: readonly string[], along: readonly BaselineRevision[]): Promise<BaselineRevision[]> {
+  const everySide = await touching(git, depth, files, '--full-history', '--no-merges');
+  return everySide.filter(({ sha }) => !along.some((rev) => rev.sha === sha));
+}
 
 function parseLog(stdout: string): BaselineRevision[] {
   return stdout
@@ -113,19 +137,7 @@ export function parsedAt(text: string | null, file: string, ref: string): Baseli
   return baseline;
 }
 
-/**
- * Walk the baseline file's recent commits and reconstruct a small candidate
- * set: each *distinct* historical state (a run of identical states keeps its
- * newest sha; states identical to `current` offer nothing and are dropped),
- * plus one synthesized union of everything walked. The walk stops early once
- * {@link MAX_SNAPSHOTS} distinct snapshots are held.
- *
- * The union is generous by construction and safe for the same reason: a
- * resurrected key that is stale gets pruned by the ratchet on the next full
- * green run, while a missing key is exactly the disease being cured. A blob
- * that fails {@link parseBaseline} is skipped and counted, never fatal — a
- * mangled historical copy must not block recovering from a mangled current one.
- */
+/** What a walk of a baseline's commits found. */
 type Walk = {
   snapshots: Extract<Candidate, { kind: 'snapshot' }>[];
   /** Every parsed state, duplicates included — what the union folds. */
@@ -145,7 +157,7 @@ function sameKeys(a: Baseline, b: Baseline): boolean {
 
 /** What a baseline grandfathers, its keys and their counts, without how they were captured. */
 function debtOf(baseline: Baseline): Baseline {
-  return { schema_version: baseline.schema_version, slots: baseline.slots, ...(baseline.counts !== undefined ? { counts: baseline.counts } : {}) };
+  return { schema_version: baseline.schema_version, slots: baseline.slots, ...withCounts(baseline.counts) };
 }
 
 /** Is this state worth presenting — different from current and from everything kept? */
@@ -157,10 +169,11 @@ function isNewState(baseline: Baseline, current: Baseline | null, kept: Walk['sn
 /** One commit's baseline, or `null` for a commit whose copy is missing or can't be parsed. */
 type SnapshotAt = (sha: string) => Promise<Baseline | null>;
 
-async function walkSnapshots(snapshot: SnapshotAt, revisions: readonly BaselineRevision[], current: Baseline | null): Promise<Walk> {
-  const walk: Walk = { snapshots: [], parsed: [], skipped: [], walked: 0 };
+/** Walk `revisions` into `walk`, up to {@link MAX_SNAPSHOTS} states no earlier commit there held. */
+async function walkSnapshots(walk: Walk, snapshot: SnapshotAt, revisions: readonly BaselineRevision[], current: Baseline | null): Promise<void> {
+  const enough = walk.snapshots.length + MAX_SNAPSHOTS;
   for (const rev of revisions) {
-    if (walk.snapshots.length >= MAX_SNAPSHOTS) break;
+    if (walk.snapshots.length >= enough) break;
     walk.walked += 1;
     // oxlint-disable-next-line no-await-in-loop -- sequential on purpose: the early-stop above only saves `git show` calls if they run one at a time.
     const baseline = await snapshot(rev.sha);
@@ -171,7 +184,6 @@ async function walkSnapshots(snapshot: SnapshotAt, revisions: readonly BaselineR
     walk.parsed.push(baseline);
     if (isNewState(baseline, current, walk.snapshots)) walk.snapshots.push({ kind: 'snapshot', rev, baseline });
   }
-  return walk;
 }
 
 /**
@@ -182,17 +194,32 @@ async function walkSnapshots(snapshot: SnapshotAt, revisions: readonly BaselineR
  */
 export type SpreadHistory = { files: readonly string[]; snapshot: SnapshotAt };
 
+/**
+ * Walk the baseline file's recent commits and reconstruct a small candidate
+ * set: each *distinct* historical state (a run of identical states keeps its
+ * newest sha; states identical to `current` offer nothing and are dropped),
+ * plus one synthesized union of everything walked. The current line is walked
+ * first, then the commits on a side a merge left out, each stopping early once
+ * it adds {@link MAX_SNAPSHOTS} distinct snapshots.
+ *
+ * The union is generous by construction and safe for the same reason: a
+ * resurrected key that is stale gets pruned by the ratchet on the next full
+ * green run, while a missing key is exactly the disease being cured. A blob
+ * that fails {@link parseBaseline} is skipped and counted, never fatal — a
+ * mangled historical copy must not block recovering from a mangled current one.
+ */
 export async function collectCandidates(git: GitRunner, current: Baseline | null, depth: number, file: string = BASELINE_FILE, spread?: SpreadHistory): Promise<HistoryScan> {
   const located = await locate(git, file);
-  const prefix = located.path.slice(0, located.path.length - file.length);
-  const paths = [located.path, ...(spread?.files ?? []).map((other) => `${prefix}${other}`)];
-  const log = await git(['log', '-n', String(depth), `--format=${LOG_FORMAT}`, '--', ...paths]);
-  if (!log.ok) throw gitFailureError(log);
+  const files = [file, ...(spread?.files ?? [])];
+  const along = await touching(git, depth, files);
+  const beside = await leftOut(git, depth, files, along);
   const one: SnapshotAt = async (sha) => {
     const show = await git(['show', `${sha}:${located.path}`]);
     return show.ok ? parseBaseline(show.stdout) : null;
   };
-  const walk = await walkSnapshots(spread?.snapshot ?? one, parseLog(log.stdout), current);
+  const walk: Walk = { snapshots: [], parsed: [], skipped: [], walked: 0 };
+  await walkSnapshots(walk, spread?.snapshot ?? one, along, current);
+  await walkSnapshots(walk, spread?.snapshot ?? one, beside, current);
 
   const union = unionBaselines(current === null ? walk.parsed : [current, ...walk.parsed]);
   const unionAddsAnything = current === null ? walk.parsed.length > 0 : !sameKeys(union, current);
@@ -203,9 +230,9 @@ export async function collectCandidates(git: GitRunner, current: Baseline | null
   return { candidates, walked: walk.walked, skipped: walk.skipped, shallow: located.shallow };
 }
 
-/** Whether any of `files`, a baseline's in the working tree, carries uncommitted changes. */
+/** Whether any of `files`, a baseline's in the working tree, carries uncommitted changes, one never committed included, whatever `status.showUntrackedFiles` says. */
 export async function baselinesDirty(git: GitRunner, files: readonly string[]): Promise<boolean> {
-  const result = await git(['status', '--porcelain', '--', ...files]);
+  const result = await git(['status', '--porcelain', '--untracked-files=normal', '--', ...files]);
   if (!result.ok) throw gitFailureError(result);
   return result.stdout.trim().length > 0;
 }
@@ -218,14 +245,7 @@ export async function baselinesDirty(git: GitRunner, files: readonly string[]): 
  */
 export function unionBaselines(parts: readonly Baseline[]): Baseline {
   const slots = unionSlots(parts);
-  const captured = firstCaptured(parts);
-  const counts = unionCounts(parts, slots);
-  return {
-    schema_version: BASELINE_SCHEMA_VERSION,
-    slots,
-    ...(Object.keys(captured).length > 0 ? { captured_with: captured } : {}),
-    ...(Object.keys(counts).length > 0 ? { counts } : {}),
-  };
+  return { schema_version: BASELINE_SCHEMA_VERSION, slots, ...withCaptured(firstCaptured(parts)), ...withCounts(unionCounts(parts, slots)) };
 }
 
 /** Every part's keys, per slot, deduplicated and sorted, slots sorted too. */
@@ -288,14 +308,19 @@ function budget(ms: number): Promise<null> {
   });
 }
 
+/** Probe the current line first, so a repo whose other sides take too long to list still gets the hint it can. */
 async function probeHistory(git: GitRunner, newKeys: readonly string[], file: string): Promise<HistoricalHint | null> {
-  const located = await locate(git, file);
-  const log = await git(['log', '-n', String(HINT_LOG_DEPTH), `--format=${LOG_FORMAT}`, '--', located.path]);
-  if (!log.ok) return null;
+  const { path } = await locate(git, file);
+  const along = await touching(git, HINT_LOG_DEPTH, [file]);
+  return (await probeCommits(git, newKeys, path, along)) ?? probeCommits(git, newKeys, path, await leftOut(git, HINT_LOG_DEPTH, [file], along));
+}
+
+/** The newest of `revisions`, of the first {@link HINT_SNAPSHOTS}, whose baseline at `path` grandfathered any of `newKeys`. */
+async function probeCommits(git: GitRunner, newKeys: readonly string[], path: string, revisions: readonly BaselineRevision[]): Promise<HistoricalHint | null> {
   const keys = new Set(newKeys);
-  for (const rev of parseLog(log.stdout).slice(0, HINT_SNAPSHOTS)) {
+  for (const rev of revisions.slice(0, HINT_SNAPSHOTS)) {
     // oxlint-disable-next-line no-await-in-loop -- at most three probes, and the newest match wins — later shows are only paid for when earlier ones miss.
-    const show = await git(['show', `${rev.sha}:${located.path}`]);
+    const show = await git(['show', `${rev.sha}:${path}`]);
     const baseline = show.ok ? parseBaseline(show.stdout) : null;
     if (baseline === null) continue;
     const grandfathered = new Set(Object.values(baseline.slots).flat());

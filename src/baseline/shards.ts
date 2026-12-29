@@ -42,12 +42,13 @@ import { join, posix } from 'node:path';
 
 import type { Root } from '../contain.js';
 import { locatedSync, repoRoot } from '../contain.js';
+import { errorMessage } from '../errors.js';
 import { isRecord } from '../json.js';
 import type { Tally } from './fingerprint.js';
 import type { TreeAtRef } from './history.js';
 import { parsedAt, unionBaselines } from './history.js';
 import type { Baseline, BaselineRead } from './store.js';
-import { BASELINE_SCHEMA_VERSION, baselinesEqual, ratchet, readBaselineFile, readBaselineStatus, writeBaseline } from './store.js';
+import { BASELINE_SCHEMA_VERSION, baselinesEqual, ratchet, readBaselineFile, readBaselineStatus, withCaptured, withCounts, writeBaseline } from './store.js';
 
 /** A baseline file at a target's root. */
 export type Shard = {
@@ -164,13 +165,11 @@ function readShard(cwd: string, contain: Root, file: string, form: 'current' | '
 function entriesOf(baseline: Baseline, keep: (check: string) => boolean): Baseline {
   const kept = <T>(entries: Readonly<Record<string, T>> | undefined): Record<string, T> =>
     Object.fromEntries(Object.entries(entries ?? {}).filter(([check]) => keep(check)));
-  const captured = kept(baseline.captured_with);
-  const counts = kept(baseline.counts);
   return {
     schema_version: baseline.schema_version,
     slots: kept(baseline.slots),
-    ...(Object.keys(captured).length > 0 ? { captured_with: captured } : {}),
-    ...(Object.keys(counts).length > 0 ? { counts } : {}),
+    ...withCaptured(kept(baseline.captured_with)),
+    ...withCounts(kept(baseline.counts)),
   };
 }
 
@@ -232,10 +231,10 @@ function sameShard(a: ShardRead, b: ShardRead | undefined): boolean {
 
 /**
  * The baseline files that no longer hold what `read` found in them: a pull, a
- * branch switch, a capture or another run changed them since. A writer that
- * worked from `read` would write its older copy over that change, so it asks
- * here first. A baseline handed to the run in place of the files has no file
- * to compare, and nothing has moved.
+ * branch switch, a capture or another run changed them since. The ratchet
+ * works from `read`, so it would write its older copy over that change, and
+ * asks here first. A baseline handed to the run in place of the files has no
+ * file to compare, and nothing has moved.
  */
 export function movedShards(cwd: string, read: ShardsRead): string[] {
   if (read.injected === true) return [];
@@ -254,11 +253,12 @@ function unwritable(read: ShardRead): boolean {
 /**
  * The first file of a baseline spread over more than one that no writer may
  * touch, or `undefined`: a command that would write stops on it. A baseline
- * that is the root file alone has none, since a capture there replaces a
- * mangled file whole, as it always has.
+ * that is the root file alone, with no file at any target's root, has none,
+ * since a capture there replaces a mangled file whole, as it always has.
  */
 export function unwritableShard(read: ShardsRead): ShardRead | undefined {
-  return read.map.shards.length === 0 ? undefined : read.files.find(unwritable);
+  const alone = read.files.every((file) => file.file === read.map.root || file.state === 'absent');
+  return alone ? undefined : read.files.find(unwritable);
 }
 
 /** True when the file `file` is read for `check`: the root file for any, a file at a target's root for its targets' alone. */
@@ -459,7 +459,7 @@ export type ShardsAtRef = { sha: string; baseline: Baseline | null; unread: stri
 
 /** The first line of what was thrown, as a reason a message can hold. */
 function reasonOf(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? '';
+  return errorMessage(error).split('\n')[0] ?? '';
 }
 
 /**

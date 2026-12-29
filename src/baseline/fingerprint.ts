@@ -23,11 +23,10 @@
  * format, and it belongs beside the parser, not on the registry row.
  */
 
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { constants } from 'node:os';
 
 import type { CheckOutput, KeyedFinding, RunContext } from '../findings/index.js';
-import { baselineParserFor, parserFor, streamText } from '../findings/index.js';
+import { baselineParserFor, codeSpan, contextOf, parserFor, placeless, streamText } from '../findings/index.js';
 import type { FallowVerdict } from './fallow.js';
 import type { BaselineEntry } from './store.js';
 import { fallowVerdict } from './fallow.js';
@@ -95,7 +94,7 @@ const REPORT_VERDICTS: Readonly<Record<string, ReportVerdict>> = {
 
 /** The report verdict registered for `adapter`, or `null` when its exit code is the verdict. */
 export function reportVerdict(adapter: string): ReportVerdict | null {
-  return REPORT_VERDICTS[adapter] ?? null;
+  return Object.hasOwn(REPORT_VERDICTS, adapter) ? (REPORT_VERDICTS[adapter] ?? null) : null;
 }
 
 /**
@@ -120,7 +119,8 @@ export function reportVerdict(adapter: string): ReportVerdict | null {
  *
  * `argv` is the check's command and then its args, as declared for the run
  * (`changedArgs` included under `--changed`). Only findings that can fail the
- * check under it are keyed; without it, oxlint and ast-grep key every finding.
+ * check under it, and under a config of oxlint's own, are keyed; without it,
+ * oxlint and ast-grep key every finding.
  *
  * `root` is the directory the check ran from, relative to the repo root: a
  * target's root in multi-target mode. Each path a key carries is joined onto
@@ -139,17 +139,25 @@ export function fingerprint(
   root?: string,
   repoRoot?: string,
 ): Fingerprint | null {
-  const counted = tally(adapter, raw, argv, root, repoRoot);
+  const counted = tallyIn(adapter, raw, contextOf(argv, { root, repoRoot }));
   return counted === null ? null : new Set(counted.keys());
 }
 
+/** A finding whose message names a place, which its key leaves out ({@link placeless}), on a line of its own, or `null` for any other, whose key says it all. */
+function placed({ file, line, column, rule, message }: KeyedFinding): string | null {
+  if (placeless(message) === message) return null;
+  const at = [file, line, column].filter((part) => part !== undefined).join(':');
+  return `${at}: ${message.replace(/\s+/g, ' ').trim()}${rule === '' ? '' : ` [${rule}]`}`;
+}
+
 /**
- * Each key of `adapter`'s output with its findings as the tool printed them,
- * for an adapter whose parser's keys leave part of a message out (its
- * `printed`, as tsc's), or `null` for any other adapter, or output its parser
- * can't read. A reader showing such a key to a person or an agent shows these
- * lines instead, since the key no longer says which name or type each
- * finding is about. `argv`, `root` and `repoRoot` are {@link fingerprint}'s.
+ * Each key of `adapter`'s output that leaves part of a message out, with its
+ * findings as the tool printed them: every key of a parser that says how (its
+ * `printed`, as tsc's), and any other whose message names a place. `null` for
+ * an adapter with no parser, or output its parser can't read. A reader showing
+ * such a key to a person or an agent shows these lines instead, since the key
+ * no longer says which name, type or line each finding is about. `argv`,
+ * `root` and `repoRoot` are {@link fingerprint}'s.
  */
 export function printedByKey(
   adapter: string,
@@ -159,12 +167,13 @@ export function printedByKey(
   repoRoot?: string,
 ): ReadonlyMap<string, readonly string[]> | null {
   const parser = parserFor(adapter);
-  if (parser?.printed === undefined) return null;
-  const found = parser.parse(raw, { argv, root, repoRoot });
+  const found = parser?.parse(raw, contextOf(argv, { root, repoRoot })) ?? null;
   if (found === null) return null;
+  const printed = parser?.printed ?? placed;
   const byKey = new Map<string, string[]>();
   for (const f of found) {
-    const line = parser.printed(f);
+    const line = printed(f);
+    if (line === null) continue;
     const under = byKey.get(f.key);
     if (under === undefined) byKey.set(f.key, [line]);
     else under.push(line);
@@ -186,12 +195,31 @@ export function gatingFindings(
   root?: string,
   repoRoot?: string,
 ): readonly KeyedFinding[] | null {
-  return parserFor(adapter)?.parse(raw, { argv, root, repoRoot })?.filter((f) => f.gates !== false) ?? null;
+  return parserFor(adapter)?.parse(raw, contextOf(argv, { root, repoRoot }))?.filter((f) => f.gates !== false) ?? null;
 }
 
-/** {@link fingerprint}, with how many findings share each key: `null` exactly where it is. */
+/**
+ * Each key of `adapter`'s output with how many findings share it, those of a
+ * run that stopped short too: what a reader is shown of one, where the baseline
+ * observes nothing ({@link fingerprint}). `null` for an adapter the baseline
+ * doesn't key, or output its parser can't read.
+ */
 export function tally(adapter: string, raw: string, argv?: readonly string[], root?: string, repoRoot?: string): Tally | null {
-  return tallyIn(adapter, raw, { argv, root, repoRoot });
+  const findings = baselineParserFor(adapter)?.parse(raw, contextOf(argv, { root, repoRoot })) ?? null;
+  return findings === null ? null : gatingTally(findings);
+}
+
+/**
+ * Why a run of `adapter` that exited 0 failed all the same, where its parser
+ * says the report decides (`reportDecides`), as clippy's does under
+ * `-W warnings`: it holds a finding that gates, or it's no report checkride can
+ * read. `null` for a run that passed, and for any other tool.
+ */
+export function reportFailure(adapter: string, output: CheckOutput, argv: readonly string[]): string | null {
+  if (parserFor(adapter)?.reportDecides?.(argv) !== true) return null;
+  const found = gatingFindings(adapter, findingText(adapter, output), argv);
+  if (found === null) return `${adapter} exited 0 but printed no report checkride can read`;
+  return found.length > 0 ? `${adapter} exited 0 but reported findings on stdout` : null;
 }
 
 /** The tally of `raw` read in `context`: `null` where {@link fingerprint} says, a run its parser says stopped short included. */
@@ -209,31 +237,40 @@ function tallyIn(adapter: string, raw: string, context: RunContext): Tally | nul
  */
 type ObservedOutcome = CheckOutput & { readonly ok: boolean; readonly exit_code: number; readonly tool_version?: string | undefined };
 
-/** The text of the file at `path`, or `null` when it can't be read. */
-function readText(path: string): string | null {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return null;
-  }
-}
-
 /**
- * What a run hands a parser's `stoppedShort`: the parse context, both
- * streams, its tool's version, and, where the repo root is known, a reader of
- * the check's files from its root.
+ * A launcher's line for a tool a signal killed, after which it exits 1 of its
+ * own accord: pnpm's, on stdout, and yarn 1's, on stderr, one for `yarn run`
+ * and another for `yarn exec`. npm, npx and bun die by the signal too, which a
+ * run records as exit -1, and yarn 4 exits as a shell does.
  */
+const KILLED =
+  /^[ \t]*\[?ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL\]? +Command was killed with SIG.*$|^error Command failed with signal "?SIG.*$|^Exit signal: SIG[A-Z]+$/m;
+
+/**
+ * What says a signal killed a run's tool beneath the launcher or the shell
+ * that ran it: a launcher's own line ({@link KILLED}), or the exit code a
+ * shell gives for one, 128 and the signal's number. `null` for any other run.
+ */
+function killedBy({ exit_code, stdout, stderr }: ObservedOutcome): string | null {
+  if (exit_code === 0) return null;
+  const [line] = KILLED.exec(stdout) ?? KILLED.exec(stderr) ?? [];
+  if (line !== undefined) return codeSpan(line.trim());
+  const [signal] = Object.entries(constants.signals).find(([, n]) => n === exit_code - 128) ?? [];
+  return signal === undefined ? null : `killed by ${signal} (exit ${exit_code})`;
+}
+
+/** What a run hands a parser's `stoppedShort`: the parse context, both streams, and its tool's version. */
 function runContext(outcome: ObservedOutcome, argv?: readonly string[], root?: string, repoRoot?: string): RunContext {
-  const read = repoRoot === undefined ? {} : { read: (path: string) => readText(join(repoRoot, root ?? '', path)) };
-  return { argv, root, repoRoot, output: { stdout: outcome.stdout, stderr: outcome.stderr }, toolVersion: outcome.tool_version, ...read };
+  return { ...contextOf(argv, { root, repoRoot }), output: { stdout: outcome.stdout, stderr: outcome.stderr }, toolVersion: outcome.tool_version };
 }
 
 /**
- * Why a run of `adapter` stopped short of some of its errors, in its parser's
- * words, such as tsc's on a syntax error, or `null`: an adapter whose parser
- * can't say, output it can't read, or a run that reached every error. What a
- * run, a capture and `init` say of a check the baseline couldn't read for it.
- * `argv`, `root` and `repoRoot` are {@link fingerprint}'s.
+ * Why a run of `adapter` stopped short of some of its errors: a signal killed
+ * its tool, or its parser says so, as tsc's does on a syntax error. `null` for
+ * an adapter whose parser can't say, output it can't read, or a run that
+ * reached every error. What a run, a capture and `init` say of a check the
+ * baseline couldn't read for it. `argv`, `root` and `repoRoot` are
+ * {@link fingerprint}'s.
  */
 export function stoppedShortReason(
   adapter: string,
@@ -243,7 +280,10 @@ export function stoppedShortReason(
   repoRoot?: string,
 ): string | null {
   const parser = baselineParserFor(adapter);
-  if (parser?.stoppedShort === undefined) return null;
+  if (parser === undefined) return null;
+  const killed = killedBy(outcome);
+  if (killed !== null) return `${adapter} stopped short: ${killed}`;
+  if (parser.stoppedShort === undefined) return null;
   const context = runContext(outcome, argv, root, repoRoot);
   const findings = parser.parse(findingText(adapter, outcome), context);
   return findings === null ? null : parser.stoppedShort(findings, context);
@@ -261,7 +301,8 @@ export function stoppedShortReason(
  *
  * - `exit_code === -1`: a timeout, spawn failure or interrupt. Whatever the
  *   tool printed before it stopped is partial, so its findings say nothing
- *   about the ones it never got to.
+ *   about the ones it never got to. A tool a signal killed beneath a launcher
+ *   or a shell that exits by itself is one too ({@link killedBy}).
  * - `!ok` with no finding: a refusal, missing setup, or a crash before the tool
  *   printed anything parseable. A line-based parser reads empty output as
  *   clean, and keying that would prune every grandfathered key.
@@ -277,9 +318,9 @@ export function observedTally(
   root?: string,
   repoRoot?: string,
 ): Tally | null {
+  if (outcome.exit_code === -1 || killedBy(outcome) !== null) return null;
   const current = tallyIn(adapter, findingText(adapter, outcome), runContext(outcome, argv, root, repoRoot));
-  if (current === null || outcome.exit_code === -1 || (!outcome.ok && current.size === 0)) return null;
-  return current;
+  return current === null || (!outcome.ok && current.size === 0) ? null : current;
 }
 
 /**
