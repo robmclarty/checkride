@@ -2404,13 +2404,13 @@ function filledByDefaults(resolved: ResolvedCheck, entry: Layer, fallback: Fallb
  * targets, `below` holds the pack block's entry for a target-scope slot, the
  * repo's under its top level and the defaults' over theirs.
  */
-function repoSlotCheck(slot: Slot, input: ResolveInput, detection: Detection, below?: { repo: Layer; defaults: Layer }): ResolvedCheck {
+function repoSlotCheck(slot: Slot, input: ResolveInput, detection: Detection, below: { repo?: Layer; defaults?: Layer } = {}): ResolvedCheck {
   const top = input.config?.checks?.[slot.name];
-  const repo = [top, below?.repo];
+  const repo = [top, below.repo];
   // An entry with nothing under it resolves as written, as it always has.
-  const entry = below?.repo === undefined ? top : layeredEntry(repo, slot.name);
+  const entry = below.repo === undefined ? top : layeredEntry(repo, slot.name);
   const resolved = inactiveCheck(slot, entry, input) ?? resolveOne(slot, entry, input.adapters, detection);
-  const defaults = [below?.defaults, input.defaults?.checks?.[slot.name]];
+  const defaults = [below.defaults, input.defaults?.checks?.[slot.name]];
   return filledByDefaults(resolved, entry, { slot, repo, defaults, adapters: input.adapters, detection });
 }
 
@@ -2536,11 +2536,16 @@ function targetScope(input: ResolveInput, target: Target, implicit = false): Tar
     // A local target's are its file's, composed in before resolution reads them.
     own: declared?.checks ?? {},
     pack: packBlock(input.config, target.pack),
-    ...(declared?.local === true && declared.timeout !== undefined ? { timeout: declared.timeout } : {}),
+    ...localTimeout(declared),
     implicit,
     defaultsPack: packBlock(input.defaults, target.pack),
     detection: detectionAt(input, target.root, target.pack),
   };
+}
+
+/** A local target's own `timeout`, as its scope carries it: nothing where it sets none, and for a target that isn't local. */
+function localTimeout(declared: TargetConfig | undefined): Pick<TargetScope, 'timeout'> {
+  return declared?.local === true && declared.timeout !== undefined ? { timeout: declared.timeout } : {};
 }
 
 /** True for an entry that decides a check: an adapter's name, `false`, `{ use }` or `{ command }`. */

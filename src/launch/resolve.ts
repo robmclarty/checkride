@@ -290,16 +290,21 @@ const RUST_TOOLCHAIN: Source = {
     return toolchain === null ? null : { toolchain };
   },
   run: (req, declared) => {
-    if (findOnPath(RUSTUP, req.env) === null) return withoutRustup(req, declared?.toolchain ?? null);
+    const toolchain = declared?.toolchain ?? null;
+    if (findOnPath(RUSTUP, req.env) === null) return withoutRustup(req, toolchain);
     if (findOnPath(CARGO_TOOLCHAIN.bin, req.env) === null) return { refusal: toolchainMissingRefusal(req, CARGO_TOOLCHAIN) };
     // Only rustup's own proxy reads the file, and launchCheck puts it first on PATH.
     if (rustupCargo(req.env) === null) return { refusal: proxyMissingRefusal(req) };
     const [command = CARGO_TOOLCHAIN.bin, ...args] = argvOf(req.tool, req.args);
-    const channel = declared?.toolchain?.channel;
-    const version = channel !== undefined && isExactChannel(channel) ? { version: channel } : {};
-    return { command, args, env: MISE_NO_INSTALL, pin: { source: 'rust-toolchain', ...version } };
+    return { command, args, env: MISE_NO_INSTALL, pin: { source: 'rust-toolchain', ...exactRelease(toolchain) } };
   },
 };
+
+/** The release a toolchain file pins, as a pin's `version`: none where it names a channel that moves, such as `stable`. */
+function exactRelease(declared: RustToolchainDeclaration | null): { version?: string } {
+  const channel = declared?.channel;
+  return channel !== undefined && isExactChannel(channel) ? { version: channel } : {};
+}
 
 /**
  * Run a component a toolchain file pins with no rustup on `PATH` to read the

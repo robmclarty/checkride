@@ -56,6 +56,12 @@ const CURSOR_FILES = [
  */
 const EVERY = { hooks: HOOK_NAMES };
 
+/** The first hook on Claude Code's `Stop`: the gate, in settings that hold no other. */
+const stopHook = (settings: ReturnType<typeof applyHooks>) => settings.hooks?.Stop?.[0]?.hooks?.[0];
+
+/** The first hook on a Cursor `event`. */
+const cursorHook = (config: ReturnType<typeof applyCursorHooks>, event: 'stop' | 'afterFileEdit' | 'preToolUse') => config.hooks?.[event]?.[0];
+
 describe('generated scripts', () => {
   test('the gate script delegates to `checkride gate` rather than carrying the logic', () => {
     const script = gateScript('pnpm', { harness: 'claude' });
@@ -472,11 +478,10 @@ describe('claude merge (applyHooks)', () => {
    * between "a full pipeline is running" and "the model appears to have hung".
    */
   test('the gate names the command it is running in the spinner', () => {
-    const entry = applyHooks({}, ['gate'], 'npm').hooks?.Stop?.[0]?.hooks?.[0];
     // `npm check` is not a command — the label has to be a line the user could
     // actually paste, since the reason they are reading it is to run it themselves.
-    expect(entry?.statusMessage).toContain('npm run check');
-    expect(applyHooks({}, ['gate'], 'pnpm').hooks?.Stop?.[0]?.hooks?.[0]?.statusMessage).toContain('pnpm check');
+    expect(stopHook(applyHooks({}, ['gate'], 'npm'))?.statusMessage).toContain('npm run check');
+    expect(stopHook(applyHooks({}, ['gate'], 'pnpm'))?.statusMessage).toContain('pnpm check');
   });
 
   /**
@@ -498,12 +503,12 @@ describe('claude merge (applyHooks)', () => {
 
   test('a refresh restores the gate’s fields but keeps keys checkride does not own', () => {
     const weakened = applyHooks({}, ['gate']);
-    const entry = weakened.hooks?.Stop?.[0]?.hooks?.[0];
+    const entry = stopHook(weakened);
     if (entry) {
       entry.timeout = 5;
       entry['if'] = 'Edit(*.ts)';
     }
-    const next = applyHooks(weakened, ['gate']).hooks?.Stop?.[0]?.hooks?.[0];
+    const next = stopHook(applyHooks(weakened, ['gate']));
     expect(next?.timeout).toBeGreaterThan(600);
     expect(next?.['if']).toBe('Edit(*.ts)');
   });
@@ -619,8 +624,8 @@ describe('claude merge (applyHooks)', () => {
     const next = applyHooks({ hooks: { Stop: [{ hooks: [{ type: 'command', command: inline }] }] } }, ['gate']);
     expect(next.hooks?.Stop).toHaveLength(1);
     expect(next.hooks?.Stop?.[0]?.hooks).toHaveLength(1);
-    expect(next.hooks?.Stop?.[0]?.hooks?.[0]?.command).toContain(GATE_SCRIPT_FILE);
-    expect(next.hooks?.Stop?.[0]?.hooks?.[0]?.command).not.toContain('pnpm run check');
+    expect(stopHook(next)?.command).toContain(GATE_SCRIPT_FILE);
+    expect(stopHook(next)?.command).not.toContain('pnpm run check');
   });
 
   test('removing the gate takes its group with it, leaving no empty scaffolding', () => {
@@ -706,10 +711,10 @@ describe('cursor merge (applyCursorHooks)', () => {
    */
   test('only the gate fails closed; the guards stay fail-open', () => {
     const next = applyCursorHooks({}, HOOK_NAMES);
-    expect(next.hooks?.stop?.[0]?.['failClosed']).toBe(true);
-    expect(next.hooks?.afterFileEdit?.[0]?.['failClosed']).toBeUndefined();
-    expect(next.hooks?.preToolUse?.[0]?.['failClosed']).toBeUndefined();
-    expect(next.hooks?.preToolUse?.[0]?.['loop_limit']).toBeUndefined();
+    expect(cursorHook(next, 'stop')?.['failClosed']).toBe(true);
+    expect(cursorHook(next, 'afterFileEdit')?.['failClosed']).toBeUndefined();
+    expect(cursorHook(next, 'preToolUse')?.['failClosed']).toBeUndefined();
+    expect(cursorHook(next, 'preToolUse')?.['loop_limit']).toBeUndefined();
   });
 
   test('dirty uses the purpose-built afterFileEdit event, with no matcher to drift', () => {
@@ -819,13 +824,13 @@ describe('cursor merge (applyCursorHooks)', () => {
     const once = applyCursorHooks({}, ['gate']);
     const customized = {
       ...once,
-      hooks: { stop: [{ ...once.hooks?.stop?.[0], teamNote: 'reviewed', timeout: 30 }] },
+      hooks: { stop: [{ ...cursorHook(once, 'stop'), teamNote: 'reviewed', timeout: 30 }] },
     };
     const next = applyCursorHooks(customized, ['gate']);
     expect(next.hooks?.stop).toHaveLength(1);
     // A key checkride does not write survives; one it does is refreshed.
-    expect(next.hooks?.stop?.[0]?.['teamNote']).toBe('reviewed');
-    expect(next.hooks?.stop?.[0]?.timeout).toBeGreaterThan(60);
+    expect(cursorHook(next, 'stop')?.['teamNote']).toBe('reviewed');
+    expect(cursorHook(next, 'stop')?.timeout).toBeGreaterThan(60);
   });
 
   /**

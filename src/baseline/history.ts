@@ -277,11 +277,16 @@ function unionCounts(parts: readonly Baseline[], slots: Readonly<Record<string, 
     if (first?.counts?.[check] === undefined) continue;
     counts[check] = {};
     for (const key of keys) {
-      const n = parts.find((part) => part.counts?.[check] !== undefined && part.slots[check]?.includes(key) === true)?.counts?.[check]?.[key];
+      const n = firstCount(parts, check, key);
       if (n !== undefined) counts[check][key] = n;
     }
   }
   return counts;
+}
+
+/** `key`'s count from the first of `parts` that holds it and counts its check, or `undefined` for one. */
+function firstCount(parts: readonly Baseline[], check: string, key: string): number | undefined {
+  return parts.find((part) => part.counts?.[check] !== undefined && part.slots[check]?.includes(key) === true)?.counts?.[check]?.[key];
 }
 
 /** Each check's capture record from the first of `parts` that has one. */

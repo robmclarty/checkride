@@ -1629,13 +1629,10 @@ async function modeOf(
   const claims = configuredTargets(config)?.map(({ name, pack, root }) => ({ name, pack, root })) ?? null;
   const implicit = claims === null ? implicitPack(markerAt(cwd)) : null;
   const unclaimed = await unclaimedMarkers(cwd, config, claims ?? [{ name: '', pack: implicit ?? PACKS.ts.name, root: '.' }], out);
-  const fields = {
-    mode: claims === null ? 'implicit' : 'multi-target',
-    ...(implicit !== null ? { pack: implicit } : {}),
-    ...(claims !== null ? { targets: withDeclaringFiles(claims, config, configFile) } : {}),
-    ...(typeof unclaimed === 'string' ? {} : { unclaimed }),
-  } as const;
-  return { fields, row: markersRow(unclaimed, implicit) };
+  const mode = claims === null
+    ? { mode: 'implicit' as const, ...(implicit !== null ? { pack: implicit } : {}) }
+    : { mode: 'multi-target' as const, targets: withDeclaringFiles(claims, config, configFile) };
+  return { fields: { ...mode, ...(typeof unclaimed === 'string' ? {} : { unclaimed }) }, row: markersRow(unclaimed, implicit) };
 }
 
 /** The channel this checkride runs from, as the report gives it, with the Node a binary embeds. */
