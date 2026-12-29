@@ -163,7 +163,8 @@ testing stops killing mutants.
 - **`@vvago/vale` releases often.** When it moves, grep the new version's
   `dist/index.cjs` for `api.github.com`. If it's gone, the patch is retired.
   If not, re-create the patch with the new version's links; its
-  `pnpm-workspace.yaml` comment says where to find them.
+  `pnpm-workspace.yaml` comment says where to find them. Then prove the `tar`
+  override again, as its comment there says: vale asks for tar 7 and gets 8.
 - **When braces ships a fix,** delete its entry, the patch file and the
   `auditConfig` ignore, re-install, and run `pnpm check --include security`.
   If the slot is green, the release fixed it.

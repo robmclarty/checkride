@@ -31,7 +31,7 @@ export const TS_PACK: Pack = {
       command: 'pnpm',
       args: ['exec', 'tsc', '--build'],
       outputFile: null,
-      devDeps: { typescript: '7.0.2', '@types/node': '22.20.5' },
+      devDeps: { typescript: '7.1.2', '@types/node': '22.20.8' },
     },
     {
       name: 'prettier',
@@ -86,7 +86,7 @@ export const TS_PACK: Pack = {
       // prettier takes the nearest config above a file, so one at the repo
       // root reaches a target below it.
       configSearchesUp: true,
-      devDeps: { prettier: '3.9.6' },
+      devDeps: { prettier: '3.10.3' },
     },
     {
       name: 'biome-format',
@@ -98,7 +98,7 @@ export const TS_PACK: Pack = {
       outputFile: null,
       fixArgs: ['exec', 'biome', 'format', '--write', '.'],
       static: true,
-      devDeps: { '@biomejs/biome': '2.5.6' },
+      devDeps: { '@biomejs/biome': '2.6.12' },
     },
     {
       name: 'oxlint',
@@ -122,7 +122,7 @@ export const TS_PACK: Pack = {
       codeConfigs: ['oxlint.config.ts', 'oxlint.config.mts', 'oxlint.config.cts', 'oxlint.config.js', 'oxlint.config.mjs', 'oxlint.config.cjs'],
       // A config it extends can add jsPlugins, and the sniff doesn't follow it.
       codeKeys: [{ file: '.oxlintrc.json', keys: ['jsPlugins', 'extends'] }],
-      devDeps: { oxlint: '1.97.0', 'oxlint-tsgolint': '7.0.2009' },
+      devDeps: { oxlint: '1.100.0', 'oxlint-tsgolint': '7.1.2000' },
     },
     {
       name: 'biome',
@@ -134,7 +134,7 @@ export const TS_PACK: Pack = {
       outputFile: 'lint.json',
       fixArgs: ['exec', 'biome', 'check', '--write'],
       static: true,
-      devDeps: { '@biomejs/biome': '2.5.6' },
+      devDeps: { '@biomejs/biome': '2.6.12' },
     },
     {
       name: 'eslint',
@@ -153,11 +153,10 @@ export const TS_PACK: Pack = {
       args: ['exec', 'eslint', '.', '--format', 'json'],
       outputFile: 'lint.json',
       fixArgs: ['exec', 'eslint', '.', '--fix'],
-      // Held at 9.x deliberately: eslint 10 is a major and nothing in this repo
-      // exercises the eslint adapter, so bumping it would ship a pin no run has
-      // ever executed. Needs a fixture project proving this command line and
-      // `--format json` still hold before it moves.
-      devDeps: { eslint: '9.36.0' },
+      // Nothing in this repo runs eslint, so a new major moves here only once a
+      // scratch project has: 9.36.0, 9.39.5 and 10.17.0 give this command line
+      // and `--fix` the same exit codes, and checkride's parser the same keys.
+      devDeps: { eslint: '10.17.0' },
     },
     {
       name: 'fallow',
@@ -173,7 +172,7 @@ export const TS_PACK: Pack = {
       args: ['exec', 'fallow', 'dead-code', '--format', 'json', '--quiet'],
       outputFile: 'dead.json',
       fixArgs: ['exec', 'fallow', 'fix'],
-      devDeps: { fallow: '3.55.0' },
+      devDeps: { fallow: '3.59.1' },
     },
     {
       name: 'knip',
@@ -185,10 +184,10 @@ export const TS_PACK: Pack = {
       args: ['exec', 'knip', '--reporter', 'json'],
       outputFile: 'dead.json',
       fixArgs: ['exec', 'knip', '--fix'],
-      // Held at 5.x deliberately, for the same reason as eslint above: knip 6 is
-      // a major, the knip adapter is unexercised here, and `--reporter json` is
-      // exactly the kind of surface a major rearranges.
-      devDeps: { knip: '5.64.0' },
+      // Checked like eslint above: 5.88.1 and 6.59.0 exit alike on this command
+      // line and on `--fix`. 6 moved the unused files inside `issues`, which
+      // nothing here reads. knip 5 crashes beside the TypeScript 7 pinned above.
+      devDeps: { knip: '6.59.0' },
     },
     {
       name: 'fallow',
@@ -199,7 +198,7 @@ export const TS_PACK: Pack = {
       args: ['exec', 'fallow', 'dupes', '--format', 'json', '--quiet'],
       outputFile: 'dupes.json',
       // Report-gated by name, like `dead` above: see `REPORT_VERDICTS`.
-      devDeps: { fallow: '3.55.0' },
+      devDeps: { fallow: '3.59.1' },
     },
     {
       name: 'fallow',
@@ -210,7 +209,7 @@ export const TS_PACK: Pack = {
       args: ['exec', 'fallow', 'health', '--format', 'json', '--quiet'],
       outputFile: 'health.json',
       // Report-gated by name, like `dead` above: see `REPORT_VERDICTS`.
-      devDeps: { fallow: '3.55.0' },
+      devDeps: { fallow: '3.59.1' },
     },
     {
       name: 'vitest',
@@ -245,7 +244,7 @@ export const TS_PACK: Pack = {
       args: ['exec', 'jest', '--ci', '--json', '--outputFile={out}/test.json'],
       outputFile: null,
       changedArgs: ['--changedSince', '{base}'],
-      devDeps: { jest: '30.4.2' },
+      devDeps: { jest: '30.5.2' },
     },
     {
       name: 'stryker',
@@ -260,8 +259,8 @@ export const TS_PACK: Pack = {
       timeout: 0,
       outputFile: null,
       devDeps: {
-        '@stryker-mutator/core': '10.1.1',
-        '@stryker-mutator/vitest-runner': '10.1.1',
+        '@stryker-mutator/core': '10.3.0',
+        '@stryker-mutator/vitest-runner': '10.3.0',
       },
     },
     {
@@ -322,7 +321,7 @@ export const TS_PACK: Pack = {
       command: 'pnpm',
       args: ['exec', 'attw', '--pack', '.', '--format', 'json'],
       outputFile: 'attw.json',
-      devDeps: { '@arethetypeswrong/cli': '0.18.5' },
+      devDeps: { '@arethetypeswrong/cli': '0.18.6' },
     },
     {
       name: 'pack',
