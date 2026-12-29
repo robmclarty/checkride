@@ -113,7 +113,8 @@ team's standards are. It runs what the repo declares and reports what happened.
   `init --baseline`, goes green that day, and each fix shrinks the baseline for good.
   - held-by: file:test/e2e/existing.e2e.test.ts#"go-existing-baseline: init --baseline grandfathers the lint debt, a new finding fails, and a fix ratchets"
 - **S3 (upgrade-in-place)**: A repo that is green on one release is green on the next minor with
-  the same tools and config.
+  the same tools and config, unless its green was false: the older release passed a check it
+  shouldn't have, per [P2 (no-vacuous-green)], and the changelog names the fix.
   - held-by: file:test/contract/invariance.contract.test.ts#"every subject still exists, and the golden records exactly those subjects"
 
 ## Decisions
