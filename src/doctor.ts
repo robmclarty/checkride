@@ -29,10 +29,10 @@
  */
 
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { existsSync, readdirSync } from 'node:fs';
+import { rm, writeFile } from 'node:fs/promises';
 import { arch as osArch, platform as osPlatform } from 'node:os';
-import { join, posix, resolve } from 'node:path';
+import { dirname, isAbsolute, join, parse, posix, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 import type { Adapter, Slot } from './adapters.js';
@@ -45,21 +45,26 @@ import { runtime } from './channel.js';
 import { AGENTS_IMPORT, CLAUDE_FILES, hasStanza, loadsStanza } from './claude-md.js';
 import type { CheckOrigin, CheckrideConfig, ResolvedCheck } from './config.js';
 import { declaringFiles, resolveChecks, tsTargets } from './config.js';
+import { errorMessage } from './errors.js';
 import type { LibrarySource } from './schema/index.js';
 import { probeSchemaLibraries, schemaLibrarySource, staticLibrariesSkip } from './schema/index.js';
 import type { Suite } from './suite.js';
 import { listSuites, suiteCommand } from './suite.js';
 import { realGit } from './git.js';
-import { isRecord } from './json.js';
+import { isRecord, parseRecord } from './json.js';
 import type { Launch, LaunchContext, MiseAnswer, OverrideCause, PackageManager, Spawn } from './launch/index.js';
 import {
   detectPackageManager,
+  dirsUpTo,
   entryText,
   execTool,
+  findOnPath,
   installCommand,
   isAvailableUnder,
+  isExecutable,
   isPnPInstall,
   launchCheck,
+  lockfilesOf,
   miseHasInstalled,
   miseWhereVersion,
   nearestPackageManager,
@@ -71,13 +76,16 @@ import {
   resolveEntry,
   resolveSlotTool,
   setupHint,
+  writesNoBins,
 } from './launch/index.js';
 import type { PinEnv } from './node-pin.js';
 import { findPinnedNode, NODE_BIN_VAR, readNodePin, realPinEnv } from './node-pin.js';
 import type { Out } from './orchestrator/index.js';
-import { enableCandidates, enableEntry, installHint, installSkip, provenanceTag, refusalDetail, resolveCommonOptions, selectChecks, withStaticOnly } from './orchestrator/index.js';
+import { checkCwd, enableCandidates, enableEntry, installHint, installSkip, provenanceTag, refusalDetail, resolveCommonOptions, selectChecks, withStaticOnly } from './orchestrator/index.js';
 import type { PinSourceName } from './packs/index.js';
 import { PACKS, TOOLCHAINS, TOOLS } from './packs/index.js';
+import { readText } from './read.js';
+import { inRange, isRange, lowestMajor } from './semver.js';
 import type { Unclaimed } from './targets/index.js';
 import { checkKeys, checkName, configuredTargets, findUnclaimed, findUnreached, implicitPack, listFiles, markerAt, unreachedLine } from './targets/index.js';
 
@@ -262,21 +270,37 @@ export type DoctorOptions = {
   suite?: Suite;
 };
 
-type Semver = { major: number; minor: number; patch: number; raw: string };
-
 const execFileP = promisify(execFile);
 
-const INSTALL_HINTS: Record<string, string> = {
-  node: 'Install Node >=22.18: https://nodejs.org/ or `nvm install 22 && nvm use 22`',
-  pnpm: 'Install pnpm >=9: `corepack enable && corepack prepare pnpm@latest --activate`',
-  git: 'Install git: https://git-scm.com/downloads',
+/** The Node a repo is held to when its `engines` names none: checkride's own floor. */
+const NODE_RANGE = '>=22.18.0';
+
+/** The pnpm a repo is held to when its `engines` names none. */
+const PNPM_RANGE = '>=9.0.0';
+
+/** How to install each tool doctor needs, at a version in the range it's held to. */
+const INSTALL_HINTS: Readonly<Record<string, (range: string) => string>> = {
+  node: (range) => {
+    const major = lowestMajor(range, NODE_RANGE);
+    if (major === undefined) return `Widen \`engines.node\`: checkride needs Node ${NODE_RANGE}, and ${range} admits none of those.`;
+    return `Install Node ${range}: https://nodejs.org/ or \`nvm install ${major} && nvm use ${major}\``;
+  },
+  // corepack no longer ships with Node from 25 on, and npm still does.
+  pnpm: (range) => `Install pnpm ${range}: \`npm install -g "pnpm@${range}"\``,
+  git: () => 'Install git: https://git-scm.com/downloads',
 };
 
+/**
+ * `cmd` as a spawn finds it: the file an absolute path names, or the first of
+ * that name in `PATH`. Windows adds an extension of its own, which its
+ * `where` knows.
+ */
 async function whichReal(cmd: string): Promise<string | null> {
+  if (isAbsolute(cmd)) return isExecutable(cmd) ? cmd : null;
+  if (process.platform !== 'win32') return findOnPath(cmd, process.env);
   try {
-    const { stdout } = await execFileP(process.platform === 'win32' ? 'where' : 'which', [cmd]);
-    const first = stdout.split('\n').find((l) => l.trim());
-    return first ? first.trim() : null;
+    const { stdout } = await execFileP('where', [cmd]);
+    return stdout.split('\n').find((l) => l.trim())?.trim() ?? null;
   } catch {
     return null;
   }
@@ -290,9 +314,9 @@ export function isProbeTimeout(err: unknown): boolean {
   return typeof err === 'object' && err !== null && 'killed' in err && err.killed === true;
 }
 
-async function versionReal(cmd: string, args: string[]): Promise<VersionProbe> {
+async function versionReal(cmd: string, args: string[], cwd: string): Promise<VersionProbe> {
   try {
-    const { stdout } = await execFileP(cmd, args, { timeout: VERSION_TIMEOUT_MS });
+    const { stdout } = await execFileP(cmd, args, { cwd, timeout: VERSION_TIMEOUT_MS });
     return stdout.trim();
   } catch (err) {
     return isProbeTimeout(err) ? PROBE_TIMED_OUT : { failed: probeFailure(err) };
@@ -344,10 +368,15 @@ async function binPathReal(pm: PackageManager, tool: string, cwd: string): Promi
   }
 }
 
+/**
+ * Whether a run could write `dir`, by writing a probe file there, or, where no
+ * run has made it yet, in the nearest directory above. The probe is removed at
+ * once and nothing is made for it, so `doctor` leaves the repo as it found it.
+ */
 async function canWriteReal(dir: string): Promise<boolean> {
+  const there = dirsUpTo(dir, parse(dir).root).find((d) => existsSync(d)) ?? dir;
   try {
-    await mkdir(dir, { recursive: true });
-    const probe = join(dir, `.write-probe-${process.pid}`);
+    const probe = join(there, `.checkride-write-probe-${process.pid}`);
     await writeFile(probe, '');
     await rm(probe, { force: true });
     return true;
@@ -357,21 +386,9 @@ async function canWriteReal(dir: string): Promise<boolean> {
 }
 
 function readEnginesReal(cwd: string): { node?: string; pnpm?: string } {
-  try {
-    const raw = readFileSync(join(cwd, 'package.json'), 'utf8');
-    const pkg: { engines?: { node?: string; pnpm?: string } } = JSON.parse(raw);
-    return pkg.engines ?? {};
-  } catch {
-    return {};
-  }
-}
-
-function readTextReal(path: string): string | null {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return null;
-  }
+  const engines = parseRecord(readText(join(cwd, 'package.json')))?.['engines'];
+  const { node, pnpm } = isRecord(engines) ? engines : {};
+  return { ...(typeof node === 'string' ? { node } : {}), ...(typeof pnpm === 'string' ? { pnpm } : {}) };
 }
 
 /** Whether a copy from `PATH` is a Nix dev shell's, under this process's environment, as a run asks it. */
@@ -387,66 +404,51 @@ function listDirReal(dir: string): string[] | null {
   }
 }
 
-const realEnv: DoctorEnv = {
+/** The machine, asked from `cwd`: the `packageManager` pin there decides which pnpm answers, and the `mise.toml` there which tool a shim runs. */
+const realEnv = (cwd: string): DoctorEnv => ({
   which: whichReal,
-  version: versionReal,
+  version: (cmd, args) => versionReal(cmd, args, cwd),
   binPath: binPathReal,
   exists: existsSync,
-  readText: readTextReal,
+  readText,
   canWrite: canWriteReal,
   listDir: listDirReal,
   readEngines: readEnginesReal,
   platform: () => ({ os: osPlatform(), arch: osArch() }),
-  packageManager: (cwd) => detectPackageManager({ cwd }),
+  packageManager: (dir) => detectPackageManager({ cwd: dir }),
   miseWhere: (mise, spec, at) => Promise.resolve(miseHasInstalled(mise, spec, at, process.env)),
   launch: launchCheck,
   nixCopy: realNixCopy,
-};
+});
 
-function parseSemver(text: string | null | undefined): Semver | null {
-  if (!text) return null;
-  const m = /(\d+)\.(\d+)\.(\d+)/.exec(text);
-  if (!m) return null;
-  return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]), raw: m[0] };
-}
-
-function compareSemver(a: Semver, b: Semver): number {
-  if (a.major !== b.major) return a.major - b.major;
-  if (a.minor !== b.minor) return a.minor - b.minor;
-  return a.patch - b.patch;
-}
-
-function formatExpected(min: Semver): string {
-  return `>=${min.major}.${min.minor}.${min.patch}`;
+/** The range a repo's `engines` entry names, or `fallback` where there's none, it names no version, as `*` doesn't, or npm can't read it. */
+function rangeOr(entry: string | undefined, fallback: string): string {
+  return entry !== undefined && /\d/.test(entry) && isRange(entry) ? entry.trim() : fallback;
 }
 
 /**
  * Whether a tool `PATH` doesn't hold fails doctor: it does, or doctor runs
  * without it and the row says `absent` where a version would be. A tool that
- * is on `PATH` is held to its minimum either way.
+ * is on `PATH` is held to its range either way.
  */
 type Need = { required: true } | { required: false; absent: string };
 
 const REQUIRED: Need = { required: true };
 
-/** The row for a tool held to a minimum version, and the version `PATH`'s copy answered with, `null` when it gave none. */
-async function versioned(name: string, cmd: string, min: Semver, env: DoctorEnv, need: Need = REQUIRED): Promise<{ row: DoctorCheck; version: string | null }> {
-  const expected = formatExpected(min);
-  const asked = await askVersion(name, cmd, expected, env, need);
+/** The row for a tool held to a range of versions, and the version `PATH`'s copy answered with, `null` when it gave none. */
+async function versioned(name: string, range: string, env: DoctorEnv, need: Need = REQUIRED): Promise<{ row: DoctorCheck; version: string | null }> {
+  const base = { name, category: 'env' as const, required: true, expected: range };
+  const asked = await askVersion(name, range, env, need);
   if ('row' in asked) return { row: asked.row, version: null };
-  const found = parseSemver(asked.raw);
-  if (!found) {
-    return { row: { name, category: 'env', required: true, status: 'unknown', found: null, expected, hint: `Could not parse \`${cmd} --version\` output.` }, version: null };
-  }
-  if (compareSemver(found, min) < 0) {
-    const hint = INSTALL_HINTS[name] ?? `Upgrade \`${cmd}\` to ${expected}.`;
-    return { row: { name, category: 'env', required: true, status: 'outdated', found: found.raw, expected, hint }, version: found.raw };
-  }
-  return { row: { name, category: 'env', required: true, status: 'ok', found: found.raw, expected, hint: null }, version: found.raw };
+  const version = /\d+\.\d+\.\d+/.exec(asked.raw ?? '')?.[0] ?? null;
+  if (version === null) return { row: { ...base, status: 'unknown', found: null, hint: `Could not parse \`${name} --version\` output.` }, version };
+  const fits = inRange(version, range);
+  return { row: { ...base, status: fits ? 'ok' : 'outdated', found: version, hint: fits ? null : howToInstall(name, range) }, version };
 }
 
-async function checkVersioned(name: string, cmd: string, min: Semver, env: DoctorEnv): Promise<DoctorCheck> {
-  return (await versioned(name, cmd, min, env)).row;
+/** How to install `name` at a version `expected` names. */
+function howToInstall(name: string, expected: string): string {
+  return INSTALL_HINTS[name]?.(expected) ?? `Install \`${name}\`.`;
 }
 
 /**
@@ -456,38 +458,37 @@ async function checkVersioned(name: string, cmd: string, min: Semver, env: Docto
  * `node` fails nothing: the row says so, and a check whose tool needs Node
  * reports its own tool missing.
  */
-function checkNode(min: Semver, env: DoctorEnv): Promise<{ row: DoctorCheck; version: string | null }> {
+function checkNode(range: string, env: DoctorEnv): Promise<{ row: DoctorCheck; version: string | null }> {
   const { embeddedNode } = runtime();
   const need: Need = embeddedNode === null ? REQUIRED : { required: false, absent: `not on PATH (checkride embeds Node ${embeddedNode})` };
-  return versioned('node', 'node', min, env, need);
+  return versioned('node', range, env, need);
 }
 
-async function checkPresent(name: string, cmd: string, env: DoctorEnv): Promise<DoctorCheck> {
+async function checkPresent(name: string, env: DoctorEnv): Promise<DoctorCheck> {
   const expected = 'present on PATH';
-  const asked = await askVersion(name, cmd, expected, env);
+  const asked = await askVersion(name, expected, env);
   if ('row' in asked) return asked.row;
   return { name, category: 'env', required: true, status: 'ok', found: asked.raw ?? asked.path, expected, hint: null };
 }
 
 /**
- * `cmd`'s answer to `--version`, with where `PATH` found it, or the row that
+ * `name`'s answer to `--version`, with where `PATH` found it, or the row that
  * says why there is none: it isn't on `PATH`, or its probe gave no answer
  * ({@link unansweredProbe}).
  */
 async function askVersion(
   name: string,
-  cmd: string,
   expected: string,
   env: DoctorEnv,
   need: Need = REQUIRED,
 ): Promise<{ row: DoctorCheck } | { raw: string | null; path: string }> {
-  const path = await env.which(cmd);
+  const path = await env.which(name);
   if (!path) {
     if (!need.required) return { row: { name, category: 'env', required: false, status: 'n/a', found: need.absent, expected: null, hint: null } };
-    return { row: { name, category: 'env', required: true, status: 'missing', found: null, expected, hint: INSTALL_HINTS[name] ?? `Install \`${cmd}\`.` } };
+    return { row: { name, category: 'env', required: true, status: 'missing', found: null, expected, hint: howToInstall(name, expected) } };
   }
-  const raw = await env.version(cmd, ['--version']);
-  const unanswered = unansweredProbe(cmd, raw);
+  const raw = await env.version(name, ['--version']);
+  const unanswered = unansweredProbe(name, raw);
   if (unanswered !== null) return { row: { name, category: 'env', required: true, status: 'unknown', found: null, expected, hint: unanswered } };
   return { raw: typeof raw === 'string' ? raw : null, path };
 }
@@ -504,29 +505,40 @@ function unansweredProbe(cmd: string, raw: VersionProbe): string | null {
   return null;
 }
 
-/** Lockfiles that count as "installed" for each package manager. */
-const PM_LOCKFILES: Record<PackageManager, readonly string[]> = {
-  pnpm: ['pnpm-lock.yaml'],
-  npm: ['package-lock.json'],
-  yarn: ['yarn.lock'],
-  bun: ['bun.lock', 'bun.lockb'],
-};
-
 /**
  * pnpm has a documented `>=9` floor; npm, yarn, and bun are presence-only
  * (no per-PM minimums pinned). A root with no `package.json` has no package
  * manager to run anything, as {@link checkInstall} has no install to check
  * there, so its row is `n/a` and never required (D84).
  */
-async function checkPackageManager(cwd: string, pm: PackageManager, pnpmMin: Semver, env: DoctorEnv): Promise<DoctorCheck> {
+async function checkPackageManager(cwd: string, pm: PackageManager, pnpmRange: string, env: DoctorEnv): Promise<DoctorCheck> {
   if (!env.exists(join(cwd, 'package.json'))) {
     return { name: pm, category: 'env', required: false, status: 'n/a', found: 'no package.json', expected: null, hint: null };
   }
-  return pm === 'pnpm' ? checkVersioned('pnpm', 'pnpm', pnpmMin, env) : checkPresent(pm, pm, env);
+  return pm === 'pnpm' ? (await versioned(pm, pnpmRange, env)).row : checkPresent(pm, env);
+}
+
+/** Whether the root `package.json` is there and isn't a JSON object, which stops its package manager installing or running a script. */
+function brokenPackage(cwd: string, env: DoctorEnv): boolean {
+  const text = env.readText(join(cwd, 'package.json'));
+  return text !== null && parseRecord(text) === null;
 }
 
 /**
- * Is the project installed? Lockfile plus the linker's own install artifact.
+ * The directory `cwd` is installed from: the nearest one up that holds one of
+ * `locks`, which for a workspace package is the workspace's root. The walk
+ * ends at the repo's `.git`. `null` when no directory has one.
+ */
+function installRoot(cwd: string, locks: readonly string[], env: DoctorEnv): string | null {
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    if (locks.some((lock) => env.exists(join(dir, lock)))) return dir;
+    if (env.exists(join(dir, '.git')) || dirname(dir) === dir) return null;
+  }
+}
+
+/**
+ * Is the project installed? Lockfile plus the linker's own install artifact,
+ * at the root it's installed from ({@link installRoot}).
  *
  * Under Yarn PnP that artifact is `.pnp.cjs`, not a `node_modules/` directory —
  * a PnP repo never has one, so asserting the directory reported every correctly
@@ -539,27 +551,31 @@ async function checkPackageManager(cwd: string, pm: PackageManager, pnpmMin: Sem
  *
  * A root with no `package.json`, a Go or Rust project or a scaffold that runs
  * checkride through mise, has no Node install to check, so its row is `n/a`
- * and never required.
+ * and never required. One that doesn't parse is no install at all.
  */
 function checkInstall(cwd: string, pm: PackageManager, env: DoctorEnv): DoctorCheck {
-  const locks = PM_LOCKFILES[pm];
+  const locks = lockfilesOf(pm);
   const hint = `Run \`${pm} install\` from the repo root.`;
   const base = { name: 'install', category: 'install' as const, required: true };
   if (!env.exists(join(cwd, 'package.json'))) {
     return { ...base, required: false, status: 'n/a', found: 'no package.json', expected: null, hint: null };
   }
-  if (!locks.some((lock) => env.exists(join(cwd, lock)))) {
+  if (brokenPackage(cwd, env)) {
+    return { ...base, status: 'missing', found: "a package.json that doesn't parse", expected: 'valid JSON in package.json', hint: `Fix package.json: ${pm} neither installs nor runs a script until it parses.` };
+  }
+  const root = installRoot(cwd, locks, env);
+  if (root === null) {
     return { ...base, status: 'missing', found: null, expected: `${locks.join(' or ')} present`, hint };
   }
   // PnP is a Yarn feature; gating on the manager keeps a stale `.pnp.cjs` left
   // behind by a migration off Yarn from rerouting an npm or pnpm repo.
-  if (pm === 'yarn' && isPnPInstall(cwd, env.exists)) {
+  if (pm === 'yarn' && isPnPInstall(root, env.exists)) {
     return { ...base, status: 'ok', found: '.pnp.cjs + lockfile (Yarn PnP)', expected: null, hint: null };
   }
-  if (!env.exists(join(cwd, 'node_modules'))) {
+  if (!env.exists(join(root, 'node_modules'))) {
     return { ...base, status: 'missing', found: 'lockfile only', expected: 'node_modules/ populated', hint };
   }
-  if (!finishedInstall(join(cwd, 'node_modules'), pm, env)) {
+  if (!finishedInstall(join(root, 'node_modules'), pm, env)) {
     const unfinished = `Run \`${pm} install\` from the repo root: node_modules/ is there, but no ${pm} install finished in it.`;
     return { ...base, status: 'missing', found: 'node_modules, no finished install', expected: installExpected(pm), hint: unfinished };
   }
@@ -570,13 +586,14 @@ function checkInstall(cwd: string, pm: PackageManager, env: DoctorEnv): DoctorCh
  * The file each package manager writes into `node_modules/` as an install
  * finishes, which an install that failed part-way leaves out: pnpm's
  * `.modules.yaml`, npm's hidden lockfile, and Yarn's `.yarn-integrity`
- * (classic) or `.yarn-state.yml` (Berry's node-modules linker). bun writes
- * none, so for bun a package directory has to do.
+ * (classic) or `.yarn-state.yml` (Berry's node-modules linker). Berry's pnpm
+ * linker leaves only its `.store`. bun writes none, so for bun a package
+ * directory has to do.
  */
 const INSTALL_MARKERS: Record<PackageManager, readonly string[]> = {
   pnpm: ['.modules.yaml'],
   npm: ['.package-lock.json'],
-  yarn: ['.yarn-integrity', '.yarn-state.yml'],
+  yarn: ['.yarn-integrity', '.yarn-state.yml', '.store'],
   bun: [],
 };
 
@@ -623,13 +640,13 @@ type ProbeAt = { cwd: string; repo: string; pins: readonly PinSourceName[]; pm: 
  * Two layouts, two questions. Under a `node_modules` install the lookup walks
  * `cwd` upward via {@link resolveSlotTool}, so a workspace tool hoisted to the
  * repo root reports `ok` from a package subdirectory instead of a false
- * `missing`. Under Yarn PnP there is no `node_modules/.bin` to stat at all, so
- * the question goes to the resolver that owns the answer: `<pm> bin <tool>`
- * prints the path and exits 0, or exits 1. Gated on yarn for the same reason as
- * {@link checkInstall} — a `.pnp.cjs` left by a migration off Yarn must not
- * reroute an npm or pnpm repo.
+ * `missing`. Under Yarn PnP and Yarn's pnpm linker there is no
+ * `node_modules/.bin` to stat at all, so the question goes to the resolver that
+ * owns the answer: `<pm> bin <tool>` prints the path and exits 0, or exits 1.
+ * Gated on yarn for the same reason as {@link checkInstall} — a `.pnp.cjs` left
+ * by a migration off Yarn must not reroute an npm or pnpm repo.
  *
- * Either way a tool that does not resolve reports `missing`: the PnP path asks a
+ * Either way a tool that does not resolve reports `missing`: yarn is asked a
  * looser question, not a softer one.
  */
 async function probeExecTool(tool: string, cwd: string, pm: PackageManager, env: DoctorEnv): Promise<ToolProbe> {
@@ -641,11 +658,11 @@ async function probeExecTool(tool: string, cwd: string, pm: PackageManager, env:
     expected,
     hint: `Run \`${pm} install\`, or declare it: \`${installCommand(pm, tool)}\`.`,
   });
-  if (pm === 'yarn' && isPnPInstall(cwd, env.exists)) {
+  if (pm === 'yarn' && writesNoBins(cwd, env.exists)) {
     const expected = `resolvable via \`${pm} bin ${tool}\``;
     const resolved = await env.binPath(pm, tool, cwd);
     // A probe that never answered is `unknown`, not `missing` — the same
-    // treatment `checkVersioned` gives a timed-out `--version`. Reporting it as
+    // treatment `versioned` gives a timed-out `--version`. Reporting it as
     // missing would advise installing a tool that may well be right there.
     if (resolved === PROBE_TIMED_OUT) {
       return { status: 'unknown', found: null, expected, hint: `\`${pm} bin ${tool}\` timed out (>${VERSION_TIMEOUT_S}s). Is ${pm} responsive?` };
@@ -702,15 +719,17 @@ function launchPin(pin: Spawn['pin']): Pick<ToolProbe, 'pinSource' | 'toolVersio
 }
 
 /**
- * A tool a pin file declares, a language's own or a `mise.toml`, probed by
- * asking the run's launcher, as `--static-only` asks it (D84): the launcher
- * holds each source's rules and remedies, so the row is `ok` where it would
- * spawn, naming what it spawns and the pin it records, and `missing` where it
- * would refuse, its hint the refusal, such as a version mise pins and hasn't
- * installed.
+ * A tool the run's launcher resolves, probed by asking that launcher, as
+ * `--static-only` asks it (D84), since it holds each source's rules and
+ * remedies. It is a tool a pin file declares, which `expected` names, or a
+ * toolchain's own executable: the CLI a Terraform version file names at the
+ * release it names, rustup's `cargo` where a toolchain file pins it, the `go`
+ * a `mise.toml` pins, or the one on `PATH`. The row is `ok` where the launcher
+ * would spawn, naming what it spawns and the pin it records, and `missing`
+ * where it would refuse, its hint the refusal, such as a version mise pins
+ * and hasn't installed.
  */
-function probeLaunch(launch: Launch, declaredBy: string | null, source: PinSourceName, toolArgs: readonly string[]): ToolProbe {
-  const expected = `declared in ${declaredBy ?? source}`;
+function probeLaunch(launch: Launch, toolArgs: readonly string[], expected: string | null): ToolProbe {
   if ('refusal' in launch) return { status: 'missing', found: null, expected, hint: refusalHint(launch.refusal) };
   return { status: 'ok', found: spawnShown(launch, toolArgs), expected, hint: null, ...launchPin(launch.pin) };
 }
@@ -725,7 +744,7 @@ async function probeExecPin(tool: string, toolArgs: readonly string[], at: Probe
   if (pin === null) {
     return { status: 'unknown', found: null, expected: null, hint: `\`${tool}\` resolves through a pin source this checkride can't read. Upgrade checkride.` };
   }
-  const viaLauncher = (): Promise<ToolProbe> => Promise.resolve(probeLaunch(launch(), pin.declaredBy, pin.source, toolArgs));
+  const viaLauncher = (): Promise<ToolProbe> => Promise.resolve(probeLaunch(launch(), toolArgs, `declared in ${pin.declaredBy ?? pin.source}`));
   const probes: { readonly [K in PinSourceName]?: () => Promise<ToolProbe> } = {
     'js-lockfile': () => probeExecTool(tool, at.cwd, at.pm, env),
     mise: viaLauncher,
@@ -779,20 +798,6 @@ function launchesToolchain(command: string, pins: readonly PinSourceName[]): boo
 }
 
 /**
- * A toolchain's own executable, probed by asking the run's launcher, which
- * picks the copy a run spawns: the CLI a Terraform version file names at the
- * release it names, rustup's `cargo` where a toolchain file pins it, the `go`
- * a `mise.toml` pins, or the one on `PATH`. `ok` names that spawn, with the
- * source it resolved through and the version that source read, and `missing`
- * carries the refusal a run would fail the check with, so a repo pinned to
- * OpenTofu reads as one, not as a missing `terraform`.
- */
-function probeToolchain(launch: Launch, toolArgs: readonly string[]): ToolProbe {
-  if ('refusal' in launch) return { status: 'missing', found: null, expected: null, hint: refusalHint(launch.refusal) };
-  return { status: 'ok', found: spawnShown(launch, toolArgs), expected: null, hint: null, ...launchPin(launch.pin) };
-}
-
-/**
  * Presence-only probe: does the adapter's tool resolve? Dispatch by adapter
  * shape, after the copy a `--pins` file pins, which runs ahead of every
  * source the repo declares. `launch` asks the run's launcher what it would
@@ -809,8 +814,9 @@ async function probeTool(adapter: Adapter, at: ProbeAt, env: DoctorEnv, launch: 
     if (!tool) return { status: 'unknown', found: null, expected: null, hint: null };
     return probeExecPin(tool, adapter.args.slice(2), at, env, launch);
   }
-  if (launchesToolchain(adapter.command, at.pins)) return probeToolchain(launch(), adapter.args);
-  const path = await env.which(adapter.command);
+  if (launchesToolchain(adapter.command, at.pins)) return probeLaunch(launch(), adapter.args, null);
+  // A command given as a path is one from where the check runs, as its spawn reads it.
+  const path = await env.which(adapter.command.includes('/') ? resolve(at.cwd, adapter.command) : adapter.command);
   return path
     ? { status: 'ok', found: path, expected: `${adapter.command} on PATH`, hint: null }
     : { status: 'missing', found: null, expected: `${adapter.command} on PATH`, hint: `Install \`${adapter.command}\`.` };
@@ -979,11 +985,6 @@ type SlotContext = {
   staticOnly: boolean;
 };
 
-/** The directory a check runs from: its target's root, else the repo root. */
-function checkDir(repo: string, r: ResolvedCheck): string {
-  return r.root === undefined ? repo : join(repo, r.root);
-}
-
 /**
  * Build a doctor row for one resolved check, classified by enablement, with
  * `staticSkip` the reason a `--static-only` run's sniffs skip it with, if
@@ -1024,7 +1025,7 @@ function rowBase(r: ResolvedCheck): ToolRowBase {
 
 /** Where a run launches a check from, and the chain and `--pins` tools its tool resolves through. */
 function launchAt(r: ResolvedCheck, ctx: Pick<SlotContext, 'repo' | 'chainOf' | 'overrides'>): Omit<ProbeAt, 'pm'> {
-  return { cwd: checkDir(ctx.repo, r), repo: ctx.repo, pins: ctx.chainOf(r), ...(ctx.overrides !== undefined ? { overrides: ctx.overrides } : {}) };
+  return { cwd: checkCwd(ctx.repo, r), repo: ctx.repo, pins: ctx.chainOf(r), ...(ctx.overrides !== undefined ? { overrides: ctx.overrides } : {}) };
 }
 
 /** The tool a check launches through `pnpm exec`, or `null` for a built-in, a slot with no adapter, or any other command. */
@@ -1145,7 +1146,7 @@ async function unclaimedMarkers(repo: string, config: CheckrideConfig | null, cl
   try {
     return await findUnclaimed(repo, { targets: claims, ignore: config?.unclaimed?.ignore ?? [], taken: checkKeys(config), out });
   } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+    return errorMessage(error);
   }
 }
 
@@ -1243,14 +1244,8 @@ function baselineFiles(cwd: string, env: DoctorEnv, suite: Suite, config: Checkr
  * baseline that way, and it is no target's file left behind.
  */
 function nestedRepoBaseline(cwd: string, env: DoctorEnv, suite: Suite, path: string): boolean {
-  const raw = env.readText(join(cwd, posix.dirname(path), suite.configFile));
-  if (raw === null) return false;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return isRecord(parsed) && parsed['lang'] === undefined;
-  } catch {
-    return false;
-  }
+  const parsed = parseRecord(env.readText(join(cwd, posix.dirname(path), suite.configFile)));
+  return parsed !== null && parsed['lang'] === undefined;
 }
 
 /**
@@ -1402,7 +1397,7 @@ function slotMark(c: DoctorCheck): string {
 function slotNote(c: DoctorCheck): string {
   if (c.skip !== undefined) return 'skipped';
   if (c.enablement === 'disabled') return 'disabled in config';
-  if (c.enablement === 'unavailable') return 'no tool detected';
+  if (c.enablement === 'unavailable') return (c.found ?? 'no tool detected').replace(/ for slot$/, '');
   if (c.status === 'ok') return c.found === 'built-in' ? 'built-in' : 'installed';
   if (c.status === 'missing') return 'not installed';
   return c.status;
@@ -1434,7 +1429,8 @@ function toolWidths(items: readonly DoctorCheck[]): ToolWidths {
     slot: widest((c) => c.slot ?? c.name, 10),
     adapter: widest((c) => c.adapter ?? '—', 18),
     enablement: widest((c) => c.enablement ?? '', 12),
-    note: widest(slotNote, 0),
+    // Nothing follows the reason an unavailable slot gives, so however long it is, it pushes no column right.
+    note: widest((c) => (c.enablement === 'unavailable' ? '' : slotNote(c)), 0),
     pin: widest(pinNote, 0),
   };
 }
@@ -1531,7 +1527,8 @@ function renderTable(report: DoctorReport, out: Out): void {
  */
 function checkHarness(cwd: string, pm: PackageManager, env: DoctorEnv): DoctorCheck | null {
   const entry = resolveEntry(cwd, pm, env.readText);
-  if (entry.kind === 'script') return null;
+  // One that doesn't parse is the install row's to report.
+  if (entry.kind === 'script' || brokenPackage(cwd, env)) return null;
   const base = { name: 'harness', category: 'env' as const, required: false, expected: 'checkride pinned in mise.toml' };
   if (entry.kind === 'mise') return { ...base, status: 'ok', found: entryText(entry), hint: null };
   return {
@@ -1551,9 +1548,7 @@ function checkHarness(cwd: string, pm: PackageManager, env: DoctorEnv): DoctorCh
  */
 async function environmentRows(cwd: string, pm: PackageManager, env: DoctorEnv, pinEnv: PinEnv | undefined, staticOnly: boolean): Promise<DoctorCheck[]> {
   const engines = env.readEngines(cwd);
-  const nodeMin = parseSemver(engines.node) ?? { major: 22, minor: 18, patch: 0, raw: '22.18.0' };
-  const pnpmMin = parseSemver(engines.pnpm) ?? { major: 9, minor: 0, patch: 0, raw: '9.0.0' };
-  const node = await checkNode(nodeMin, env);
+  const node = await checkNode(rangeOr(engines.node, NODE_RANGE), env);
   // The `node` row has just asked the `node` on `PATH` for its version, so where the repo's Node is that
   // one, the pin row's hint names the same answer and nothing is asked twice.
   const nodePin = checkNodePin(cwd, engines, pinEnv ?? { ...realPinEnv, running: () => runtime().repoNode(() => node.version) });
@@ -1561,8 +1556,8 @@ async function environmentRows(cwd: string, pm: PackageManager, env: DoctorEnv, 
   return [
     node.row,
     ...(nodePin === null ? [] : [nodePin]),
-    await checkPackageManager(cwd, pm, pnpmMin, env),
-    await checkPresent('git', 'git', env),
+    await checkPackageManager(cwd, pm, rangeOr(engines.pnpm, PNPM_RANGE), env),
+    await checkPresent('git', env),
     ...(harness === null ? [] : [harness]),
     staticOnly ? staticInstall(checkInstall(cwd, pm, env)) : checkInstall(cwd, pm, env),
   ];
@@ -1653,7 +1648,7 @@ function channelFields(): Pick<DoctorReport, 'channel' | 'embeddedNode'> {
 export async function runDoctor(options: DoctorOptions): Promise<DoctorResult> {
   const common = resolveCommonOptions(options);
   const { cwd, config, suite, stdout } = common;
-  const env = options.env ?? realEnv;
+  const env = options.env ?? realEnv(cwd);
   const pm = env.packageManager(cwd);
 
   // Resolved once: the directory the workspace row probes is the one the mode's marker listing leaves out.

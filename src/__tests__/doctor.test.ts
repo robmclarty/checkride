@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { Adapter } from '../adapters.js';
 import { ADAPTERS, SLOTS } from '../adapters.js';
@@ -63,7 +63,7 @@ function pnpEnv(over: Partial<DoctorEnv> = {}): DoctorEnv {
 function doctorWith(pin: PinEnv, engines: { node?: string } = { node: '>=22 <23' }) {
   return runDoctor({
     cwd: '/repo', slots: oneSlot, adapters: oneAdapter, config: null,
-    env: fakeEnv({ readEngines: () => engines }), pinEnv: pin, stdout: sink(), json: true,
+    env: fakeEnv({ readEngines: () => engines, version: () => Promise.resolve('22.19.0') }), pinEnv: pin, stdout: sink(), json: true,
   });
 }
 
@@ -99,11 +99,12 @@ describe('runDoctor (injected env)', () => {
     for (const pm of ['npm', 'yarn', 'bun'] as const) {
       const result = await runDoctor({
         cwd: '/repo', slots: oneSlot, adapters: oneAdapter, config: null,
-        // A node_modules layout with the bin absent — not PnP, which resolves
-        // through the package manager instead and is covered separately below.
+        // A node_modules layout with the bin absent — not one that never has
+        // a bin, which resolves through the package manager instead and is
+        // covered separately below.
         env: fakeEnv({
           packageManager: () => pm,
-          exists: (p: string) => !p.includes('.bin') && !p.includes('.pnp.'),
+          exists: (p: string) => !['.bin', '.pnp.', '.store'].some((name) => p.includes(name)),
         }),
         stdout: sink(), json: true,
       });
@@ -140,6 +141,19 @@ describe('runDoctor (injected env)', () => {
       const tool = result.report.checks.find((c) => c.category === 'tool');
       expect(tool?.status).toBe('ok');
       expect(tool?.found).toBe('/cache/oxlint.zip/bin/oxlint');
+      expect(result.ok).toBe(true);
+    });
+
+    test('so is one under Yarn’s pnpm linker, whose node_modules has no .bin', async () => {
+      const result = await runDoctor({
+        cwd: '/repo', slots: oneSlot, adapters: oneAdapter, config: null,
+        env: pnpEnv({
+          exists: (p: string) => ['package.json', 'yarn.lock', '.check'].some((name) => p.endsWith(name)) || ['/repo/node_modules', '/repo/node_modules/.store'].includes(p),
+          binPath: () => Promise.resolve('/repo/node_modules/oxlint/bin/oxlint'),
+        }),
+        stdout: sink(), json: true,
+      });
+      expect(result.report.checks.find((c) => c.category === 'tool')).toMatchObject({ status: 'ok', found: '/repo/node_modules/oxlint/bin/oxlint' });
       expect(result.ok).toBe(true);
     });
 
@@ -550,6 +564,46 @@ describe('runDoctor (real env, gutted project)', () => {
     expect(result.exitCode).toBe(1);
     const missingTool = result.report.checks.find((c) => c.category === 'tool' && c.status === 'missing');
     expect(missingTool).toBeDefined();
+    // It asks whether a run could write .check/, and leaves nothing behind for asking.
+    expect(result.report.checks.find((c) => c.name === '.check')).toMatchObject({ status: 'ok', found: 'writable' });
+    expect((await readdir(dir)).toSorted()).toEqual(['.oxlintrc.json', 'tsconfig.json']);
+  }, 30_000);
+
+  test('says a .check that is a file can’t be written', async () => {
+    await writeFile(join(dir, '.check'), '');
+    const { report } = await runDoctor({ cwd: dir, stdout: sink(), json: true });
+    expect(report.checks.find((c) => c.name === '.check')).toMatchObject({ status: 'missing', found: 'not writable' });
+  }, 30_000);
+
+  test('finds each tool on a PATH with no `which` program, and holds node to checkride’s floor where engines.node is no string', async () => {
+    const bin = join(dir, 'bin');
+    await mkdir(bin);
+    await symlink(process.execPath, join(bin, 'node'));
+    vi.stubEnv('PATH', bin);
+    try {
+      await writeFile(join(dir, 'package.json'), '\uFEFF{ "engines": { "node": 99, "pnpm": ["9"] }, "packageManager": "npm@11.0.0" }');
+      const { report } = await runDoctor({ cwd: dir, stdout: sink(), json: true });
+      expect(report.checks.find((c) => c.name === 'node')).toMatchObject({ status: 'ok', expected: '>=22.18.0', found: process.versions.node });
+      expect(report.checks.find((c) => c.name === 'git')).toMatchObject({ status: 'missing' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 30_000);
+
+  test('asks each tool its version from the directory it checks, where a pin decides which copy answers', async () => {
+    const bin = join(dir, 'bin');
+    await mkdir(bin);
+    // Stands in for pnpm under a `packageManager` pin, or a mise shim: it answers with what the directory it runs in says.
+    await writeFile(join(bin, 'pnpm'), '#!/bin/sh\nread -r version < pinned.txt && echo "$version"\n', { mode: 0o755 });
+    vi.stubEnv('PATH', bin);
+    try {
+      await writeFile(join(dir, 'package.json'), '{ "packageManager": "pnpm@10.4.1" }');
+      await writeFile(join(dir, 'pinned.txt'), '10.4.1\n');
+      const { report } = await runDoctor({ cwd: dir, stdout: sink(), json: true });
+      expect(report.checks.find((c) => c.name === 'pnpm')).toMatchObject({ status: 'ok', found: '10.4.1' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   }, 30_000);
 });
 
@@ -654,7 +708,7 @@ describe('baseline workspace row', () => {
    * remedy instead of turning red itself.
    */
   test('an unparseable baseline warns and points at recover without failing doctor', async () => {
-    const env = fakeEnv({ readText: () => '<<<<<<< HEAD\n{ mangled' });
+    const env = fakeEnv({ readText: (path) => (path.endsWith('checkride.baseline.json') ? '<<<<<<< HEAD\n{ mangled' : null) });
     const result = await runDoctor({ ...baseOpts, env, stdout: sink() });
     const row = result.report.checks.find((c) => c.name === 'baseline');
     expect(row?.status).toBe('outdated');
@@ -1155,14 +1209,14 @@ async function installRow(pm: PackageManager, over: Partial<DoctorEnv>) {
 describe('the install row on a node_modules no install finished in', () => {
   test.each(Object.entries(MARKERS))('%s: missing without %s, ok with it', async (pm, marker) => {
     const empty = await installRow(pm as PackageManager, { exists: withOnly(null) });
-    expect(empty.row).toMatchObject({ status: 'missing', required: true, found: 'node_modules, no finished install', expected: `node_modules/${marker}${pm === 'yarn' ? ' or node_modules/.yarn-state.yml' : ''}` });
+    expect(empty.row).toMatchObject({ status: 'missing', required: true, found: 'node_modules, no finished install', expected: `node_modules/${marker}${pm === 'yarn' ? ' or node_modules/.yarn-state.yml or node_modules/.store' : ''}` });
     expect(empty.row?.hint).toBe(`Run \`${pm} install\` from the repo root: node_modules/ is there, but no ${pm} install finished in it.`);
     expect(empty.ok).toBe(false);
     expect((await installRow(pm as PackageManager, { exists: withOnly(marker) })).row).toMatchObject({ status: 'ok', found: 'node_modules + lockfile' });
   });
 
-  test('yarn: Berry’s node-modules linker writes .yarn-state.yml instead', async () => {
-    expect((await installRow('yarn', { exists: withOnly('.yarn-state.yml') })).row).toMatchObject({ status: 'ok' });
+  test.each([['node-modules', '.yarn-state.yml'], ['pnpm', '.store']])('yarn: Berry’s %s linker writes %s instead', async (_, marker) => {
+    expect((await installRow('yarn', { exists: withOnly(marker) })).row).toMatchObject({ status: 'ok' });
   });
 
   test('bun writes no marker, so it needs a package in node_modules/', async () => {
@@ -1173,6 +1227,119 @@ describe('the install row on a node_modules no install finished in', () => {
     // A listing that can't be read can't tell, so it passes, as it always did.
     expect((await installRow('bun', { exists: withOnly(null), listDir: () => null })).row).toMatchObject({ status: 'ok' });
   });
+});
+
+/** An env whose disk holds `paths` and nothing else. */
+const onlyThese = (...paths: string[]): Partial<DoctorEnv> => ({ exists: (p: string) => paths.includes(p) });
+
+/** The row called `name` in a report on `cwd`, a repo with one check, in the fake env `over` adjusts. */
+async function namedRow(name: string, over: Partial<DoctorEnv>, cwd = '/repo'): Promise<DoctorCheck | undefined> {
+  const { report } = await runDoctor({ cwd, slots: oneSlot, adapters: oneAdapter, config: null, env: fakeEnv(over), stdout: sink(), json: true });
+  return report.checks.find((c) => c.name === name);
+}
+
+describe('the install row in a workspace package', () => {
+  const INSTALLED = ['/repo/pnpm-lock.yaml', '/repo/node_modules', '/repo/node_modules/.modules.yaml'];
+
+  test('reads the install at the workspace root, where the lockfile is', async () => {
+    const row = await namedRow('install', onlyThese('/repo/packages/a/package.json', '/repo/.git', ...INSTALLED), '/repo/packages/a');
+    expect(row).toMatchObject({ status: 'ok', found: 'node_modules + lockfile' });
+  });
+
+  test('looks no higher than the repo', async () => {
+    const row = await namedRow('install', onlyThese('/repo/nested/package.json', '/repo/nested/.git', ...INSTALLED), '/repo/nested');
+    expect(row).toMatchObject({ status: 'missing', expected: 'pnpm-lock.yaml present' });
+  });
+
+  test('takes npm’s shrinkwrap file for a lockfile', async () => {
+    const npm = { packageManager: (): PackageManager => 'npm' };
+    const installed = onlyThese('/repo/package.json', '/repo/npm-shrinkwrap.json', '/repo/node_modules', '/repo/node_modules/.package-lock.json');
+    expect(await namedRow('install', { ...npm, ...installed })).toMatchObject({ status: 'ok' });
+    expect(await namedRow('install', { ...npm, ...onlyThese('/repo/package.json') })).toMatchObject({ status: 'missing', expected: 'package-lock.json or npm-shrinkwrap.json present' });
+  });
+});
+
+describe('a package.json that doesn’t parse', () => {
+  test('fails the install row and says what to fix, with no word on the harness', async () => {
+    const env = fakeEnv({ packageManager: () => 'npm', readText: (path) => (path.endsWith('package.json') ? '{ "name": "a", }' : null) });
+    const { report, exitCode } = await runDoctor({ cwd: '/repo', slots: oneSlot, adapters: oneAdapter, config: null, env, stdout: sink(), json: true });
+    expect(report.checks.find((c) => c.name === 'install')).toMatchObject({
+      status: 'missing', required: true, found: "a package.json that doesn't parse",
+      hint: 'Fix package.json: npm neither installs nor runs a script until it parses.',
+    });
+    expect(report.checks.find((c) => c.name === 'harness')).toBeUndefined();
+    expect(exitCode).toBe(1);
+  });
+
+  test('reads one that opens with a byte order mark, as npm does', async () => {
+    expect(await installRow('npm', { readText: () => '\uFEFF{ "scripts": { "check": "checkride" } }' })).toMatchObject({ row: { status: 'ok' } });
+  });
+});
+
+/** Doctor's `node` row on Node `version`, in a repo whose `engines.node` is `node`. */
+const nodeAt = (version: string, node?: string): Promise<DoctorCheck | undefined> =>
+  namedRow('node', { version: () => Promise.resolve(version), readEngines: () => (node === undefined ? {} : { node }) });
+
+describe('the versions a repo’s engines hold node and pnpm to', () => {
+  test.each([
+    ['>=27', '26.13.0', 'outdated'],
+    ['^24', '26.13.0', 'outdated'],
+    ['^24', '24.13.0', 'ok'],
+    ['24.x', '22.19.0', 'outdated'],
+    ['24.x', '24.0.0', 'ok'],
+    ['>=22 <28.0.0', '26.13.0', 'ok'],
+    ['>=22 <28.0.0', '28.0.0', 'outdated'],
+    ['20 || >=22', '21.7.3', 'outdated'],
+    ['20 || >=22', '20.19.0', 'ok'],
+  ])('engines.node %s and Node %s: %s', async (range, version, status) => {
+    expect(await nodeAt(version, range)).toMatchObject({ status, found: version, expected: range });
+  });
+
+  test.each([undefined, '*', '22+', '>=22.18.0 | <20'])('checkride’s own floor where engines.node is %s', async (range) => {
+    expect(await nodeAt('22.17.0', range)).toMatchObject({ status: 'outdated', expected: '>=22.18.0' });
+    expect(await nodeAt('22.18.0', range)).toMatchObject({ status: 'ok', expected: '>=22.18.0' });
+  });
+
+  test('the hint installs a version in the range, and one checkride runs on', async () => {
+    expect((await nodeAt('26.13.0', '>=27'))?.hint).toBe('Install Node >=27: https://nodejs.org/ or `nvm install 27 && nvm use 27`');
+    expect((await nodeAt('18.20.0', '>=20'))?.hint).toContain('nvm install 22');
+    expect((await nodeAt('26.13.0', '>=18 <21'))?.hint).toBe('Widen `engines.node`: checkride needs Node >=22.18.0, and >=18 <21 admits none of those.');
+    const pnpm = await namedRow('pnpm', { version: () => Promise.resolve('9.1.0'), readEngines: () => ({ pnpm: '^10' }) });
+    expect(pnpm).toMatchObject({ status: 'outdated', expected: '^10', hint: 'Install pnpm ^10: `npm install -g "pnpm@^10"`' });
+  });
+});
+
+/** The checks table, for a repo with `slots` filled as `over` says. */
+async function tableOf(over: Partial<Parameters<typeof runDoctor>[0]>): Promise<string> {
+  const std = sink();
+  await runDoctor({ cwd: '/repo', slots: oneSlot, adapters: oneAdapter, config: null, env: fakeEnv(), stdout: std, ...over });
+  return std.text();
+}
+
+describe('the table gives each slot that’s off its own reason', () => {
+  test('nothing detected', async () => {
+    const adapters = [{ ...toolAdapter('oxlint', 'lint'), detect: ['.oxlintrc.json'] }];
+    expect(await tableOf({ adapters })).toMatch(/· lint +— +unavailable +no tool detected\n/);
+  });
+
+  test('a config naming an adapter checkride doesn’t have', async () => {
+    expect(await tableOf({ config: { checks: { lint: 'oxlnt' } } })).toMatch(/· lint +— +unavailable +configured adapter 'oxlnt' is not in the registry/);
+  });
+
+  test('a tool this package manager can’t run', async () => {
+    const audit: Adapter = { name: 'pnpm-audit', slot: 'security', description: 'audit', detect: [], command: 'pnpm', args: ['audit', '--json'], outputFile: 'security.json', devDeps: {} };
+    const table = await tableOf({ slots: [{ name: 'security', optIn: true }], adapters: [audit], env: fakeEnv({ packageManager: () => 'npm' }) });
+    expect(table).toMatch(/· security +pnpm-audit +unavailable +unavailable under npm\n/);
+  });
+});
+
+test('a target’s custom command given as a path is looked for where the check runs', async () => {
+  const asked: string[] = [];
+  const which = (cmd: string): Promise<string | null> => { asked.push(cmd); return Promise.resolve(cmd === '/repo/api/tools/y.sh' ? cmd : null); };
+  const config: CheckrideConfig = { targets: { api: { lang: 'ts', root: 'api', checks: { mine: { command: './tools/y.sh' } } } } };
+  const { report } = await runDoctor({ cwd: '/repo', slots: [], adapters: [], config, env: fakeEnv({ which }), stdout: sink(), json: true });
+  expect(report.checks.find((c) => c.slot === 'api:mine')).toMatchObject({ status: 'ok', found: '/repo/api/tools/y.sh' });
+  expect(asked).not.toContain('./tools/y.sh');
 });
 
 /** A tooling-only workspace root leaves its packages' configs to no check (#12): a warning, never a failure. */
