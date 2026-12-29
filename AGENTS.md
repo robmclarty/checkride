@@ -122,7 +122,8 @@ test/
   e2e/              the slow suite (`pnpm test:e2e`)
   fixtures/         test data
 rules/              ast-grep structural rules (dogfooded here)
-build/              sea/build.mjs: `pnpm build:sea`, the standalone binary for the host platform
+build/              sea/build.mjs: `pnpm build:sea`, the standalone binary for the host platform;
+                    security/: the scripts of `pnpm check --suite security`, the weekly advisory checks
 ```
 
 Same principle either way: a single file is a module; a module only becomes a

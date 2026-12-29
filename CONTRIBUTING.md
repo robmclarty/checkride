@@ -46,6 +46,9 @@ pnpm test:conformance  # asks an executable for what docs/contract.md promises
 pnpm mutation          # Stryker mutation testing (incremental) — opt-in, not in `pnpm check`
 ```
 
+One more suite answers to the day rather than the code, so it runs weekly:
+`pnpm check --suite security`, [below](#the-security-suite).
+
 Mutation is deliberately not in the default gate: a cold run has no warm
 `stryker.incremental.json` (it is gitignored), so a full pass would time out
 `pnpm check` in CI. Run it locally, or refresh the score with `pnpm mutation`.
@@ -55,8 +58,9 @@ Mutation is deliberately not in the default gate: a cold run has no warm
 Each language pack's e2e cases run that pack's real tools, pinned in the root
 [`mise.toml`](./mise.toml): Go, Rust, Python and uv, shellcheck, shfmt,
 golangci-lint, typos, rumdl, vale, ast-grep, OpenTofu, tflint, trivy and
-Odin. It pins Node too, as the development Node rather than a toolchain under
-test: the release [`build/sea/.node-version`](./build/sea/.node-version)
+Odin. It pins zizmor for [the security suite](#the-security-suite), and Node as
+the development Node rather than a toolchain under test: the release
+[`build/sea/.node-version`](./build/sea/.node-version)
 names, which a test holds it equal to. The range checkride supports is
 `engines.node`, which CI proves across its matrix, so CI's mise step skips
 the Node pin and each job keeps the Node its matrix chose. Fetch the pins
@@ -118,6 +122,25 @@ and `test/e2e/conformance-canary.e2e.test.ts` proves that the suite catches each
 of them. A case never measures time: one that needs two things to overlap makes
 each wait for the other's file, so a busy machine makes the suite slow and never
 red.
+
+### The security suite
+
+`pnpm check --suite security` asks what has been found in the things this repo
+uses: its npm packages, the tools `mise.toml` pins and the Actions its workflows
+run. It also reads how those workflows are written.
+[`checkride.security.config.json`](./checkride.security.config.json) holds the
+four checks, and [`security.yml`](./.github/workflows/security.yml) runs them
+every Monday, and on a pull request that touches a workflow, `mise.toml` or the
+suite. It needs mise and the network, and no token.
+
+When a check goes red, move the pin its line names. When there's no release to
+move to yet, say so where that check looks, with the reason beside it:
+
+- `security`: the advisory's id under `auditConfig.ignoreGhsas` in
+  `pnpm-workspace.yaml`.
+- `tools`: the advisory's id among the check's arguments. The check fails again
+  once it no longer applies, so the list can't go stale.
+- `workflows`: a `# zizmor: ignore[<rule>]` comment on the line.
 
 ### The standalone binary
 

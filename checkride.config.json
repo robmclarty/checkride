@@ -36,7 +36,7 @@
     "security": {
       "use": "pnpm-audit",
       "optIn": true,
-      "note": "Opt-in for now: pnpm audit answers to the day's advisory feed, not to the code, so a new advisory turned every run red whatever the change. Run it explicitly with `pnpm check --include security` (or `--all`).",
+      "note": "Opt-in: pnpm audit answers to the day's advisory feed, not to the code, so a new advisory turned every run red whatever the change. `pnpm check --include security` runs it here, and `pnpm check --suite security` beside the audits of the tools and Actions this repo uses.",
       "order": 3
     },
     "typecheck-tests": {
@@ -70,9 +70,9 @@
       "note": "The bundled plugin's skills: each named for its directory, with a description a harness can load."
     },
     {
-      "files": ["checkride.config.json", "examples/*/checkride.config.json", "examples/shared-preset/preset/{preset,strict}.json", "test/fixtures/invariance/examples/*/checkride.config.json"],
+      "files": ["checkride.config.json", "checkride.security.config.json", "examples/*/checkride.config.json", "examples/shared-preset/preset/{preset,strict}.json", "test/fixtures/invariance/examples/*/checkride.config.json"],
       "schema": "checkride:checkride-config",
-      "note": "Every config in the tree that is meant to load: this one, each example's, and the frozen invariance subject's. A config that is deliberately invalid lives in a test as a literal, never as a file these globs reach."
+      "note": "Every config in the tree that is meant to load: this one, the security suite's, each example's, and the frozen invariance subject's. A config that is deliberately invalid lives in a test as a literal, never as a file these globs reach."
     },
     {
       "files": ["examples/local-targets/{web,services/api}/checkride.config.json"],

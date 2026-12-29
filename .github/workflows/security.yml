@@ -1,0 +1,62 @@
+name: Security
+
+# Asks what has been found in the things this repo uses: its npm packages, the
+# tools mise.toml pins and the Actions its workflows run, and reads how those
+# workflows are written. `pnpm check --suite security` is all of it, and
+# checkride.security.config.json says what each check asks.
+#
+# Weekly, and not part of CI: an advisory answers to the day and not to the
+# change, so it would turn unrelated work red. A pull request that touches the
+# suite, a workflow or a pinned tool runs it too, since there the change is
+# what's being asked about.
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/**
+      - build/security/**
+      - checkride.security.config.json
+      - mise.toml
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+        with:
+          version: 11.17.0
+
+      - name: Install Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # mise alone. It audits the pins without installing them, and installs the
+      # one tool the suite runs, zizmor, when the suite runs it.
+      - name: Install mise
+        uses: jdx/mise-action@08ae2a091c038e1e05ec6f5115dc5c69d5a2a6b8 # v5.1.2
+        with:
+          install: false
+
+      # GITHUB_TOKEN: GitHub's API takes 60 requests an hour from an address
+      # that names no one, and a hosted runner shares its address. The job's own
+      # token lifts that, and `permissions` above keeps it read-only.
+      - name: pnpm check --suite security
+        run: pnpm check --suite security
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

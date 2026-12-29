@@ -157,7 +157,7 @@ jobs:
 
       # Trusted Publishing needs npm >= 11.5.1; pin the major to be sure.
       - name: Update npm
-        run: npm install -g npm@11 --ignore-scripts
+        run: npm install -g npm@11 --ignore-scripts # zizmor: ignore[adhoc-packages] no lockfile holds npm itself
 
       - name: Download tarball
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

@@ -3,13 +3,13 @@
  *
  * CI installs what `mise.toml` pins and then requires every pack's tools, so
  * the two lists must agree: a tool the gate probes but nobody pins fails CI,
- * and a pin no gate probes is a toolchain no case proves. Node is the one pin
- * that isn't a toolchain: it is the development Node, held to the release the
- * standalone binary embeds, and CI's mise step skips it, since each job's
- * matrix chose its Node. The gate's
- * three outcomes are pinned here with a fake probe, since which tools this
- * machine has decides nothing. The default probe's cases spawn only Node and
- * a binary nobody has, for the same reason.
+ * and a pin no gate probes is a toolchain no case proves. Two pins aren't
+ * toolchains. Node is the development Node, held to the release the standalone
+ * binary embeds, and CI's mise step skips it, since each job's matrix chose its
+ * Node. zizmor is what the `security` suite reads the workflows with. The
+ * gate's three outcomes are pinned here with a fake probe, since which tools
+ * this machine has decides nothing. The default probe's cases spawn only Node
+ * and a binary nobody has, for the same reason.
  */
 
 import { readFileSync } from 'node:fs';
@@ -40,8 +40,8 @@ const every = () => true;
 const none = () => false;
 
 describe('the dev mise.toml', () => {
-  test('pins exactly the tools the e2e toolchain gate probes, and the development Node', () => {
-    const gated = new Set([...Object.values(TOOLCHAINS).flat().map((tool) => tool.mise), 'node']);
+  test('pins exactly the tools the e2e toolchain gate probes, the development Node, and the one the security suite runs', () => {
+    const gated = new Set([...Object.values(TOOLCHAINS).flat().map((tool) => tool.mise), 'node', 'zizmor']);
     expect([...misePins().keys()].toSorted()).toEqual([...gated].toSorted());
   });
 

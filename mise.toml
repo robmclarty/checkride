@@ -9,7 +9,8 @@
 # test holds the two equal. The range checkride supports is engines.node, and
 # CI proves it across a matrix of Nodes, so its mise step leaves this pin out
 # (MISE_DISABLE_TOOLS in ci.yml and publish.yaml). vale and ast-grep match the
-# npm copies package.json pins, so both chains run the same version.
+# npm copies package.json pins, so both chains run the same version. zizmor is
+# no toolchain either: the `security` suite reads the workflows with it.
 [tools]
 node = "26.15.1"
 go = "1.27.5"
@@ -29,3 +30,4 @@ opentofu = "1.13.13"
 tflint = "0.64.0"
 trivy = "0.76.0"
 odin = "dev-2026-11a"
+zizmor = "1.33.1"
