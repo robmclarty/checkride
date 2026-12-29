@@ -20,7 +20,7 @@ the targets in `checkride.config.json` say what to check:
 
 ## Run it
 
-You need `tofu` (OpenTofu 1.13.1, the release `.opentofu-version` names) and
+You need `tofu` (OpenTofu 1.13.13, the release `.opentofu-version` names) and
 `tflint` on your `PATH`; `mise install` at the repo root installs the versions
 this repo pins. Build checkride once from the repo root, since the example
 runs the working tree rather than a published release:
@@ -71,7 +71,7 @@ state backend.
 
 ## 2. One version file pins the CLI for every target
 
-`.opentofu-version` at the repo root names OpenTofu 1.13.1. Every target
+`.opentofu-version` at the repo root names OpenTofu 1.13.13. Every target
 finds it by walking up from its own root, so each `terraform` check runs
 `tofu`, and checkride asks the `tofu` on `PATH` for its version before the
 check runs. A different release fails the check, naming both, rather than

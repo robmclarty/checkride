@@ -8,7 +8,7 @@
     "check": "checkride"
   },
   "devDependencies": {
-    "@vvago/vale": "3.17.0",
+    "@vvago/vale": "3.25.1",
     "checkride": "link:../.."
   }
 }
