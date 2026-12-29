@@ -2,7 +2,7 @@
 name: check
 description: Triage a red checkride gate and name one root cause. Use whenever `pnpm check` (or `npm/yarn/bun run check`) fails, a checkride gate is red, CI is failing on the gate, or you need to know what to fix first. Runs the gate itself, reads a bounded report instead of megabytes of `.check/` artifacts, and covers the contract corners a plain summary read gets wrong — exit 2 vs exit 1, vacuous green, narrow green, baselined findings, skipped slots, spawn failures and stale artifacts.
 argument-hint: "[repo-path]"
-allowed-tools: Read, Grep, Glob, Bash(node *), Bash(pnpm *), Bash(npm run *), Bash(yarn *), Bash(bun run *), Bash(npx checkride*), Bash(mise exec -- checkride*), Bash(checkride *), Bash(wc *)
+allowed-tools: Read, Grep, Glob, Bash(node *), Bash(pnpm *), Bash(npm run *), Bash(yarn *), Bash(bun run *), Bash(bunx checkride*), Bash(npx checkride*), Bash(mise exec -- checkride*), Bash(checkride *), Bash(wc *)
 ---
 
 # checkride: triage a red gate
@@ -16,7 +16,7 @@ It replaces reading `.check/summary.json` by hand. That habit is wrong in two
 directions at once: it is unbounded (`mutation.json` runs past 12 MB in
 checkride's own repo, `test.json` to nearly 3 MB, and opening one spends the context
 you need for the fix), and it is credulous (every run overwrites `summary.json`,
-so an `ok: true` on disk may describe three of twenty-one slots from fourteen
+so an `ok: true` on disk may describe three of twenty-two slots from fourteen
 minutes ago).
 
 ## 1. Run the reader
@@ -40,9 +40,10 @@ What it does, in order: runs the repo's **own** `check` script (that script is
 the definition of done and may carry deliberate `--only` / `--skip` / `--changed`
 that a direct `checkride` invocation would bypass), or in a repo with no
 `package.json` the checkride its entry command names, branches on the promised
-0/1/2 exit split, then reads what the run wrote. On exit 2 it also folds in
-`checkride doctor --json`, so the broken-harness branch arrives with its
-diagnosis attached.
+0/1/2 exit split, then reads what the run wrote. When the harness is what broke
+(exit 2, an exit outside the split, or a script that never started) it also
+folds in `checkride doctor --json`, so that branch arrives with its diagnosis
+attached.
 
 Every artifact is measured, never opened. A green 17-slot run renders in about
 2 KB. It exits 0 whenever it produced a report — the gate's verdict is in the
@@ -67,7 +68,8 @@ to be confidently wrong about a checkride run are visible only here.
 
 - **`script`** — the repo's literal `check` script. If it contains `--only`,
   `--skip` or `--changed`, this gate narrows the run on purpose and a green is
-  green *for those slots only*. The report says so under `coverage`.
+  green *for those slots only*. The report says so under `coverage`, and goes by
+  the summary's own `run`, so it also catches a flag a nested script passes.
 - **`summary`** — provenance. `written by this run` is the good case. **`left by
   an EARLIER run`** means the table below describes something else entirely and
   every row in it is suspect. `schema_version` anything but 1 means **stop**: the
@@ -90,10 +92,13 @@ fraction of it.
 | --- | --- | --- |
 | **harness broken** | exit 2 — checkride reserves it for "the harness broke or was misused" | Read the `doctor` section and the `gate output` tail. **No check result from this run is evidence of anything.** Report *what doctor found* — the named requirement, what was found, what was expected — never just "the harness is broken". |
 | **off-contract exit** | not 0, 1 or 2 (a 127, a signal death, a wrapper that died before checkride ran) | Same posture as exit 2. Read the `gate output` tail: something in the `check` script failed around checkride, not inside it. |
+| **the gate could not start** | exit 1, but the package manager refused to run the script at all | Nothing ran, so nothing in `.check/` is about this run, and no edit clears it. Report the cause the verdict names and what the `doctor` section found. |
+| **stopped by this reader** | still running after 20 minutes, the reader's own limit | Says nothing about the code. Run the `check` script yourself, without a limit, and triage what it leaves. |
 | **red** | exit 1 — at least one check failed | Go to step 4. This is the normal path. |
 | **red, but no slot explains it** | exit 1 with an empty `failing slots` section | The failure happened *outside* checkride. Read the `gate output` tail, which the report includes on this branch. See below — do not triage the table. |
 | **red, and the summary cannot be read** | exit 1, and `.check/summary.json` exists but this reader cannot parse it | There is **no table at all**, and its absence is not evidence. Read the `gate output` tail and the `.check/ contents` listing; report *only* what those show. See below. |
 | **green, with no index** | exit 0, same unparseable summary | The repo's own gate passed — report that, and nothing more. Attaching a slot count or a "clean" claim to it is inventing coverage. |
+| **green, but N of M executed check(s) failed** | exit 0 over a summary with failures | The `check` script loses checkride's exit code (a pipe into `tee`, a `\|\| true`), so the gate can't go red. Treat it as red: go to step 4, and name the script as a finding of its own. |
 | **vacuous green** | exit 0 with `checks_run: 0` | A failure wearing a pass: nothing was verified. Find out why no check was selected (a typo'd `--only`, an empty config) before believing anything. Treat it as red. |
 | **green, but narrow** | exit 0 over a subset | Say which slots were covered and which were not. Do not report the work as done on this evidence. |
 | **green** | exit 0, full coverage | Still check the caveats for `baselined` and `skipped` before saying clean — see step 7. |
@@ -101,15 +106,18 @@ fraction of it.
 
 ### Red with an empty `failing slots` section
 
-The verdict reads **`red, but no slot explains it`**: the gate exited 1 but
-checkride never ran, so nothing in the table came from this run. `check` scripts
-are compound — `tsc --build && node dist/cli.js` is the standard shape
-`checkride init` writes — and when the command *before* checkride dies, the `&&`
-short-circuits and no summary is written.
+The verdict reads **`red, but no slot explains it`**: the gate exited 1 and
+the failure is outside checkride. `check` scripts are compound, and the verdict
+says which side of checkride it was on:
 
-The `summary` header line is the second tell: **`left by an EARLIER run`**. The
-table below it describes something else entirely, and the coverage numbers belong
-to that other run too.
+- **Before.** `tsc --build && node dist/cli.js` is the standard shape `checkride
+  init` writes, and when the command *before* checkride dies, the `&&`
+  short-circuits and no summary is written. The `summary` header line is the
+  second tell: **`left by an EARLIER run`**, or absent. A table below it describes
+  something else entirely.
+- **After.** `checkride && node contract-test.js` writes a summary with no
+  failure in it, and then a later command dies. The table is this run's, and none
+  of it is what failed.
 
 **The evidence is already in the report.** On this branch it renders a `gate
 output` section — a capped tail of both captured streams — because that is the
@@ -185,9 +193,9 @@ others are downstream.
 ## 5. If everything failing is auto-fixable, say so before proposing edits
 
 `checkride fix` runs every active adapter's fix command. The slots it can fix
-are `format` (prettier, biome), `lint` (oxlint, biome, eslint), `docs`
-(markdownlint) and `dead` (fallow, knip). Nothing else — `types`, `test`,
-`spell`, `links`, `struct` and the packaging slots have no fix command.
+are `format`, `lint`, `docs` and `dead`, and `spell` where typos fills it
+(cspell has no fix). Nothing else — `types`, `test`, `links`, `struct` and the
+packaging slots have no fix command.
 
 - **Every failing slot is in that set** → propose `pnpm exec checkride fix`
   followed by a re-run, before writing a single hand edit. Hand-editing what a

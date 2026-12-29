@@ -140,9 +140,11 @@ It covers the contract corners a plain summary read gets wrong:
 | --- | --- |
 | exit 2 vs exit 1 | exit 2 is "the harness broke", so no check result is evidence; it folds in `checkride doctor --json` so the branch arrives with its diagnosis attached |
 | an off-contract exit | not 0, 1 or 2 means something died around checkride — it renders the gate's own output tail |
-| red with no failing slot | a compound `check` script (`tsc --build && node dist/cli.js`) that short-circuits writes no summary, so the table on disk is an earlier run's; the report says so and renders the captured streams, the only evidence there is |
+| red with no failing slot | a compound `check` script (`tsc --build && node dist/cli.js`) that short-circuits writes no summary, so the table on disk is an earlier run's; one that fails after checkride leaves a summary with no failure in it. The report says which, and renders the captured streams, the only evidence there is |
+| a gate that could not start | a package manager that refused to run the script exits 1 as a red does, and nothing ran; the verdict names the cause and folds in doctor |
+| exit 0 over a failure | a `check` script that loses checkride's exit code (a pipe into `tee`, a `\|\| true`) can't go red; the verdict says so and lists the failing slots |
 | vacuous green | `ok: true` with `checks_run: 0` verified nothing |
-| narrow green | `ok: true` over a subset — the header states covered slots and the run's age before any finding |
+| narrow green | a run the summary's `run` calls partial — the header states covered slots and the run's age before any finding |
 | `baselined: N` | that many findings are grandfathered, so the pass is not clean |
 | `skipped` + `reason` | that slot verified nothing this run |
 | a refusal | a check that failed before it spawned (a tool the project never installed, a `terraform init` not yet run) carries a `reason`, which the failing list prints beside it |

@@ -68,7 +68,9 @@ mise exec -- checkride       # the gate
 the tools it finds fill, `types` and `test` for a `go.mod`, say, plus `lint`
 where a `.golangci.yml` sits, writes the AGENTS.md stanza spelled
 `mise exec -- checkride`, and writes no `check` script, since there's no
-`package.json` to hold one. Pin the pack's own tools in the same `mise.toml`
+`package.json` to hold one. A repo with a `package.json` that doesn't list
+checkride can take this route too, and `init` adds no script there either.
+Pin the pack's own tools in the same `mise.toml`
 (`mise use golangci-lint@<version>`, for one), and run the setup step a check
 won't, such as `go mod download` or `uv sync`, before the first run. A repo
 whose languages all live in subdirectories, with nothing at the root but the

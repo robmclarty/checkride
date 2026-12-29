@@ -65,18 +65,18 @@ the default mode stdout is empty — clean and pipe-friendly by design.
 | `--lang ts\|go\|rust` | Language of a new repo (default `ts`). Go and Rust write no `package.json`. |
 | `--shape <s>` | Project layout for a new repo: `flat\|monorepo\|hybrid` for ts, `module\|workspace` for go, `crate\|workspace` for rust. |
 | `--module <path>` | (go) The module path (default `example.com/<name>`). |
-| `--name <n>` | Package name. |
+| `--name <n>` | Package name (default: the directory's). `@acme/app` names it `app` in the scope `@acme`. |
 | `--scope <@s>` | npm scope. |
 | `--license <id>` | License identifier (default `MIT`). |
 | `--author <a>` | Package author. |
-| `--add <a,b>` | Scaffold config for the named empty slots. |
+| `--add <a,b>` | (existing repo) Scaffold config for the named empty slots. A slot one of the repo's tools fills already is left alone. |
 | `--baseline` | (existing repo) Grandfather current debt instead of disabling failing slots. |
 | `--force` | Overwrite existing files (new repo), or refresh an AGENTS.md stanza carrying local edits (existing repo), instead of refusing. |
 | `--hook <a,b>` | Write only these hooks: `gate`, `dirty`, `protect` (also on `agent-setup`). Default: `protect`, plus any hook already installed. The stop gate is opt-in. |
-| `--no-hook` | Skip writing the agent hooks (also honored by `agent-setup`). |
+| `--no-hook` | Skip writing the agent hooks (also honored by `agent-setup`). A usage error beside `--hook`. |
 | `--remove-hook <a,b>` | Remove installed hooks — entry + generated script. With `--no-hook`, remove only. |
 | `--harness <a,b>` | Write hooks for these harnesses: `claude`, `cursor`. Default: `claude`, plus `cursor` when `.cursor/` exists. |
-| `--dry-run` | Print what would be written; change nothing. |
+| `--dry-run` | Print what would be written; write nothing. An existing repo's checks still run once, and a tool may write its own output. |
 
 ## `checkride target add`
 
@@ -110,8 +110,9 @@ Both take `--harness <a,b>` and `--dry-run`, and both are idempotent.
 
 Adds the `check` alias, the AGENTS.md stanza, the `@AGENTS.md` import in
 CLAUDE.md and the agent hooks to a repo already set up. It takes `init`'s
-`--hook`, `--no-hook`, `--remove-hook` and `--harness`, and `--force` to
-refresh a stanza that has local edits, which it refuses otherwise.
+`--hook`, `--no-hook`, `--remove-hook`, `--harness` and `--dry-run`, and
+`--force` to refresh a stanza that has local edits, which it refuses otherwise.
+The flags that say what to scaffold are `init`'s alone.
 
 ## `checkride baseline`
 
@@ -142,7 +143,8 @@ Record today's findings as the committed baseline, or diff it against git. See
 
 Restore `checkride.baseline.json` from git history after a merge dropped or
 mangled entries (missing entries fail closed — that's the wall of red). Bare
-`recover` lists up to five distinct committed states plus their union, with
+`recover` lists up to five distinct committed states of the branch you're on,
+up to five more from a side a merge left out, and their union, with
 `+restored/−absent` deltas against the current file; picking one writes an
 ordinary working-tree edit to review and commit — never a `git checkout`.
 
@@ -179,8 +181,8 @@ a wave — waves run in ascending order, and checks sharing a wave run
 concurrently — or one of the words `first`, `last`, `middle`, `single`, `any`.
 An omitted `order` is `any`: no ordering promise, run alongside the main group.
 `--bail` runs everything sequentially and stops at the first failure (for the
-default slots, still cheapest-first). The default run is everything except the
-opt-in slots.
+default slots, still cheapest-first); the checks it never reached are in
+`summary.json` as skipped. The default run is everything except the opt-in slots.
 
 ![checkride's own pipeline as five numbered waves and one single check. The checks in a wave run together, each wave starts when the one before it has finished, the single check runs alone, and the run ends in one exit code.](./diagrams/run-waves.svg)
 

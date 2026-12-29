@@ -46,9 +46,10 @@ the first that matches:
 A Go, Rust, Python, Terraform or Odin root runs its pack's checks under their bare slot names (`types`,
 `lint`, `test`), from the root and into `.check/`, as a declared target of that
 pack rooted at `.` would run them otherwise: the pack's tools, pin chain and
-spawn environment, and no check for a slot the pack doesn't fill. A top-level
-entry may still pick the tool, since there's only one pack to pick from, and
-each check's summary entry records its `pack`. A ts root records none, as
+spawn environment, and no check for a slot the pack doesn't fill, unless an
+entry gives it a `command`. A top-level entry may still pick the tool, since
+there's only one pack to pick from, and each check's summary entry records its
+`pack`. A ts root records none, as
 before.
 
 In any repo without targets, the top-level `checks` are the implicit target's
@@ -335,9 +336,9 @@ means done.
   a go target for each top-most `go.work` and each `go.mod` outside one, a rust target for each top-most `[workspace]`
   manifest and each `[package]` one outside it, and a python target for each
   top-most `pyproject.toml`, `setup.cfg` or `setup.py` directory, which
-  claims the ones under it, a terraform target for each top-most
-  `.terraform.lock.hcl` directory and then each top-most directory of `.tf`
-  files none of those claims, an odin target for each directory holding
+  claims the ones under it, a terraform target for each
+  `.terraform.lock.hcl` directory, one below another included, and then each
+  top-most directory of `.tf` files none of those claims, an odin target for each directory holding
   `.odin` files, a package nested in another's directory included, and a
   bash target where the shell files outside every other target gather. Where
   a pack's

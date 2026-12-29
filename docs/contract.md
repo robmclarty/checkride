@@ -213,7 +213,7 @@ required ones, so a field can't reach the schema without a row here.
 | `run` | object, below | always: what the run selected, and whether it saw the whole pipeline |
 | `git` | object, below | the working directory is in a git work tree whose `HEAD` names a commit, and git answered within 5 seconds |
 | `targets` | array of target entries, below | multi-target mode, when `checkride.config.json` declares `targets` or `--discover` proposes them: each target the run checked, in config or discovery order |
-| `checks` | array of per-check entries | always: one per selected check, skipped ones included, plus a skipped entry for each check `--only` or `--skip` left out, in the order below |
+| `checks` | array of per-check entries | always: one per selected check, skipped ones and those a `--bail` run never reached included, plus a skipped entry for each check `--only` or `--skip` left out, in the order below |
 | `digest` | string, Markdown | `--digest` was given and a check failed: the text the run wrote to `digest.md`, held to 8,000 bytes, so a reader of `--json` gets what failed in the same read |
 
 **`run` fields.**
@@ -270,7 +270,7 @@ required ones, so a field can't reach the schema without a row here.
 | `description` | string | always: the adapter's description, or the slot name when the slot resolved to nothing |
 | `ok` | boolean | always: pass or fail after baseline masking; `true` for a skipped check |
 | `skipped` | `true` | the check didn't execute |
-| `reason` | string | with `skipped`: why the check sat out, `static-only: <cause>` for one `--static-only` left out; on a failed check whose adapter declares `failOnOutput`: `<adapter> exited 0 but reported findings on stdout`; on a check refused before its tool spawned, with `exit_code` 1 (a tool the project never installed, a setup step not yet run, `prose` exemplars that are missing): the refusal's first line, whose whole text is in its `.stderr.txt`; on a check that never reached a verdict, with `exit_code` -1: what stopped it, `timed out after <N>s` for a timeout, and `check-<slot>: fallow could not run: <message> (exit <n>)` when fallow printed its own error report in place of one; on a failed check a committed baseline couldn't mask, since its tool stopped short of some errors, as tsc does on a syntax error: why, `tsc stopped short …, so the baseline neither masked its findings nor pruned its keys` |
+| `reason` | string | with `skipped`: why the check sat out, `static-only: <cause>` for one `--static-only` left out, and `not reached: --bail stopped at <check>` for one behind the failure a `--bail` run stopped at; on a failed check whose adapter declares `failOnOutput`, or whose report is its verdict, as clippy's is: `<adapter> exited 0 but reported findings on stdout`, or, where that report can't be read, `<adapter> exited 0 but printed no report checkride can read`; on a check refused before its tool spawned, with `exit_code` 1 (a tool the project never installed, a setup step not yet run, `prose` exemplars that are missing): the refusal's first line, whose whole text is in its `.stderr.txt`; on a check that never reached a verdict, with `exit_code` -1: what stopped it, `timed out after <N>s` for a timeout, and `check-<slot>: fallow could not run: <message> (exit <n>)` when fallow printed its own error report in place of one; on a fallow check that failed on a gate of fallow's own, such as a file it couldn't parse under `failOnParseError`: that gate, ``a failed `parse-error` gate (src/a.ts)``, after how many findings its report counts when it counts any; on a failed check a committed baseline couldn't mask, since its tool stopped short of some errors, as tsc does on a syntax error and clippy at a crate with an error: why, `tsc stopped short …, so the baseline neither masked its findings nor pruned its keys` |
 | `exit_code` | integer or `null` | always: the tool's exit code, `-1` when it never reached a verdict: it failed to spawn or timed out, a built-in couldn't complete (`security` with the advisory endpoint unreachable), or fallow reported that it couldn't run, such as on a `fallow.toml` it can't read; `null` when skipped |
 | `duration_ms` | number | always: wall-clock milliseconds, `0` when skipped |
 | `output_file` | string or `null` | always: the JSON or JSON-lines (`.jsonl`) file the run wrote in the output directory (`.check/` unless `--out` named another), relative to it and so `<target>/<file>` for a target's check, or `null` when it wrote none |
@@ -317,8 +317,8 @@ checkride puts ahead of `exec` and `run`. Under `--changed`, `{base}` is
 already expanded. A tool that failed to start or timed out keeps its `argv`
 beside its `exit_code: -1`, so the entry names what failed. A check that
 spawned no tool of its own has none. That covers a built-in adapter (`links`,
-`pnpm-audit`, `pack`, `smoke`, `snippets` and `snippets-dist`), which checkride
-runs itself even when it starts processes along the way. It covers a check
+`unclaimed`, `schema`, `pnpm-audit`, `pack`, `smoke`, `snippets` and
+`snippets-dist`), which checkride runs itself even when it starts processes along the way. It covers a check
 refused before its tool started: an `npx` or `bunx` tool missing from the
 local tree, or a `prose` slot whose exemplars are missing. And it covers every
 skipped entry, a custom check that skipped itself included, since that entry
@@ -398,8 +398,8 @@ out. git reads the tree as the checks start, and a gitignored `.check/`, as
 **A target's slots run once for that target, from its root.** When
 `checkride.config.json` declares `targets`, the run checks the repo as a whole
 once, at its root, and each target once from its own root. A repo-scope slot
-(`struct`, `docs`, `links`, `spell`, `prose`, `unclaimed`) and a top-level
-custom check keep
+(`struct`, `docs`, `links`, `spell`, `prose`, `unclaimed`, `schema`) and a
+top-level custom check keep
 their bare names, run from the repo root and write into the output directory.
 Every other slot runs once for each target whose pack fills it, or whose own
 `checks` or pack block names it, as `<target>:<slot>`. Its entry comes from the
@@ -474,12 +474,16 @@ An `outputFile` names a file inside the check's own artifact directory,
 `report.json` or `reports/lint.json`. checkride deletes that file before the
 check runs and writes it after, so a value that leads out of the directory,
 an absolute path or one with a `..` segment, is a config error and exit 2
-before anything runs.
+before anything runs. The check's own name starts the names of its other
+files, so a name with a `..` segment is the same error, and a check named
+`db/lint` keeps them in `db/`.
 
 The one thing dropped is output that is not the tool's. A launcher can print to
 stdout before the tool does — pnpm narrates its dependency check there ahead of
 `exec`/`run` — so a `<slot>.json` or `<slot>.jsonl` is written from the first
-character of the JSON onward, discarding at most ten leading non-JSON lines.
+character of the JSON onward, discarding at most ten leading non-JSON lines, and
+without the lines a package manager adds once a script it ran has failed, pnpm's
+`[ELIFECYCLE] …` and yarn's footer.
 Nothing *inside* the tool's output is touched, and a slot whose output doesn't
 take its declared form, JSON lines with a line of text among them included,
 keeps every byte in `<slot>.stdout.txt` instead.
@@ -492,6 +496,15 @@ tool's `exit_code: 0`, and records `reason` as
 `<adapter> exited 0 but reported findings on stdout`. A baseline can still
 mask the check, as it masks any other. The go pack's `gofmt` and `deadcode`
 declare it.
+
+clippy's report decides the same way. The rust pack runs it under
+`-W warnings`, which leaves each lint a warning, so cargo goes past a crate
+with one and exits 0, and a lint in the report fails the check: the entry is
+`ok: false`, keeps `exit_code: 0` and records the same `reason`. A report
+checkride can't read fails it too, as
+`clippy exited 0 but printed no report checkride can read`. A custom check
+whose `name` is `clippy` is judged this way when its args hold
+`-W warnings` and `--message-format=json`, and by its exit code otherwise.
 
 **`output_file` names a file that exists.** It is what the run actually wrote,
 not what the adapter declares it usually writes: a slot that declares
@@ -583,7 +596,10 @@ is keyed:
 - oxlint's and ast-grep's error-severity findings, unless the check's argv
   lets a warning fail too (oxlint's `--deny-warnings` or `--max-warnings`,
   ast-grep's `--error`, or an argv that runs the tool through a wrapper and so
-  hides its flags), in which case every finding is keyed;
+  hides its flags), or oxlint's own config does (`denyWarnings`, or a
+  `maxWarnings` the run went past, in the `options` of the file `-c` names,
+  else of the nearest one from the check's root up to the repo's, or of a JSON
+  one it extends), in which case every finding is keyed;
 - eslint's errors (severity 2, a file it couldn't parse among them, keyed on an
   empty rule) and biome's `error` and `fatal` diagnostics, a warning as well
   when the argv lets it fail (eslint's `--max-warnings`, biome's
@@ -594,8 +610,10 @@ is keyed:
   fail the slot;
 - every cspell, typos, golangci-lint and ruff finding;
 - every staticcheck problem but an `ignored` one;
-- clippy's `error`-level diagnostics, which the rust pack's `-D warnings`
-  makes every one;
+- clippy's lints under `-W warnings`, as the rust pack runs it, and none that
+  another argv leaves a warning, nor a warning about `clippy.toml`, which
+  names no lint. An error can fail the slot too, but it stops cargo short of
+  the crates above it (below), so a run that hits one keys nothing;
 - shellcheck's comments at or above the argv's `--severity`, and rumdl's at or
   above its `--fail-on`, every one by default;
 - tflint's issues at or above the argv's `--minimum-failure-severity`, every
@@ -639,7 +657,11 @@ printed. tsc stopped short when:
   project whose options it rejects, and an unknown option, which it only
   reports, counts too;
 - it reported a syntax error, a code tsc's parser reports (read from tsc
-  7.0.2's), after which it type-checks none of that project;
+  7.1.2's), after which it type-checks none of that project;
+- a content mapper (TypeScript 7.1) failed on a file or reported an error of
+  its own, either of which tsc counts as a syntax error. An error of a
+  mapper's own is keyed on the prefix it prints where `TS` would be, as in
+  `src/App.vue:vue2304:…`;
 - it reported `TS6305`, a referenced project whose declarations weren't
   built, whose types every file importing it then lacks;
 - its output shows it died part way: killed by a signal, as pnpm, yarn or
@@ -663,6 +685,30 @@ with `TS2307`, a module tsc can't find, or with an older build's
 declarations where those still sit. Either way a run can prune the key of an
 error it hid, which comes back as new once tsc reports it again.
 
+Three more things read as a tool that stopped short, with the same outcome:
+
+- cargo hit an error, and it checks no crate that depends on one with an
+  error: a crate that doesn't compile, a build script that failed, or a lint
+  that is an error, since the code or its `Cargo.toml` denies or forbids it, or
+  a custom check named `clippy` runs it under `-D warnings`. Where a lint did
+  it, the `reason` says what gets past it: `warn` in place of `deny`, or
+  `-W warnings` in place of `-D warnings`, each of which still fails the
+  check;
+- a signal killed the tool of any check the baseline keys, beneath a launcher
+  or a shell that then exits by itself: pnpm's
+  `Command was killed with SIGKILL` line, yarn 1's
+  `Command failed with signal "SIGKILL"` or `Exit signal: SIGKILL`, or an exit
+  code of 128 and the signal's number, `137` for an out-of-memory kill. A run
+  its launcher's own signal ended records `-1`, which observes nothing either;
+- cspell said on stderr that it couldn't read a file, a config or a
+  dictionary, or found anything under `failFast`, from `--fail-fast` or the
+  config it reads, which ends its run at the first file with a finding. A
+  `failFast` set only in a config that one imports isn't seen.
+
+Such a check, tsc's apart, still lists in `new`, and on stderr, what it
+found that the baseline doesn't hold. tsc's lists nothing there, since the
+error its `reason` names is the one to fix first.
+
 A finding that fails the slot but names no file, such as staticcheck's
 `compile` problem or a typos misspelling in a file name, keys with an empty
 file. go build's, cargo check's, mypy's and basedpyright's type errors are
@@ -675,7 +721,12 @@ in a file, at a syntax error its parser's recovery swallows the rest past.
 Neither are terraform validate's errors, from a configuration that can't plan
 either, trivy's misconfigurations, and pnpm audit's advisories. Line and column are never part of these
 keys, so a finding keeps its key when unrelated edits move it — the property
-the ratchet and the merge story stand on. fallow's three slots (`dead`, `dupes`, `health`)
+the ratchet and the merge story stand on. Neither is a place the message
+itself names, which a key writes `…`: ruff's `from line 8`, govet's `at line
+6`, eslint's `on line 3 column 7`, revive's `(lines 56 and 58)`, and both
+ranges of dupl's ``28-39 lines are duplicate of `a.go:41-52` ``. Where a run
+lists such a key, on stderr and in the digest, it shows each of its findings
+whole, as it does tsc's. fallow's three slots (`dead`, `dupes`, `health`)
 key on category and symbol instead, in the forms the parser documents, and
 add a position only for a finding with no symbol to name. A `health` unit
 fallow emits once to a file counts as a symbol: an Angular component's
@@ -687,7 +738,13 @@ may share a name. An import across a zone boundary keys on the two files it
 joins, and a package cycle on its packages' roots. A fallow finding the parser
 can't key still counts, so no baseline masks its check: the line beneath the
 check's status says what the keys miss, and `checkride baseline` says so on
-stderr. A file in a key is
+stderr. So does a gate of fallow's own that failed on something other than a
+finding: a file it couldn't parse under `failOnParseError`, a coverage gap
+under `coverage-gaps = "error"`, a score below its floor. Through 0.27 a
+duplicate export alias, a namespace escape, a dependency override, an uncaught
+error tag and a constant parameter keyed on their position; a baseline that
+holds one under it still grandfathers it there, until the next capture. A file
+in a key is
 named from the repo root: a target's check prints paths relative to its root,
 and the key joins the root on, so `src/a.ts` from a target at `apps/web` keys
 as `apps/web/src/a.ts`. A check at the repo root keeps the path as printed. An
@@ -761,7 +818,8 @@ under the same rules — which is what `recover` is built on. A key an earlier
 release wrote in a form this one replaced reads as the key it takes now, so an
 upgrade that moves a key without a change in what it names changes no
 verdict: the `health` keys 0.18 wrote for `<component>` and a markup file's
-`<template>`, which carried a position, read without it. A counted check
+`<template>`, which carried a position, read without it, and so do the keys
+through 0.27 that hold a place their message names. A counted check
 whose old keys read as one key grandfathers as many findings under it as they
 did together. The file on disk keeps the old form until the ratchet or a full
 `checkride baseline` rewrites it, since a narrowed capture and
@@ -779,13 +837,20 @@ taking a recovered key's from the first counted snapshot that holds it.
 A release before counts drops `counts` when its ratchet rewrites the file,
 which leaves every key grandfathering any number again.
 A check observes its entry only when it reached a verdict on its own findings.
-One that timed out, failed to spawn or was interrupted (exit `-1`), or that
-failed without a single finding its parser could read (a refusal, missing
-setup, a crash), observes nothing: it prunes none of its keys, and it is never
+One that timed out, failed to spawn or was interrupted (exit `-1`), whose tool
+stopped short, or that failed without a single finding its parser could read (a
+refusal, missing setup, a crash), observes nothing: it prunes none of its keys, and it is never
 masked green, so a timeout whose partial output holds only grandfathered keys
-stays red. `checkride baseline` keeps such an entry's previous keys, and its
+stays red, fallow's included, whatever report it had printed.
+`checkride baseline` keeps such an entry's previous keys, and its
 `captured_with` record, and names the check on stderr, rather than writing it
-empty. Only `checkride baseline` writes `captured_with`: the ratchet carries it
+empty. It does the same for a check that skipped itself, and for an opt-in
+check, which a capture runs only where `--only` names it. A check that failed
+on a finding the baseline doesn't hold prunes none of its keys either, on that
+run: what failed it can hide the rest, as a syntax error hides every other
+finding in its file from a linter, so what was fixed is pruned by the next full
+run the check passes. fallow passes over a file it couldn't read whole, so a
+key that names one stays until it can. Only `checkride baseline` writes `captured_with`: the ratchet carries it
 as it is, and `recover --pick` keeps the current file's record for each check
 that has one. `checkride baseline --versions` writes a check's record only as
 [its rule](#cli) admits: for a check that ran to a verdict, reported no key its
@@ -884,9 +949,9 @@ observed run of the repo's own writes any, and a partial run writes none.
 - None of the three writes over a file it couldn't read. With the baseline
   spread over more than one file, a file that can't be parsed, or that
   resolves outside the repository, is exit 2 naming it, before anything
-  runs. A repo whose baseline is the root file alone is as it was: a capture
-  of every check replaces a mangled file whole, and a narrowed one and
-  `--versions` refuse it.
+  runs. A repo whose baseline is the root file alone, targets declared or
+  not, is as it was: a capture of every check replaces a mangled file whole,
+  and a narrowed one and `--versions` refuse it.
 
 ## CLI
 
@@ -908,7 +973,7 @@ rule is below, and `--only` and `--skip`, and `init` and `agent-setup` promise
 unknown name is a usage error naming the valid set; omitted, they write
 `protect` plus every hook the harness's config already carries, so the stop
 gate is opt-in for a new repo and kept refreshed in one that has it),
-`--no-hook` (write none),
+`--no-hook` (write none; a usage error beside `--hook`),
 `--remove-hook <a,b>` (tear installed ones back out — the config entry and the
 generated script; same usage-error rule, and naming one hook in both `--hook`
 and `--remove-hook` is a usage error), and `--harness <a,b>` (which harnesses to
@@ -920,6 +985,13 @@ promises `--lang <ts|go|rust>` for a new project, its `--shape` values for each
 path. A `--shape` its `--lang` doesn't take is a usage error, and so is a
 `--lang` other than `ts` in an existing repo, which `init` reads the languages
 of for itself.
+
+**A word that belongs to no flag is refused.** A run, `fix`, `doctor`,
+`init` and `agent-setup` exit 2 on one before they do anything, since
+`--only lint types`, with its list cut short by a space, would otherwise be
+green without `types`. A bare `--` is ignored wherever it sits, so
+`pnpm check -- --only lint`, which hands it on, narrows the run as
+`npm run check -- --only lint` does.
 
 **`fix` runs the selected fixers over the repo as it stands.** It takes
 `--only`, `--skip`, `--include`, `--all`, `--concurrency`, `--config` and
@@ -1024,9 +1096,11 @@ rule holds, and is otherwise skipped with the reason `static-only: <cause>`:
    own don't carry, such as prettier's `--plugin`, whether the repo's config
    sets it or a preset it extends does. An entry that only drops or reorders
    the adapter's arguments, as oxlint without `--type-aware` does, keeps the
-   mark, and a defaults entry with `static: true` keeps its vouch. The skip
-   names what the entry did: the command it swapped in, or the first argument
-   it added.
+   mark, as long as a tool the package manager runs still comes first, after
+   `exec`: without `exec`, `pnpm prettier` is a package script of that name,
+   where the repo has one, so that swaps the command too. A defaults entry
+   with `static: true` keeps its vouch. The skip names what the entry did: the
+   command it swapped in, or the first argument it added.
 2. Its argv carries none of the adapter's flags that need the install, such
    as oxlint's `--type-aware`, which the blessed oxlint invocation carries
    wherever a package.json from the check up to the repo root declares
@@ -1035,17 +1109,19 @@ rule holds, and is otherwise skipped with the reason `static-only: <cause>`:
 3. None of the adapter's code configs, such as `.markdownlint-cli2.cjs`,
    `oxlint.config.ts` or `prettier.config.mts`, sits where the tool reads a
    config, in any case of its name: under the check's directory, and for
-   prettier, which takes the nearest config above a file, directly inside
-   each directory above a target's root too, up to the repo root. The sniffs
+   prettier and oxlint, which take the nearest config above a file, directly
+   inside each directory above a target's root too, up to the repo root. The sniffs
    read what's on disk there, files git ignores included, but never inside a
    `node_modules`, whose packages' configs no static tool reads; a vale
    `StylesPath` or a cspell `import` that reaches into one counts instead,
    since what it names goes unread, as does a `StylesPath` outside the repo:
    absolute, under the home directory, or climbing out with `..`.
 4. None of the config keys that load code is set in a config file it reads,
-   such as `jsPlugins` or `extends` in `.oxlintrc.json`, `outputFormatters` in
-   `.markdownlint-cli2.jsonc`, or a script, JavaScript or TypeScript, in
-   cspell's `import`, in any of the config names cspell reads. A config held
+   such as `jsPlugins`, `extends` or a true `typeAware` in `.oxlintrc.json` or
+   `.oxlintrc.jsonc`, `outputFormatters` in `.markdownlint-cli2.jsonc`, the
+   `command` of a rumdl code-block tool, or a script, JavaScript or
+   TypeScript, in cspell's `import` or `reporters`, in any of the config names
+   cspell reads. A config held
    in `package.json` counts the same way, read from its `prettier`, `cspell`
    or `markdownlint-cli2` property, and a dependency of that name doesn't. A
    config that names a shared config, as a `.prettierrc` or `package.json`'s
@@ -1066,8 +1142,8 @@ rule holds, and is otherwise skipped with the reason `static-only: <cause>`:
 
 The static adapters are prettier, biome and biome-format, oxlint, ast-grep,
 markdownlint-cli2, rumdl, cspell, typos, vale, shellcheck, shfmt, gofmt, ruff
-and ruff-format, terraform-fmt, tflint and trivy-config, and the `links` and
-`unclaimed` built-ins; the rest never qualify. Three ways to load code are
+and ruff-format, terraform-fmt, tflint and trivy-config, and the `links`,
+`unclaimed` and `schema` built-ins; the rest never qualify. Three ways to load code are
 known and not sniffed: a `prettier` key in a `package.yaml`, a cspell
 `import` of a bare package name that resolves to a script, and whatever
 trivy-config's own config can load. A terraform target's tflint
@@ -1112,11 +1188,14 @@ reads, which the outer one's `validate` never checks. Such a nested target
 switches `lint`, `format` and `security` off, since the outer one's
 `tflint --recursive`, `fmt -recursive` and `trivy config` already read its
 files, and runs `validate` alone. Each top-most directory holding `.tf` files
-that none of those claims proposes one more. Where a pack's second rule
+that none of those claims proposes one more. Each directory holding a `.odin`
+file proposes an `odin` target, a package nested in another's directory
+included. Where a pack's second rule
 finds a root above one its first rule proposed (a `go.mod` above a `go.work`,
 a `[package]` above a `[workspace]`, `.tf` files above a lock file), the inner
 root wins and the outer one proposes nothing, since two targets of one pack
-can't nest, terraform's lock-file roots apart: its markers stay unclaimed, so
+can't nest, terraform's lock-file roots and odin's packages apart: its markers
+stay unclaimed, so
 `unclaimed` reports them rather than the run failing. The shell files outside all of those gather into one
 `bash` target, those at such an outer root included. A
 target is named after its root's last segment, `.` becoming `app`. When two
@@ -1151,8 +1230,11 @@ resolved, and `gate` strips `CHECKRIDE_BASE` from the check it spawns, as it doe
 changed paths are every path that differs between the work tree and the merge
 base of the base and `HEAD`, committed, staged or not, plus the untracked files
 git doesn't ignore. A rename counts as both its paths, and with no merge base
-the base itself stands in. Each check of a target with no changed path under
-its root is recorded as skipped, with the reason `no changes under <root>`.
+the base itself stands in. git names a submodule that changed, or an untracked
+repository nested in this one, by its own path and no more, so such a path
+counts as a change under every root inside it. Each check of a target with no
+changed path under its root is recorded as skipped, with the reason `no
+changes under <root>`.
 Repo-scope and top-level checks run as before, and an affected target's checks
 get their `changedArgs`. When git can't list the paths, as outside a git
 repository, no target is skipped and stderr says so. A repo without `targets`
@@ -1177,8 +1259,9 @@ its `./...` reaches, stopping at a directory that holds its own `go.mod`, and
 a `.go` file checkride can't read makes its module depend on every other.
 Their argv names `./<dir>/...` for each, in `go.work` order, and the entry records
 `narrowed: { units, total }`. A change to `go.work`, `go.work.sum` or any
-`go.mod`, or a workspace file checkride can't read, runs every module and
-records no `narrowed`; a change under none of the modules skips both checks
+`go.mod`, to a submodule that holds one of the modules, or a workspace file
+checkride can't read, runs every module and records no `narrowed`; a change
+under none of the modules skips both checks
 with the reason `no Go module changed under <root>`. deadcode and govulncheck
 read the whole program, so they never narrow, and a single module has
 nothing to narrow.
@@ -1369,9 +1452,9 @@ longer one, as `--discover` names them above. When it proposes no more than
 one target at the root, of the pack the root marks, that is the mode the repo
 already runs in, so nothing changes. Anything more is printed as
 a `targets` block and written the way `target add` writes it, unless
-`--dry-run`. A config that already declares `targets` is left alone. The go,
-rust, python and terraform targets it proposes follow the rules `--discover`
-gives above. `init` runs each default-on catalogue check once to see what
+`--dry-run`. A config that already declares `targets`, or includes a file that
+does, is left alone. The go, rust, python, terraform and odin targets it
+proposes follow the rules `--discover` gives above. `init` runs each default-on catalogue check once to see what
 fails, never an opt-in one, a custom check or `unclaimed`, under the config
 it would write, the targets it proposes included, `--dry-run` too, or the
 repo's own config when it has one, and names each by its check name,
@@ -1379,7 +1462,31 @@ repo's own config when it has one, and names each by its check name,
 entry, a target's under that target's `checks`, in a config it writes, or,
 in a repo with its own, for a target it declares there, and under
 `--baseline` it captures the baseline after the config declares every
-target, so each one's keys are grandfathered.
+target, so each one's keys are grandfathered. A failing check that a repo's
+own config runs is left on, and the report names it. A `package.json` that
+isn't a JSON object stops `init` and `agent-setup`, with exit 2, before either
+writes a file.
+
+**`init --add <slots>` writes a config only for an empty slot.** Each slot it
+names gets the blessed tool's config, unless another tool fills that slot, found
+by detection or named by the config, or a file configures the blessed tool
+already. The report says which it left, as in `not scaffolded: --add lint
+(biome fills it already)`. `publish`, or a slot of the publish bundle, becomes
+an entry in the config `init` writes; a repo's own config isn't edited, and the
+report gives the entries to add to it. A name that scaffolds nothing is exit 2
+before anything is written. `target add --add` names the blessed tool in the
+target, so there only a file that configures that tool stops a new one.
+
+**`init` adds a `check` script only where it can run.** The script it adds to
+a `package.json` is `checkride`. One that's there already is kept, and the
+report says so when it doesn't name checkride. Where `mise.toml` pins the only
+checkride the repo declares, `init` adds none, and the stanza and the hooks run
+`mise exec -- checkride`.
+
+**A new project's name is one its language takes.** `--name @acme/app` reads as
+`--scope @acme --name app`, and a scope may leave off its `@`. A name a Go
+module's last element or a Rust crate can't have, `vendor` and `fn` among them,
+or a TypeScript one that holds any other slash, is exit 2, naming `--name`.
 
 **A bash target's checks run over its files.** An adapter argument that is
 exactly `{files}` expands, in a target of a file-list pack (bash), to the files
@@ -1387,8 +1494,11 @@ under the target's root that git lists, tracked or untracked but not ignored,
 or every file under it outside a git repository. Its `include` globs keep a
 file, by default every `.sh` and `.bash` file and each extensionless file whose
 first line is a `bash`, `sh`, `dash` or `ksh` shebang, and its `exclude` globs
-drop a file or a whole directory. Paths are relative to the target's root, one
-argument each, so `argv` names every file the check read. A target whose list
+drop a file or a whole directory. A symlink that leads out of the git work
+tree, or out of the run's own directory where there is none, is dropped too.
+Paths are relative to the target's root, one argument each, a
+name that opens with `-` as `./-name`, so `argv` names every file the check
+read. A target whose list
 matches nothing records its checks as skipped with the reason
 `no files matched`. A list that would take a check's argv past 200,000 bytes
 is a usage error (exit 2), raised before any check runs or any artifact is
@@ -1578,7 +1688,8 @@ line, and never from something the report leaves out:
   check's name: one with no parser or no finding its parser reads, and one
   whose reason is the whole of why it failed, a timeout, a tool that
   couldn't start, a refusal, or a run a baseline couldn't mask because it
-  stopped short, whatever its partial output holds. A `go test` run alone
+  stopped short and that lists no new finding, whatever its partial output
+  holds. A `go test` run alone
   lists its failing tests beneath such a reason, and is annotated with
   them. The message is the reason the run prints beneath its status line
   when it has one, else the first line of the excerpt it prints there, else
@@ -1616,8 +1727,8 @@ since its output could add nothing to the file, and its summary records
 the checks a capture runs as they select a run's, an unknown token or an empty
 list being exit 2, and the capture then rewrites only the entries of the
 checks it recorded: every check they leave out keeps its keys, its counts and
-its `captured_with` record as the file holds them, byte for byte, and a
-capture that records no check, because none it selected is one the baseline
+its `captured_with` record as the file holds them when the capture writes, byte
+for byte, and a capture that records no check, because none it selected is one the baseline
 keys or none ran to a verdict, writes nothing and says so. A file that can't be parsed
 stops a narrowed capture with exit 2 before anything runs, since the checks it
 leaves out couldn't keep their keys; a capture of every check replaces such a
@@ -1727,14 +1838,18 @@ and prune keys the repo's run still reports, or it's given a stray argument.
 state.** `checkride recover` takes `--pick <n|sha|union>`, `--exact`,
 `--dry-run`, `--depth <n>`, and `--json`. Without `--pick` it is a reader: a
 Markdown listing of candidate states reconstructed from the baseline file's
-recent commits, on stdout, exit 0 (`--json` for the machine shape). With
+recent commits, both sides of a merge among them, on stdout, exit 0
+(`--json` for the machine shape). With
 `--pick` it writes `checkride.baseline.json` atomically — the union of the
 candidate and the current file by default (nothing removed; the ratchet prunes
 stale resurrections on the next full green run), the snapshot verbatim under
 `--exact` — as an ordinary working-tree edit: no `git checkout`, no index
 writes, nothing committed on your behalf. Exit codes are 0 (listed or applied)
 and 2 (usage or environment error — git missing, not a repository, unknown
-pick); never 1, because nothing here is a check failure.
+pick); never 1, because nothing here is a check failure. `--pick` takes
+`union`, a listing number of up to three digits, or a sha prefix of four
+characters or more, which may be digits alone. `--exact` refuses a baseline
+file with uncommitted changes, one git doesn't track included.
 
 `recover` rebuilds every file the baseline is spread over, together.
 
@@ -1834,8 +1949,9 @@ code) or carries the stanza itself, and they never write through a symlink:
 one to AGENTS.md already loads it, and one to anywhere else may not be the
 repo's file. They
 replace one that is exactly the pointer an earlier release wrote, which only
-linked to AGENTS.md. Any other CLAUDE.md keeps every byte, and the import
-goes on a line of its own at the end, in the file's own line endings. A
+linked to AGENTS.md. Any other CLAUDE.md keeps its text, and the import goes
+on a line of its own at the end, in the file's own line endings, in place of
+any blank space it ended with. A
 second run writes nothing, and a run the stanza guard refuses leaves CLAUDE.md
 as it found it. `doctor` reports an `unchecked ts configs` row, which fails
 nothing, when a ts target's `types` or `test` found no tool while configs for
@@ -1868,8 +1984,9 @@ this turn and no code change will clear it.
 
 **A could-not-run blocks only when blocking could lead to a fix.** Since 0.11.0
 the verdict splits by who can clear it. A refusal the *repo* can fix — no `check`
-script, no package.json — blocks exactly as a red does, because the agent holding
-the edit tools can fix it. A refusal only the *environment* can fix — an
+script, no package.json, a config the gate can't read — blocks exactly as a red
+does, on every turn until it's fixed, because the agent holding the edit tools
+can fix it, and could also make one to get past a red gate. A refusal only the *environment* can fix — an
 `engines` pin the hook's Node fails, a pnpm the repo's `packageManager` pin
 doesn't name, a package manager corepack will not verify, a checkride that was
 never installed, whose verdict names the install — **stands down**: `gate` exits 0 with no
@@ -1886,12 +2003,13 @@ Blocking on a cause the turn cannot reach does
 not produce a fix; it re-asks the same agent every turn until someone removes the
 gate, which is a worse outcome than a loud stand-down.
 
-**The generated stop-hook scripts bound every could-not-run cause.** Claude
-Code's Stop payload carries `stop_hook_active` and Cursor's a `loop_count`. The
-generated gate reads whichever its harness sends, and on the second consecutive
-could-not-run it stands down rather than blocking again — including for causes
-this document does not enumerate. A **red** pipeline is never bounded this way:
-that loop is the gate working.
+**The generated stop-hook scripts bound every cause that keeps checkride from
+answering.** Claude Code's Stop payload carries `stop_hook_active` and Cursor's a
+`loop_count`. The generated gate reads whichever its harness sends, and on the
+second consecutive could-not-run it stands down rather than blocking again —
+including for causes this document does not enumerate. A **red** pipeline is
+never bounded this way: that loop is the gate working. Neither is a refusal the
+repo can fix, which checkride does answer with.
 
 **`gate.preflight` is the supported seam for wrapping the gate.** checkride owns
 the generated hook scripts and overwrites them on every refresh, so a repo with
@@ -2006,15 +2124,19 @@ written:
   included, nor any custom check's, at the top level or in a target's or a
   pack's `checks`, so a selection token means one thing. Nor is it
   `doc-snippets`, the directory the `snippets` check keeps its scratch in,
-  nor `suites`, the directory named suites write under.
-- A root is an existing directory, given relative to the repo root, never
-  absolute or through `..`. Two targets of one pack never share their roots,
-  and never nest them, apart from terraform's, whose root modules nest;
+  nor `suites`, the directory named suites write under. A top-level custom
+  check never takes the name of a target's own check, `web:lint` say, for the
+  same reason.
+- A root is an existing directory inside the repository, given relative to
+  the repo root, never absolute, through `..`, or by a link that leads out of
+  the git work tree.
+  Two targets of one pack never share their roots, and never nest them, apart
+  from terraform's, whose root modules nest, and odin's, whose packages do;
   targets of different packs may do either.
 - `include` and `exclude` belong only to a pack that checks a list of files
   (bash).
-- Once targets are declared, a top-level entry for a target-scope slot is
-  `false` or sets only `optIn`, `timeout`, `order` and `note`. An entry that
+- Once targets are declared, by the config or a file it includes, a top-level
+  entry for a target-scope slot is `false` or sets only `optIn`, `timeout`, `order` and `note`. An entry that
   picks a tool belongs under `packs.<pack>.checks` or a target's own `checks`,
   and the message names both.
 - A preset that `extends` names never declares targets, and `targets` is never
@@ -2024,9 +2146,12 @@ written:
   the repo declares targets, or when the pack its root marks has no such
   adapter. It reaches that pack's checks alone, below the preset's own pack
   block, so a fleet preset's `"lint": "oxlint"` neither breaks the rule above
-  in a repo with targets nor switches a Go root's linter off. A pick the
-  root's pack can run stays at the top level and deep-merges with the repo's
-  own entry as before, and the repo's own entries keep the rule above.
+  in a repo with targets nor switches a Go root's linter off. What a later
+  file, a preset or the repo's own config, says of that slot at its top level
+  still reaches the pick: `false` drops the check, and `timeout`, `order` or
+  `optIn` tunes it. A pick the root's pack can run stays at the top level and
+  deep-merges with the repo's own entry as before, and the repo's own entries
+  keep the rule above.
 - A `packs` key names a pack, and every adapter a `packs` block or a target
   names belongs to that pack. A repo-scope slot is configured only at the top
   level.
@@ -2041,6 +2166,10 @@ written:
   or `.mdx`).
 - `skipExitCode` sits only on a `{ command }` entry, and a repo's config never
   sets `static`, which only a defaults file may.
+- A `timeout` is a number of seconds, 0 or more. An entry's `use` and
+  `command` are strings, the `command` not an empty one, and its `args`,
+  `changedArgs`, `fixArgs` and `detect` lists of strings. `checks` is an
+  object, `requirePins` a boolean and every `note` a string.
 - A defaults file declares no `targets`, and nor does anything it `extends`.
 - `gate` holds only `only` and `skip`, each a list of check names, `changed`,
   a boolean, `preflight`, a path, and `note`.
@@ -2159,16 +2288,23 @@ is still read against the directory the command was typed in.
 - Every other command acts on the whole repo, and the line reads
   `running doctor for the whole repo`, with `fix`, `baseline`,
   `baseline diff`, `recover` or `the gate` in `doctor`'s place.
+  `gate --if-dirty` runs when an edit is marked at the root or in the
+  directory it was typed in, where hooks installed there mark theirs.
 - A config above that declares a local target or includes a file, and can't
   be loaded, exits 2 with its own error, ending
-  `(in <path>, the config above this directory)`. Any other config above
-  that can't be loaded is passed over.
+  `(in <path>, the config above this directory)`. For `gate` that error is a
+  "could not run" verdict in the harness's protocol instead, as it is for a
+  config of its own that it can't read. Any other config above that can't be
+  loaded is passed over.
 
 A top-level key the config schema doesn't declare is no error, since nothing
 reads it, but a run, `fix` and `doctor` each print a warning on stderr naming
 the file that holds it, the repo's config, a preset it extends, or a
 `--config` file, so a misspelled key such as `check` doesn't sit there
-unnoticed while the run ignores it.
+unnoticed while the run ignores it. Nor is it an error when a check under a
+name that is no slot's gives no `command`, as one that misspells it does.
+That check never runs, and the same three commands warn about it by name,
+one in a `--defaults` file included.
 
 Eight packs ship, `ts`, `repo`, `bash`, `go`, `rust`, `python`,
 `terraform` and `odin`, which [Packs and pins](./packs.md) covers. A run checks each
@@ -2404,6 +2540,8 @@ check under the argv that ran, or under the adapter's registry args when no
 argv is known, absent when that can't be told, as for a basedpyright warning
 without `--warnings`, which fails the run only where its config sets
 `failOnWarnings`, or a trivy finding whose argv runs trivy through a wrapper.
+An oxlint warning gates by oxlint's config too, which is read where
+`repoRoot` is given.
 A trivy finding gates only under a nonzero `--exit-code`, and then when
 `--severity` lists its level or is absent. A pnpm audit advisory is one
 finding with no file: its `rule` is the advisory's GHSA id, its `message` the
@@ -2430,9 +2568,12 @@ list or with an entry in `errors`, a terraform validate report with no
 `diagnostics` list, trivy output that isn't its report object, pnpm audit
 output with no `advisories` map, as when the registry never answered, markdownlint-cli2
 stderr that holds text but no finding, a cargo build that never printed
-`build-finished`). An empty array means parsed and clean. A tsc run that
-stopped short of some errors, which the baseline neither masks nor prunes
-with, still parses into every finding it printed.
+`build-finished`). An empty array means the parser read no finding, which is a
+clean run where the tool prints one report, but not always where it prints a line a
+finding (tsc, cspell, typos, staticcheck): a crash prints none either, so read
+it beside the entry's `ok`. A run that stopped short of some errors, as tsc's
+and clippy's can, which the baseline neither masks nor prunes with, still
+parses into every finding it printed.
 The API is best-effort: it never writes under the output directory and never
 decides a verdict, so the raw artifact stays authoritative and the check's
 `ok` is still the verdict.
@@ -2480,10 +2621,9 @@ technically importable.
   artifacts and exits by its verdict.
 - An interrupted run (SIGKILL, power loss) never tears an artifact (see
   crash-consistency above) and never prunes the baseline — the ratchet only
-  runs on a fully observed run. Within one, a check that timed out, was
-  refused, or failed with nothing its parser could read observes nothing, so
-  it prunes none of its keys either, and neither does a check that ran another
-  copy of its tool than its keys were captured with
+  runs on a fully observed run. Within one, a check that failed, on a finding,
+  a refusal or a timeout alike, prunes none of its keys, and neither does a
+  check that ran another copy of its tool than its keys were captured with
   ([`checkride.baseline.json`](#checkridebaselinejson)). A baseline file that
   changed while the run was going, by a pull, a capture or another run, is
   left as it is: the run says it didn't ratchet, and the next full run prunes.

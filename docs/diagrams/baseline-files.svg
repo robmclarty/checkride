@@ -49,7 +49,7 @@
   <text x="764" y="122" class="s ink b" font-size="13" text-anchor="start">what writes the files</text>
   <rect x="762" y="138" width="292" height="40" rx="6" fill="#E9F0EA" stroke="#C3D2C7"/><rect x="762" y="138" width="5" height="40" rx="2.5" fill="#1E7A4A"/>
   <text x="776" y="154" class="c ink b" font-size="11" text-anchor="start">checkride</text>
-  <text x="776" y="169" class="s mut" font-size="10" text-anchor="start">a full green or red run: removes fixed keys</text>
+  <text x="776" y="169" class="s mut" font-size="10" text-anchor="start">a full run: each check that passes drops its fixed keys</text>
   <rect x="762" y="184" width="292" height="40" rx="6" fill="#E9F0EA" stroke="#C3D2C7"/><rect x="762" y="184" width="5" height="40" rx="2.5" fill="#8A5A0B"/>
   <text x="776" y="200" class="c ink b" font-size="11" text-anchor="start">checkride baseline</text>
   <text x="776" y="215" class="s mut" font-size="10" text-anchor="start">a person captures today&#x27;s findings: adds keys</text>

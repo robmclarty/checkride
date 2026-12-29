@@ -321,7 +321,7 @@
         </tbody>
       </table>
     </div>
-    <div style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#52675B; margin-top:14px;">✅ default run · ○ opt-in — enable with --include &lt;slot&gt;, --all, or by naming it in checkride.config.json · with targets — runs once the config declares targets · with schemas — runs once the config holds a <a href="docs.html#tools" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">schemas</a> rule · full catalogue in the <a href="api.html" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">API reference</a></div>
+    <div style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#52675B; margin-top:14px;">✅ default run · ○ opt-in — enable with --include &lt;slot&gt;, --all, or by naming its tool in checkride.config.json · with targets — runs once the config declares targets · with schemas — runs once the config holds a <a href="docs.html#tools" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">schemas</a> rule · full catalogue in the <a href="api.html" style="color:#1E7A4A; font-weight:700; border-bottom:2px solid #1E7A4A;">API reference</a></div>
   </div>
 
   <!-- ===================== PACKS & TARGETS ===================== -->
@@ -567,7 +567,7 @@ class Component extends DCLogic {
       fileName = '.check/summary.json → checks[]';
       const status = {
         'default': ['✅ runs in the default gate', GRN],
-        'opt-in': ['○ opt-in — name it in the config, or --include ' + name, AMB],
+        'opt-in': ['○ opt-in — name its tool in the config, or --include ' + name, AMB],
         'targets': ['◇ runs once checkride.config.json declares targets', AMB],
         'schemas': ['◇ runs once checkride.config.json holds a schemas rule', AMB],
       }[mode];

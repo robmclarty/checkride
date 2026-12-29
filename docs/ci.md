@@ -36,6 +36,7 @@ jobs:
         with:
           name: check-report
           path: .check/
+          include-hidden-files: true
 ```
 
 Notes:
@@ -316,6 +317,7 @@ jobs:
         with:
           name: check-report
           path: .check/
+          include-hidden-files: true
 ```
 
 `MISE_TRUSTED_CONFIG_PATHS` trusts the repo's `mise.toml`. The file

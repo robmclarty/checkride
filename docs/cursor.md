@@ -93,10 +93,10 @@ reason in both cases: a broken `dirty` hook costs one skipped gate, and a broken
 `loop_limit: null` plus `failClosed: true` would mean a genuinely broken gate
 could keep a turn from ending forever, so the generated script bounds itself
 rather than the config bounding it. Cursor sends a `loop_count` on the stop
-payload; on the second consecutive **could not run** the script stands down
-instead of blocking again, and a cause nothing in the repo can fix (checkride
-never installed, an `engines` pin the hook's Node fails) stands down on the
-first.
+payload; the second consecutive time checkride is there and **doesn't answer**,
+the script stands down instead of blocking again, and a cause nothing in the
+repo can fix (checkride never installed, an `engines` pin the hook's Node fails)
+stands down on the first.
 
 Neither is silent, and until 0.11.1 that claim rested on stderr — which Cursor
 does not document as reaching a user at all. Its only mention is a Hooks output
@@ -339,11 +339,12 @@ instruction, and the ratchet prunes the baseline on its own regardless.
 
 **The shell parse is a heuristic, in both directions.** `protect` allows any
 command it cannot read as a write, so an exotic spelling — a path built from a
-variable, an `eval`, a heredoc — reaches the file. `dirty` decides from its
-matcher alone, so a write it does not recognize skips the gate for that turn,
-and a command that merely looks write-shaped costs one unnecessary pipeline run.
-Neither is a parser for the shell and neither is trying to be; the file tools
-remain the covered path, and this is the uncovered one narrowed.
+variable, an `eval`, a script fed to `python` in a heredoc — reaches the file.
+`dirty` decides from its matcher alone, so a write it does not recognize skips
+the gate for that turn, and a command that merely looks write-shaped costs one
+unnecessary pipeline run. Neither is a parser for the shell and neither is
+trying to be; the file tools remain the covered path, and this is the uncovered
+one narrowed.
 
 **No progress or completion display.** Covered in full
 [above](#what-the-gate-can-and-cannot-show-you): Cursor's hook API offers no

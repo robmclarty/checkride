@@ -89,7 +89,7 @@ pnpm exec checkride init
 ```
 
 ```text
-checkride init: adopted 1 slot(s); wrote 8 file(s).
+checkride init: adopted 1 slot(s); wrote 6 file(s).
   package manager: pnpm (detected)
   discovered targets:
     "targets": {
@@ -252,7 +252,7 @@ after that run:
 | --- | --- | --- | --- |
 | `web:types` | tsc | `js-lockfile` | `6.0.3` |
 | `api:types`, `api:test` | go | `path` | none |
-| `infra:types` | tofu | `tf-version` | `1.13.1` |
+| `infra:types` | tofu | `tf-version` | `1.13.13` |
 | `api:lint` | golangci-lint | `path` | none |
 | `infra:lint` | tflint | `path` | none |
 | `scripts:lint` | shellcheck | `path` | none |
@@ -264,7 +264,7 @@ pins it. Pin them, and Go with them, in a root `mise.toml`:
 
 ```toml
 [tools]
-go = "1.27.2"
+go = "1.27.5"
 golangci-lint = "2.14.0"
 tflint = "0.64.0"
 shellcheck = "0.11.0"
@@ -404,7 +404,7 @@ fails. Before merging a branch that touches the file,
 ## In CI
 
 The job installs both halves: the Node workspace through pnpm, and the tools
-the `mise.toml` pins through mise. Add `opentofu = "1.13.1"` to that file so
+the `mise.toml` pins through mise. Add `opentofu = "1.13.13"` to that file so
 CI has the CLI `.opentofu-version` names. Then the setup steps the checks
 never run, then the gate:
 
@@ -445,6 +445,7 @@ jobs:
         with:
           name: check-report
           path: .check/
+          include-hidden-files: true
 ```
 
 [Running in CI](./ci.md) explains `--strict` and the recipe for a repo with no
