@@ -10,28 +10,19 @@
  * is the exact release the file names.
  */
 
-import { readFileSync } from 'node:fs';
 import { delimiter, dirname, join, relative } from 'node:path';
 
+import { readText } from '../read.js';
 import type { NixQuery } from './nix.js';
 import { nixCopy } from './nix.js';
 import { findOnPath } from './path.js';
 import { dirsUpTo } from './walk.js';
 
 /** The files rustup reads a directory's toolchain from, in the order it prefers them. */
-const TOOLCHAIN_FILES = ['rust-toolchain.toml', 'rust-toolchain'] as const;
+const TOOLCHAIN_FILES = ['rust-toolchain', 'rust-toolchain.toml'] as const;
 
 /** Where a toolchain file declares the toolchain: the file, relative to the repo root, and its channel when it names one. */
 export type RustToolchainDeclaration = { file: string; channel?: string };
-
-/** The text of the file at `path`, or `null` when there's none to read. */
-function readText(path: string): string | null {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return null;
-  }
-}
 
 /**
  * The channel a toolchain file names: the `channel` key of a
@@ -87,9 +78,10 @@ function rustupFirst(env: PathEnv): { PATH?: string } {
  * unset, so a version an outer shell exported, as mise does for its own Rust,
  * can't override the one the file names (checked against rustup 1.29.1), and
  * rustup's directory first on `PATH` where `env`'s puts another `cargo` before
- * its proxy. Where no file pins it, none, and rustup's own choice stands. A
- * `mise.toml` that pins `rust` is the one gap: mise sets `RUSTUP_TOOLCHAIN`
- * inside the `mise exec` a check runs through, after this clears it.
+ * its proxy. Where no file pins it, none, and rustup's own choice stands. Two
+ * gaps remain: mise sets `RUSTUP_TOOLCHAIN` for a `rust` a `mise.toml` pins,
+ * inside the `mise exec` a check runs through, after this clears it, and a
+ * directory `rustup override set` names has that toolchain over the file's.
  */
 export function toolchainFileEnv(cwd: string, repo: string, env: PathEnv): Readonly<Record<string, string>> {
   return rustToolchainDeclaration(cwd, repo) === null ? {} : { RUSTUP_TOOLCHAIN: '', ...rustupFirst(env) };

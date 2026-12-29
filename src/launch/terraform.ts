@@ -15,12 +15,12 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 import { isRecord } from '../json.js';
 import type { Tool } from '../packs/index.js';
 import { TERRAFORM_TOOLCHAIN, TOFU_TOOLCHAIN } from '../packs/index.js';
+import { readText } from '../read.js';
 import { miseDeclaration } from './mise.js';
 import { dirsUpTo } from './walk.js';
 
@@ -38,18 +38,14 @@ const VERSION_FILES: readonly { file: string; cli: Tool; manager: string }[] = [
  */
 export type TfVersionDeclaration = { file: string; cli: Tool; manager: string; version?: string };
 
-/** The text of the file at `path`, or `null` when there's none to read. */
-function readText(path: string): string | null {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return null;
-  }
-}
-
-/** The exact release a version file's text names, such as `1.5.7`, a leading `v` dropped, or `undefined`. */
+/**
+ * The exact release a version file's text names, such as `1.5.7`, a leading
+ * `v` dropped, or `undefined`. Its `#` comments and blank lines are passed
+ * over, as tfenv passes them.
+ */
 export function exactVersion(text: string): string | undefined {
-  return /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)$/.exec(text.trim())?.[1];
+  const named = text.replace(/#.*/g, '').trim();
+  return /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)$/.exec(named)?.[1];
 }
 
 /**
@@ -102,7 +98,7 @@ type CliVersion = { ok: true; version: string } | { ok: false; detail: string };
 /**
  * The version the CLI at `path` reports through `version -json`, whose
  * `terraform_version` both terraform and tofu fill (checked against
- * Terraform 1.9.8 and OpenTofu 1.13.1), run from `cwd`, where a version
+ * Terraform 1.9.8 and OpenTofu 1.13.13), run from `cwd`, where a version
  * manager reads the file. A probe that fails, or prints no version, says why.
  */
 export function cliVersion(path: string, cwd: string, env: Readonly<Record<string, string | undefined>>): CliVersion {

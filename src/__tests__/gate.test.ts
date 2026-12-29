@@ -642,7 +642,7 @@ describe('runGate — the package manager refused to start the check', () => {
     const stderr = capture();
     await runGate({
       cwd: dir,
-      spawn: printing('ERR_PNPM_NO_SCRIPT'),
+      spawn: printing('ERR_PNPM_NO_SCRIPT  Missing script: check'),
       stdout: capture(),
       stderr,
       pinEnv: pinEnv(),

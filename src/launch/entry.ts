@@ -12,11 +12,11 @@
  * and `doctor` reports as the harness unpinned (D40, D46).
  */
 
-import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { MISE_IDS, runtime } from '../channel.js';
-import { isRecord } from '../json.js';
+import { isRecord, parseRecord } from '../json.js';
+import { readText } from '../read.js';
 import { miseDeclaration } from './mise.js';
 import type { PackageManager } from './package-manager.js';
 import { execCommand, runScript } from './translate.js';
@@ -38,41 +38,20 @@ export function asEntry(entry: EntryLike): EntryCommand {
   return typeof entry === 'string' ? { kind: 'script', pm: entry } : entry;
 }
 
-/** The root `package.json`, parsed, or `null` when there is none or it isn't an object. */
-function readPackageJson(repo: string, read: (path: string) => string | null): Record<string, unknown> | null {
-  const text = read(join(repo, 'package.json'));
-  if (text === null) return null;
-  try {
-    const value: unknown = JSON.parse(text);
-    return isRecord(value) ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-/** A file's text, or `null` when it can't be read. */
-function readText(path: string): string | null {
-  try {
-    return existsSync(path) ? readFileSync(path, 'utf8') : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * The entry command for the repo at `repo`, whose package manager is `pm`
- * (R6.6). `read` reads a file's text, or `null`, so `doctor` can answer from
- * its injected environment.
+ * (R6.6). `read` reads the `package.json`'s text, or `null`, so `doctor` can
+ * answer from its injected environment. A `mise.toml` is always read from disk.
  */
 export function resolveEntry(repo: string, pm: PackageManager, read: (path: string) => string | null = readText): EntryCommand {
-  const pkg = readPackageJson(repo, read);
+  const pkg = parseRecord(read(join(repo, 'package.json')));
   const scripts = pkg?.['scripts'];
   if (isRecord(scripts) && typeof scripts[CHECK_SCRIPT] === 'string') return { kind: 'script', pm };
   if (miseDeclaration(repo, repo, CHECKRIDE_MISE_IDS) !== null) return { kind: 'mise' };
   return pkg !== null ? { kind: 'script', pm } : { kind: 'path' };
 }
 
-/** The full check, as a person types it: `pnpm run check`, `mise exec -- checkride` or `checkride`. */
+/** The full check, as a person types it: `pnpm check`, `mise exec -- checkride` or `checkride`. */
 export function entryText(entry: EntryLike): string {
   const e = asEntry(entry);
   if (e.kind === 'script') return runScript(e.pm, CHECK_SCRIPT);

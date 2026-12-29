@@ -10,9 +10,10 @@ import { join } from 'node:path';
 
 import { describe, expect, test } from 'vitest';
 
+import { TOOLCHAINS, TOOLS } from '../../packs/index.js';
 import { nearestPackageManager } from '../index.js';
 import { loadPinsFile, miseDeclaration, miseToolKeys, miseToolVersions, miseVersion, miseWhereVersion } from '../mise.js';
-import { findOnPath } from '../path.js';
+import { findOnPath, withoutEmptyEntries } from '../path.js';
 import { dirsUpTo } from '../walk.js';
 
 /** Run `body` in a fresh temp directory, removed afterwards. */
@@ -65,6 +66,18 @@ describe('miseToolKeys reads the tools a mise config declares', () => {
     expect([...keys].toSorted()).toEqual(['python', 'trivy', 'uv']);
   });
 
+  test('an escaped quote doesn’t end a string, so a `[` after it opens nothing', () => {
+    const task = ['[tasks.greet]', String.raw`run = "echo \"\033[32mready\033[0m\""`];
+    expect([...miseToolKeys([...task, '[tools]', 'shellcheck = "0.11.0"'].join('\n'))]).toEqual(['shellcheck']);
+  });
+
+  test.each(["'''", '"""'])('a %s script that writes a config of its own declares nothing', (quote) => {
+    const text = ['[tasks.setup]', `run = ${quote}`, "cat > ci/mise.toml <<'EOF' # not \"\"\" an end", '[tools]', 'shfmt = "3.14.1"', 'EOF', quote, '[tools]', 'go = "1.27"'];
+    const lines = quote === '"""' ? text.map((line) => line.replace('""" an', 'an')) : text;
+    expect([...miseToolKeys(lines.join('\n'))]).toEqual(['go']);
+    expect(miseToolVersions(lines.join('\n'))).toEqual(new Map([['go', '1.27']]));
+  });
+
   test("reads this repo's own mise.toml", async () => {
     const text = await readFile(join(import.meta.dirname, '..', '..', '..', 'mise.toml'), 'utf8');
     const keys = miseToolKeys(text);
@@ -106,6 +119,13 @@ describe('miseDeclaration finds the config that declares a tool', () => {
       await writeFile(join(repo, 'mise.toml'), '[tools]\n"github:bnjbvr/cargo-machete" = "0.9.2"\n');
       expect(miseDeclaration(repo, repo, ids)).toEqual({ file: 'mise.toml', id: 'github:bnjbvr/cargo-machete' });
     }));
+
+  test.each([['go', 'golang'], ['gofmt', 'golang'], ['cargo-nextest', 'cargo-nextest']])('%s counts under %s, another name mise takes for it', (bin, id) =>
+    inTemp(async (repo) => {
+      const tool = [...TOOLS, ...TOOLCHAINS].find((t) => t.bin === bin);
+      await writeFile(join(repo, 'mise.toml'), `[tools]\n${id} = "1.0.0"\n`);
+      expect(miseDeclaration(repo, repo, tool?.mise ?? [])).toEqual({ file: 'mise.toml', id });
+    }));
 });
 
 describe('the version mise says it resolved a pin to (R6.3)', () => {
@@ -143,6 +163,11 @@ describe('findOnPath', () => {
       expect(findOnPath('tool', { PATH: `${join(dir, 'plain')}::${join(dir, 'dirs')}` })).toBeNull();
       expect(findOnPath('tool', {})).toBeNull();
     }));
+
+  test('a spawn is given no empty entry either, and an environment without a PATH stays without one', () => {
+    expect(withoutEmptyEntries({ PATH: ':/usr/bin::/bin:', HOME: '/h' })).toEqual({ PATH: '/usr/bin:/bin', HOME: '/h' });
+    expect(withoutEmptyEntries({ HOME: '/h' })).toEqual({ HOME: '/h' });
+  });
 });
 
 describe('nearestPackageManager', () => {
@@ -165,6 +190,18 @@ describe('nearestPackageManager', () => {
       await writeFile(join(repo, 'tools', 'package.json'), JSON.stringify({ packageManager: 'bun@1.2.0' }));
       expect(nearestPackageManager(join(repo, 'tools'), repo)).toBe('bun');
       expect(nearestPackageManager(repo, repo)).toBe('pnpm');
+    }));
+
+  test("a shrinkwrap names npm at the repo root, and says nothing in a package that publishes one", () =>
+    inTemp(async (repo) => {
+      const cli = join(repo, 'packages', 'cli');
+      await mkdir(cli, { recursive: true });
+      await writeFile(join(cli, 'npm-shrinkwrap.json'), '{}');
+      expect(nearestPackageManager(cli, repo)).toBe('pnpm');
+      await writeFile(join(repo, 'npm-shrinkwrap.json'), '{}');
+      expect(nearestPackageManager(cli, repo)).toBe('npm');
+      await writeFile(join(repo, 'yarn.lock'), '');
+      expect(nearestPackageManager(cli, repo)).toBe('yarn');
     }));
 });
 

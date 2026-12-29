@@ -212,6 +212,50 @@ const UNTRUSTED_MISE = [
 /** How each refusal for an untrusted config opens its cause. */
 const UNTRUSTED_CAUSE = "but mise won't read a config file here until it's trusted.";
 
+/**
+ * `yarn <name>` runs a package.json script of that name before the tool, so a
+ * repo whose `cspell` script checks one directory would have it stand in for
+ * the check. `yarn exec` never runs a script, but it does run a copy from
+ * `PATH`, which the pre-flight rules out.
+ */
+describe('a script named after a tool doesn’t run in its place under yarn', () => {
+  const CSPELL = ['exec', 'cspell', '**/*.md', '--no-progress'];
+
+  test('the tool runs through yarn exec, once it is in the tree', () =>
+    withScratch(async (s) => {
+      await s.file('package.json', JSON.stringify({ scripts: { cspell: 'cspell docs/*.md' }, devDependencies: { cspell: '10.0.0' } }));
+      await mkdir(join(s.repo, 'src'));
+      expect(refusalOf(launchCheck('spell', 'pnpm', CSPELL, s.at('.', { pm: 'yarn' })))).toContain('which is not installed in this project');
+      await s.file('node_modules/.bin/cspell', '');
+      for (const rel of ['.', 'src']) {
+        expect(launchCheck('spell', 'pnpm', CSPELL, s.at(rel, { pm: 'yarn' })), rel).toMatchObject({ command: 'yarn', args: ['exec', '--', 'cspell', '**/*.md', '--no-progress'] });
+      }
+      expect(launchCheck('lint', 'pnpm', ['exec', 'oxlint'], s.at('.', { pm: 'yarn' }))).toMatchObject({ command: 'yarn', args: ['oxlint'] });
+      expect(launchCheck('spell', 'pnpm', CSPELL, s.at('.', { pm: 'npm' }))).toMatchObject({ command: 'npx', args: ['--no-install', 'cspell', '**/*.md', '--no-progress'] });
+    }));
+
+  test.each([
+    ['cspell', ['cspell', '**/*.md', '--no-progress']],
+    ['run -T cspell', ['cspell', '**/*.md', '--no-progress']],
+    ['yarn run --top-level cspell --config ../../cspell.json', ['cspell', '**/*.md', '--no-progress']],
+    ['cspell --config other.json', ['exec', '--', 'cspell', '**/*.md', '--no-progress']],
+    ['run -T other', ['exec', '--', 'cspell', '**/*.md', '--no-progress']],
+  ])('a script that only hands over to the tool still runs, the one way yarn 4 reaches a tool the root alone depends on: %s', (script, args) =>
+    withScratch(async (s) => {
+      await s.file('node_modules/.bin/cspell', '');
+      await s.file('packages/web/package.json', JSON.stringify({ scripts: { cspell: script } }));
+      expect(launchCheck('spell', 'pnpm', CSPELL, s.at('packages/web', { pm: 'yarn' }))).toMatchObject({ command: 'yarn', args });
+    }));
+
+  test('an install that writes no node_modules/.bin isn’t searched for one', () =>
+    withScratch(async (s) => {
+      await s.file('package.json', JSON.stringify({ scripts: { cspell: 'cspell docs/*.md' }, devDependencies: { cspell: '10.0.0' } }));
+      await mkdir(join(s.repo, 'node_modules', '.store'), { recursive: true });
+      expect(launchCheck('spell', 'pnpm', CSPELL, s.at('.', { pm: 'yarn' }))).toMatchObject({ command: 'yarn', args: ['exec', '--', 'cspell', '**/*.md', '--no-progress'] });
+      expect(launchCheck('spell', 'pnpm', CSPELL, s.at('.', { pm: 'yarn', staticOnly: true }))).toMatchObject({ command: 'yarn' });
+    }));
+});
+
 describe('the js-lockfile source records the version it installed', () => {
   test('reads node_modules/<package>/package.json, walking up from the check to the repo root', () =>
     withScratch(async (s) => {
@@ -277,6 +321,15 @@ describe('the mise source records the version mise resolved (R6.3)', () => {
       await s.file('mise.toml', '[tools]\nshellcheck = "latest"\n');
       await s.tool('mise', 'echo "mise WARN  mise version 2026.10.12 available" >&2; echo "a notice"; echo "0.11.0"; echo');
       expect(launchCheck('lint', 'pnpm', SHELLCHECK, s.at('.', { pins: MISE_THEN_PATH }))).toMatchObject({ pin: { source: 'mise', version: '0.11.0' } });
+    }));
+
+  test('mise is asked for plain text, since a line it coloured, as it does under CI, would match nothing', () =>
+    withScratch(async (s) => {
+      await s.file('mise.toml', '[tools]\nshellcheck = "0.11"\n');
+      await s.tool('mise', 'if [ -z "$NO_COLOR" ]; then printf "\\033[33mmise WARN\\033[0m unknown field\\n" >&2; else echo "mise WARN  unknown field" >&2; fi; echo "mise ERROR shellcheck is not installed" >&2; exit 1');
+      const refusal = refusalOf(launchCheck('lint', 'pnpm', SHELLCHECK, s.at('.', { pins: MISE_THEN_PATH }))) ?? '';
+      expect(refusal).toContain('shellcheck is not installed');
+      expect(refusal).not.toContain('unknown field');
     }));
 
   test('a pin mise resolves to no release, such as system or a ref, records no version', () =>
@@ -1601,6 +1654,9 @@ describe('under --static-only the js-lockfile source pre-flights every manager (
   test('a Yarn PnP install, which has no node_modules/.bin, counts as installed', () =>
     withScratch(async (s) => {
       await s.file('.pnp.cjs', '');
-      expect(launchCheck('docs', 'pnpm', ['exec', 'markdownlint-cli2'], s.at('.', { staticOnly: true, pm: 'yarn' }))).toMatchObject({ command: 'yarn' });
+      await mkdir(join(s.repo, 'packages', 'web'), { recursive: true });
+      for (const rel of ['.', 'packages/web']) {
+        expect(launchCheck('docs', 'pnpm', ['exec', 'markdownlint-cli2'], s.at(rel, { staticOnly: true, pm: 'yarn' })), rel).toMatchObject({ command: 'yarn' });
+      }
     }));
 });

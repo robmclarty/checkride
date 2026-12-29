@@ -12,6 +12,8 @@ describe('exactVersion', () => {
     ['1.5.7\n', '1.5.7'],
     ['v1.13.1', '1.13.1'],
     ['1.6.0-rc1', '1.6.0-rc1'],
+    ['1.5.7 # keep in step with CI', '1.5.7'],
+    ['# keep in step with CI\n\n1.5.7\n', '1.5.7'],
   ])('%j names the release %s', (text, version) => {
     expect(exactVersion(text)).toBe(version);
   });

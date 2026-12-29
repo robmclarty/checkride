@@ -92,12 +92,7 @@ const REFUSALS: readonly LaunchRefusal[] = [
     fixable: 'environment',
   },
   {
-    marker: 'npm error code EBADENGINE',
-    cause: "the repo's `engines` pin does not match the Node running this process, and npm is configured `engine-strict`",
-    fixable: 'environment',
-  },
-  {
-    marker: 'npm ERR! code EBADENGINE',
+    marker: /npm (?:error|ERR!) code EBADENGINE/,
     cause: "the repo's `engines` pin does not match the Node running this process, and npm is configured `engine-strict`",
     fixable: 'environment',
   },
@@ -105,12 +100,11 @@ const REFUSALS: readonly LaunchRefusal[] = [
     // `repo`, and deliberately: a missing `check` script is one edit away, and it
     // is the one refusal an agent could otherwise *create* to escape the gate.
     // Standing down here would make "delete the check script" a way out.
-    marker: 'ERR_PNPM_NO_SCRIPT',
-    cause: 'this repo has no `check` script for the gate to run',
-    fixable: 'repo',
-  },
-  {
-    marker: 'Missing script:',
+    //
+    // By name, since a script `check` runs in turn prints the same line when
+    // it's the one missing, and there the gate did start: pnpm's
+    // `Missing script: check` and npm's `Missing script: "check"`.
+    marker: /Missing script: "?check(?![\w:.-])/,
     cause: 'this repo has no `check` script for the gate to run',
     fixable: 'repo',
   },
@@ -138,26 +132,15 @@ const REFUSALS: readonly LaunchRefusal[] = [
   // Most specific first: pnpm 11 prints a mismatched version after the same
   // `[ERROR] This project is configured to use ` it prints for another manager.
   {
-    // pnpm 12.14.0: `Error: ERR_PNPM_BAD_PM_VERSION`.
-    marker: 'ERR_PNPM_BAD_PM_VERSION',
+    // pnpm 12.14.0: `Error: ERR_PNPM_BAD_PM_VERSION`. pnpm 11.28.5 prints no
+    // code: `[ERROR] This project is configured to use 10.x of pnpm. Your current pnpm is v11.28.5`.
+    marker: /ERR_PNPM_BAD_PM_VERSION|of pnpm\. Your current pnpm is/,
     cause: "the pnpm running this process isn't a version the repo's `packageManager` pin names, and pnpm refuses to run under it",
     fixable: 'environment',
   },
   {
-    // pnpm 11.28.5 prints no code: `[ERROR] This project is configured to use 10.x of pnpm. Your current pnpm is v11.28.5`.
-    marker: 'of pnpm. Your current pnpm is',
-    cause: "the pnpm running this process isn't a version the repo's `packageManager` pin names, and pnpm refuses to run under it",
-    fixable: 'environment',
-  },
-  {
-    // pnpm 12.14.0: `Error: ERR_PNPM_OTHER_PM_EXPECTED`.
-    marker: 'ERR_PNPM_OTHER_PM_EXPECTED',
-    cause: "the repo's `packageManager` field names another package manager, and pnpm refuses to run in it",
-    fixable: 'environment',
-  },
-  {
-    // pnpm 11.28.5: `[ERROR] This project is configured to use yarn`.
-    marker: '[ERROR] This project is configured to use ',
+    // pnpm 12.14.0: `Error: ERR_PNPM_OTHER_PM_EXPECTED`. pnpm 11.28.5: `[ERROR] This project is configured to use yarn`.
+    marker: /ERR_PNPM_OTHER_PM_EXPECTED|\[ERROR\] This project is configured to use /,
     cause: "the repo's `packageManager` field names another package manager, and pnpm refuses to run in it",
     fixable: 'environment',
   },
@@ -172,10 +155,12 @@ const REFUSALS: readonly LaunchRefusal[] = [
     // every package manager that runs scripts through a shell prints ahead of
     // its own failure: macOS's `sh`, bash 3.2, under pnpm 11.28.5 and npm
     // 11.12.1, `sh: checkride: command not found`; yarn 1.22.22's
-    // `/bin/sh: …` and bun 1.3.10's `/bin/bash: …`; and dash's
-    // `sh: 1: checkride: not found`, on Debian and Ubuntu. A whole line only,
-    // never one a recursive run prefixed with the package it ran in.
-    marker: /^(?:\/\S*\/)?(?:ba|da)?sh(?:: \d+)?: checkride: (?:command )?not found\r?$/m,
+    // `/bin/sh: …` and bun 1.3.10's `/bin/bash: …`; dash's
+    // `sh: 1: checkride: not found`, on Debian and Ubuntu; and bash 5's
+    // `sh: line 1: checkride: command not found`, where that is `sh`, as on
+    // Fedora and Arch. A whole line only, never one a recursive run prefixed
+    // with the package it ran in.
+    marker: /^(?:\/\S*\/)?(?:ba|da)?sh(?:: (?:line )?\d+)?: checkride: (?:command )?not found\r?$/m,
     cause: "the repo's `check` script runs checkride, and nothing installed checkride here",
     fixable: 'install',
   },

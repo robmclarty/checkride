@@ -12,6 +12,7 @@ import {
   installCommand,
   isAvailableUnder,
   isPnPInstall,
+  writesNoBins,
   launchRefusal,
   resolveSlotTool,
   SPAWN_FAILED_MARKER,
@@ -30,6 +31,7 @@ describe('detectPackageManager', () => {
   test('maps each lockfile to its package manager', () => {
     expect(withFiles(['pnpm-lock.yaml'])).toBe('pnpm');
     expect(withFiles(['package-lock.json'])).toBe('npm');
+    expect(withFiles(['npm-shrinkwrap.json'])).toBe('npm');
     expect(withFiles(['yarn.lock'])).toBe('yarn');
     expect(withFiles(['bun.lock'])).toBe('bun');
     expect(withFiles(['bun.lockb'])).toBe('bun');
@@ -42,6 +44,18 @@ describe('detectPackageManager', () => {
   test('the packageManager field wins over a conflicting lockfile', () => {
     expect(withFiles(['pnpm-lock.yaml'], 'yarn@3.6.1')).toBe('yarn');
     expect(withFiles(['package-lock.json'], 'bun@1.1.0')).toBe('bun');
+  });
+
+  test.each([['a number', 5], ['a list', ['bun@1.1.0']], ['null', null]])('a packageManager field that is %s declares nothing', async (_, packageManager) => {
+    const dir = await mkdtemp(join(tmpdir(), 'checkride-pm-'));
+    try {
+      await writeFile(join(dir, 'package.json'), JSON.stringify({ packageManager }));
+      expect(detectPackageManager({ cwd: dir })).toBe('pnpm');
+      await writeFile(join(dir, 'package.json'), 'null');
+      expect(detectPackageManager({ cwd: dir })).toBe('pnpm');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   test('an unknown packageManager field falls through to the lockfile', () => {
@@ -142,6 +156,18 @@ describe('translateExec', () => {
     expect(translateExec('pnpm', run, 'npm')).toEqual({ command: 'npm', args: run });
     expect(translateExec('pnpm', run, 'yarn')).toEqual({ command: 'yarn', args: run });
     expect(translateExec('pnpm', run, 'bun')).toEqual({ command: 'bun', args: run });
+  });
+
+  test("a script's own arguments reach it under npm, which keeps a flag before `--` for itself", () => {
+    for (const [given, passed] of [
+      [['api', '--strict'], ['api', '--', '--strict']],
+      [['api', 'src', '--strict'], ['api', '--', 'src', '--strict']],
+      [['--silent', 'api', '--strict'], ['--silent', '--', 'api', '--strict']],
+      [['api', '--', '--strict'], ['api', '--', '--strict']],
+    ] as const) {
+      expect(translateExec('pnpm', ['run', ...given], 'npm').args, given.join(' ')).toEqual(['run', ...passed]);
+    }
+    expect(translateExec('pnpm', ['run', 'api', '--strict'], 'yarn').args).toEqual(['run', 'api', '--strict']);
   });
 
   test('leaves a custom check command untranslated', () => {
@@ -265,6 +291,12 @@ describe('resolveSlotTool', () => {
     expect(resolveSlotTool('/Users/dev/repo', 'oxlint', tree([outside, marker]))).toBeNull();
   });
 
+  test("a package that publishes a shrinkwrap isn't the top of the repo", () => {
+    const rootBin = join('/repo', 'node_modules', '.bin', 'oxlint');
+    const published = join('/repo/packages/cli', 'npm-shrinkwrap.json');
+    expect(resolveSlotTool('/repo/packages/cli', 'oxlint', tree([rootBin, published]))).toBe(rootBin);
+  });
+
   test('does not confuse one tool for another', () => {
     const bin = join('/repo', 'node_modules', '.bin', 'oxlint');
     expect(resolveSlotTool('/repo', 'markdownlint-cli2', tree([bin]))).toBeNull();
@@ -282,9 +314,18 @@ describe('isPnPInstall', () => {
     expect(isPnPInstall('/repo', tree([join('/repo', 'node_modules', '.bin', 'oxlint')]))).toBe(false);
   });
 
-  test('does not walk up — PnP is per-project', () => {
-    // A parent's .pnp.cjs says nothing about how this project is installed.
-    expect(isPnPInstall('/repo/packages/web', tree([join('/repo', '.pnp.cjs')]))).toBe(false);
+  test("counts a workspace package under the root's install, and nothing above the repo", () => {
+    expect(isPnPInstall('/repo/packages/web', tree([join('/repo', '.pnp.cjs'), join('/repo', 'yarn.lock')]))).toBe(true);
+    // A .pnp.cjs in some parent of the checkout says nothing about how this project is installed.
+    expect(isPnPInstall('/dev/repo/packages/web', tree([join('/dev', '.pnp.cjs'), join('/dev/repo', '.git')]))).toBe(false);
+  });
+});
+
+describe('writesNoBins', () => {
+  test('is true under Plug’n’Play and Yarn’s pnpm linker, and false for an install with a .bin', () => {
+    expect(writesNoBins('/repo', tree([join('/repo', '.pnp.cjs')]))).toBe(true);
+    expect(writesNoBins('/repo/packages/web', tree([join('/repo', 'node_modules', '.store')]))).toBe(true);
+    expect(writesNoBins('/repo', tree([join('/repo', 'node_modules', '.bin', 'oxlint')]))).toBe(false);
   });
 });
 
@@ -385,6 +426,7 @@ describe('launchRefusal', () => {
     ['yarn 1.22.22', 'yarn run v1.22.22\n$ checkride --strict\n/bin/sh: checkride: command not found\nerror Command failed with exit code 127.'],
     ['bun 1.3.10', '$ checkride --strict\n/bin/bash: checkride: command not found\nerror: script "check" exited with code 127'],
     ['dash, on Debian and Ubuntu', '\n> check\n> checkride\n\nsh: 1: checkride: not found\n'],
+    ['bash 5 as sh, on Fedora and Arch', '\n> check\n> checkride\n\nsh: line 1: checkride: command not found\n'],
   ])('recognizes %s finding no checkride, as an install to make', (_name, output) => {
     expect(launchRefusal(output)?.fixable).toBe('install');
   });
@@ -399,6 +441,15 @@ describe('launchRefusal', () => {
     ['turbo', 'b:check: sh: checkride: command not found\n'],
     ['a test that prints the line inside its own', 'expected "sh: checkride: command not found" to be empty\n'],
   ])("a sub-script's line under %s is not a refusal", (_name, output) => {
+    expect(launchRefusal(output)).toBeNull();
+  });
+
+  /** The `check` script started, then ran a script the repo doesn't have: a red to fix, in the script. */
+  test.each([
+    ['pnpm', '$ pnpm run biuld && checkride\n[ERR_PNPM_NO_SCRIPT] Missing script: biuld\n'],
+    ['npm', 'npm error Missing script: "biuld"\n'],
+    ['a name that starts with check', 'npm error Missing script: "check:types"\n[ERR_PNPM_NO_SCRIPT] Missing script: check-all\n'],
+  ])("%s missing a script the `check` script runs is not a refusal", (_name, output) => {
     expect(launchRefusal(output)).toBeNull();
   });
 

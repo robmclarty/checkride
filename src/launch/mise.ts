@@ -16,6 +16,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 
+import { errorMessage } from '../errors.js';
 import { dirsUpTo } from './walk.js';
 
 /** The config files mise reads in each directory that the source looks in. */
@@ -42,7 +43,8 @@ function unquoted(line: string): Unquoted[] {
   for (let at = 0; at < line.length; at += 1) {
     const ch = line.charAt(at);
     if (quote !== null) {
-      if (ch === quote) quote = null;
+      if (ch === '\\' && quote === '"') at += 1;
+      else if (ch === quote) quote = null;
     } else if (ch === '"' || ch === "'") {
       quote = ch;
     } else {
@@ -50,6 +52,14 @@ function unquoted(line: string): Unquoted[] {
     }
   }
   return out;
+}
+
+/** A comment, or a string in any of TOML's four forms: what a search for the multi-line two has to step over whole. */
+const TOKEN = /#.*|"""(?:\\[^]|[^\\])*?"{3,5}|'''[^]*?'{3,5}|"(?:\\.|[^"\\\n])*"|'[^'\n]*'/g;
+
+/** A config's lines, each multi-line string emptied first, so a script inside one is never read as TOML. */
+function tomlLines(text: string): string[] {
+  return text.replace(TOKEN, (token) => (/^(?:"""|''')/.test(token) ? '""' : token)).split(/\r?\n/);
 }
 
 /** The index of the first `ch` in `line` outside quotes, or -1. */
@@ -120,7 +130,7 @@ function scanLine(state: ScanState, raw: string): string | null {
 export function miseToolKeys(text: string): Set<string> {
   const state: ScanState = { table: [], depth: 0 };
   const keys = new Set<string>();
-  for (const raw of text.split(/\r?\n/)) {
+  for (const raw of tomlLines(text)) {
     const tool = scanLine(state, raw);
     if (tool !== null) keys.add(tool);
   }
@@ -239,7 +249,8 @@ const UNTRUSTED_PATH = /^Config files in (.+) are not trusted\b/;
  */
 function askMise(mise: string, args: readonly string[], cwd: string, env: Readonly<Record<string, string | undefined>>): MiseAnswer {
   try {
-    const stdout = execFileSync(mise, args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: MISE_WHICH_TIMEOUT_MS });
+    // NO_COLOR: mise colours its lines under `CI` or a forced colour, and a coloured one matches nothing below.
+    const stdout = execFileSync(mise, args, { cwd, env: { ...env, NO_COLOR: '1' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: MISE_WHICH_TIMEOUT_MS });
     return { ok: true, stdout };
   } catch (error) {
     const stderr = error instanceof Error && 'stderr' in error ? String(error.stderr) : '';
@@ -328,7 +339,7 @@ function pinLine(table: string[], raw: string): { tool: string; version: string 
 export function miseToolVersions(text: string): ReadonlyMap<string, string> | { problem: string } {
   const table: string[] = [];
   const pins = new Map<string, string>();
-  for (const raw of text.split(/\r?\n/)) {
+  for (const raw of tomlLines(text)) {
     const read = pinLine(table, raw);
     if (read === null) continue;
     if ('problem' in read) return read;
@@ -347,7 +358,7 @@ export function loadPinsFile(path: string): ReadonlyMap<string, string> {
   try {
     text = readFileSync(path, 'utf8');
   } catch (error) {
-    throw new Error(`invalid ${path}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    throw new Error(`invalid ${path}: ${errorMessage(error)}`, { cause: error });
   }
   const pins = miseToolVersions(text);
   if ('problem' in pins) throw new Error(`invalid ${path}: ${pins.problem}`);

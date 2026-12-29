@@ -8,7 +8,7 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 
 /** True when `file` is a regular file this process may execute. */
-function isExecutable(file: string): boolean {
+export function isExecutable(file: string): boolean {
   try {
     accessSync(file, constants.X_OK);
     return statSync(file).isFile();
@@ -18,10 +18,19 @@ function isExecutable(file: string): boolean {
 }
 
 /**
+ * `env` with the empty entries of its `PATH` dropped, for a spawn that names
+ * its executable by name: the system reads an empty entry as the working
+ * directory, so a stray `::` could run a file from the checkout being checked.
+ */
+export function withoutEmptyEntries(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> {
+  const path = env['PATH'];
+  return path === undefined ? { ...env } : { ...env, PATH: path.split(delimiter).filter((dir) => dir !== '').join(delimiter) };
+}
+
+/**
  * The first executable named `bin` in `env.PATH`'s directories, in order, or
- * `null` when none has one. An empty entry is skipped rather than read as the
- * working directory, so a stray `::` in `PATH` can't run a file from the
- * checkout being checked.
+ * `null` when none has one. An empty entry is skipped, as every spawn's
+ * `PATH` has it dropped ({@link withoutEmptyEntries}).
  */
 export function findOnPath(bin: string, env: Readonly<Record<string, string | undefined>>): string | null {
   for (const dir of (env['PATH'] ?? '').split(delimiter)) {

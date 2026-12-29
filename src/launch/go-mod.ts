@@ -17,9 +17,10 @@
  * `require` names. Which files a module holds is the caller's to list.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join, posix, relative } from 'node:path';
 
+import { readText } from '../read.js';
 import { dirsUpTo } from './walk.js';
 
 /** The file a Go module declares itself in. */
@@ -119,15 +120,6 @@ function nearestGoMod(cwd: string, repo: string): string | null {
   return dirsUpTo(cwd, repo).map((dir) => join(dir, GO_MOD)).find((path) => existsSync(path)) ?? null;
 }
 
-/** The text of the file at `path`, or `null` when it can't be read. */
-function readText(path: string): string | null {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return null;
-  }
-}
-
 /** Where the `go.mod` at `path` declares `goTool`, named relative to `repo`, or `null` when it doesn't. */
 function declarationIn(path: string, repo: string, goTool: string): GoModDeclaration | null {
   const text = readText(path);
@@ -136,15 +128,19 @@ function declarationIn(path: string, repo: string, goTool: string): GoModDeclara
   return { file: relative(repo, path) || GO_MOD, ...(version !== undefined ? { version } : {}) };
 }
 
+/** The directories the `go.work` in `dir` uses, as its `use` directives name them, in order; none when it can't be read. */
+function usedDirs(dir: string): string[] {
+  const work = readText(join(dir, GO_WORK));
+  return work === null ? [] : directives(work).filter((d) => d.verb === 'use').flatMap((d) => d.args.slice(0, 1));
+}
+
 /**
  * Where a workspace at `dir` declares `goTool`: the first module its
  * `go.work` uses whose `go.mod` has a `tool` directive for it, as `go tool`
  * finds one from a workspace root.
  */
 function workspaceDeclaration(dir: string, repo: string, goTool: string): GoModDeclaration | null {
-  const work = readText(join(dir, GO_WORK));
-  const uses = work === null ? [] : directives(work).filter((d) => d.verb === 'use').flatMap((d) => d.args.slice(0, 1));
-  for (const use of uses) {
+  for (const use of usedDirs(dir)) {
     const found = declarationIn(join(dir, use, GO_MOD), repo, goTool);
     if (found !== null) return found;
   }
@@ -192,8 +188,7 @@ export function usePattern(dir: string): string {
  * no `use` it can read.
  */
 export function goPackagePatterns(root: string): string[] {
-  const work = readText(join(root, GO_WORK));
-  const uses = work === null ? [] : directives(work).filter((d) => d.verb === 'use').flatMap((d) => d.args.slice(0, 1));
+  const uses = usedDirs(root);
   return uses.length === 0 ? ['./...'] : uses.map(usePattern);
 }
 

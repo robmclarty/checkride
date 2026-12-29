@@ -24,13 +24,14 @@ export type { ModuleImports } from './go-mod.js';
 export { expandGoPackages, goImports, goPackagePatterns, readGoWorkspace, takesGoPackages, usePattern, withDependents } from './go-mod.js';
 export { expandOdinPackage, noOdinPackageReason, noOdinProgramReason, odinPackage, takesOdinPackage } from './odin-package.js';
 export type { PackageManager } from './package-manager.js';
-export { detectPackageManager, nearestPackageManager } from './package-manager.js';
+export { detectPackageManager, lockfilesOf, nearestPackageManager } from './package-manager.js';
 export type { LaunchRefusal } from './refusal.js';
 export { launchRefusal, SPAWN_FAILED_MARKER } from './refusal.js';
 export type { MiseAnswer } from './mise.js';
 export { loadPinsFile, miseHasInstalled, miseWhereVersion, PINS_ENV } from './mise.js';
 export { nixCopy } from './nix.js';
-export { execTool, execUsesGlobalCache, installCommand, installedVersion, isPnPInstall, jsLockfileDeclares, resolveSlotTool } from './js-lockfile.js';
+export { findOnPath, isExecutable, withoutEmptyEntries } from './path.js';
+export { execTool, execUsesGlobalCache, installCommand, installedVersion, isPnPInstall, jsLockfileDeclares, resolveSlotTool, toolSpawn, writesNoBins } from './js-lockfile.js';
 export type { Launch, LaunchContext, OverrideCause, Spawn } from './resolve.js';
 export {
   chainCanRun,

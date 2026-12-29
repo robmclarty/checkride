@@ -12,7 +12,7 @@
  * variable but not the way out, so a red check gets one line that does.
  */
 
-import { PACKS } from '../packs/index.js';
+import { packNamed } from '../packs/index.js';
 
 /**
  * The variables that stop a tool reaching the network, which a check whose
@@ -27,7 +27,7 @@ const NETWORK_BLOCKING: ReadonlySet<string> = new Set(['GOPROXY', 'CARGO_NET_OFF
  * with no pack, every check in a repo without targets, sets none.
  */
 export function packEnv(pack: string | undefined, network = false): Readonly<Record<string, string>> {
-  const env = (pack === undefined ? undefined : Object.values(PACKS).find((p) => p.name === pack)?.env) ?? {};
+  const env = packNamed(pack)?.env ?? {};
   return network ? Object.fromEntries(Object.entries(env).filter(([name]) => !NETWORK_BLOCKING.has(name))) : env;
 }
 

@@ -13,8 +13,10 @@
  * orchestrator sits a check out where it isn't.
  */
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+
+import { readText } from '../read.js';
 
 /** The token an argument carries the package name in, as `-vet-packages:{odin-package}` does: a part of the argument, not the whole. */
 const ODIN_PACKAGE_PLACEHOLDER = '{odin-package}';
@@ -90,15 +92,6 @@ function odinFilesIn(dir: string): string[] {
     return readdirSync(dir).filter((name) => name.endsWith('.odin')).toSorted();
   } catch {
     return [];
-  }
-}
-
-/** The text of the file at `path`, or `null` where it can't be read. */
-function readText(path: string): string | null {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return null;
   }
 }
 
