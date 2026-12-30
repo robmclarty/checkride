@@ -350,10 +350,10 @@ Contract before moving the pin.
 - The publish workflow installs its tools from no cache, since another run can
   write one. The release workflow's `contents: write` goes to the one job that
   needs it.
-- The dependency audit has no critical or high advisory left. cross-spawn and
-  semver cleared with a re-resolve, and tar with an override to 8, since
-  `@vvago/vale` still asks for 7. None of them ships: the package has no
-  runtime dependencies.
+- The dependency audit has no advisory left but two whose fix the repo patches
+  in itself. cross-spawn and semver cleared with a re-resolve. tar, katex and
+  minimatch took an override, each to a release its parent doesn't ask for yet.
+  None of them ships: the package has no runtime dependencies.
 - The toolchains the end-to-end tests run on move past 16 advisories, three of
   them critical: Python 3.14.11, uv 0.13.17 and OpenTofu 1.13.13. So do the
   examples that pinned a release with one, to fallow 3.44.0 and to vale 3.25.1

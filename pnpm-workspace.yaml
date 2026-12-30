@@ -48,8 +48,8 @@ minimumReleaseAgeExclude:
 # This package declares no runtime `dependencies` at all, so every entry here is
 # dev-only and none reach the shipped tarball. Each is scoped to its advisory's
 # vulnerable range so only the affected instances are rewritten, and capped to
-# the major the parent expects rather than jumping to a new major. tar is the
-# one exception, and its entry says why.
+# the major the parent expects rather than jumping to a new major. tar, katex
+# and minimatch are the exceptions, and each entry says why.
 #
 # Re-check these on every dependency bump — an entry goes stale in either
 # direction, and both have bitten:
@@ -90,6 +90,19 @@ overrides:
   # `pnpm exec vale --version` answers. Retire the entry when vale declares a
   # tar that `pnpm audit` passes.
   'tar@<8.0.2': '^8.0.2' # GHSA-3wwj-8j6r-q339 and 22 more, via @vvago/vale
+  # markdownlint's math extension declares katex ^0.16.0, and the fix is only
+  # in 0.18.2. The extension calls katex to write HTML, which markdownlint
+  # never asks it for, so any katex that loads will do. Retire the entry when
+  # the extension declares one that `pnpm audit` passes.
+  'katex@<0.18.2': '^0.18.2' # GHSA-238p-pmpm-9mq7 (low), via markdownlint-cli2
+  # stryker declares minimatch ~10.2.4, and both fixes are only in 11, which
+  # reads some patterns differently. stryker asks it which files to mutate and
+  # which to keep out of the sandbox. On 2026-12-29, 10.2.6 and 11.0.28 gave
+  # the same answer for every pattern in stryker.config.mjs and every file in
+  # this repo. When either moves, see that stryker still finds as many files to
+  # mutate, and run the mutation canary in `pnpm test:e2e`. Retire the entry
+  # when stryker declares a minimatch that `pnpm audit` passes.
+  'minimatch@>=7.0.0 <11.0.8': '^11.0.8' # GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (moderate), via @stryker-mutator/core
 
 # Patched dependencies: fixes upstream hasn't shipped yet.
 # Each entry names the issue it carries and how to tell it's done.
@@ -158,18 +171,6 @@ overrides:
 # `pnpm check --include security`. A picomatch release without the fix needs
 # the patch made again for the new version, since an entry names the version
 # it patches.
-#
-# katex's low advisory (GHSA-238p-pmpm-9mq7, katex <0.18.2, via markdownlint's
-# micromark-extension-math) stays. It sits below the `security` slot's
-# `--audit-level=high`, so it never gates, and its fix, 0.18.2, is outside
-# micromark-extension-math's `^0.16.0` range, so an override would hand
-# markdownlint a minor it never declared.
-#
-# minimatch's two moderate advisories (GHSA-g3hv-75wg-m249 and
-# GHSA-c859-jr93-m5j4, minimatch <11.0.8, via @stryker-mutator/core) stay for
-# the same reasons. They never gate, stryker pins `~10.2.4`, and 11 changes
-# which paths a pattern matches. Stryker reaches neither: it passes no
-# `optimizationLevel` and never calls `escape()`.
 patchedDependencies:
   '@vvago/vale@3.25.1': patches/@vvago__vale@3.25.1.patch
   braces@3.0.3: patches/braces@3.0.3.patch
