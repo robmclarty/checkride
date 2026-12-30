@@ -9,7 +9,7 @@
  * directory — never torn.
  */
 
-import { open, rename, rm } from 'node:fs/promises';
+import { rename, rm, writeFile } from 'node:fs/promises';
 
 /** How many atomic writes this process has started. */
 let writes = 0;
@@ -57,19 +57,17 @@ export async function writeFileAtomic(path: string, data: string | Uint8Array): 
   await write.finally(() => { underWay.delete(write); });
 }
 
-/** One atomic write: the temp file, the flush and the rename. */
+/**
+ * One atomic write: the temp file, the flush and the rename. `writeFile` does
+ * the flush, since under yarn's Plug'n'Play the `fs` a process gets is yarn's
+ * own, and a file handle opened from it has no working `sync()`.
+ */
 async function replaceFile(path: string, data: string | Uint8Array): Promise<void> {
   // The count keeps two writes of one path in one process on temp files of their own.
   writes += 1;
   const tmp = `${path}.${process.pid}.${writes}.tmp`;
   try {
-    const handle = await open(tmp, 'w');
-    try {
-      await handle.writeFile(data);
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
+    await writeFile(tmp, data, { flush: true });
     await rename(tmp, path);
   } catch (err) {
     await rm(tmp, { force: true });

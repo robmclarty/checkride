@@ -8,6 +8,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Checks run in a repo that uses yarn's Plug'n'Play.** Every run there has
+  stopped with `checkride: Method not implemented.` and exit 2 since 0.9.3.
+  Plug'n'Play is how yarn 2 and later install unless `.yarnrc.yml` sets another
+  `nodeLinker`. It gives each process an `fs` of yarn's own, where an open file
+  has no working `sync()`, and checkride called that to flush each file it
+  writes to `.check/`. The files are flushed as before, by a call yarn has.
 - **A red stop gate blocks in a yarn 1 repo.** yarn 1 prints lines of its own
   above and below a command's output, so what the gate printed wasn't the JSON
   a harness reads, and Claude Code let the turn end on a red check. The gate
