@@ -1463,8 +1463,9 @@ a `targets` block and written the way `target add` writes it, unless
 `--dry-run`. A config that already declares `targets`, or includes a file that
 does, is left alone. So is a local target's file, which can't declare any:
 typed in that target's directory, `init` writes the rest of its files and names
-the targets it found there. The go, rust, python, terraform and odin targets it
-proposes follow the rules `--discover` gives above. `init` runs each default-on catalogue check once to see what
+the targets it found there that the repo could still declare. The go, rust,
+python, terraform and odin targets it proposes follow the rules `--discover`
+gives above. `init` runs each default-on catalogue check once to see what
 fails, never an opt-in one, a custom check or `unclaimed`, under the config
 it would write, the targets it proposes included, `--dry-run` too, or the
 repo's own config when it has one, and names each by its check name,
@@ -2296,17 +2297,24 @@ read against the directory the command was typed in.
   custom check's name becomes that check in each of the directory's targets
   that has it, and a token that selects nothing there exits 2. The line
   reads `running as --only <tokens>`.
-- Every other command acts on the whole repo, and the line reads
+- Every other command named above acts on the whole repo, and the line reads
   `running doctor for the whole repo`, with `fix`, `baseline`,
   `baseline diff`, `recover`, `triage`, `qa` or `the gate` in `doctor`'s
   place. `gate --if-dirty` runs when an edit is marked at the root or in the
   directory it was typed in, where hooks installed there mark theirs.
+- `agent-setup`, and `init` in a directory that holds a config, make the same
+  search, and still write their files in the directory they're typed in. The
+  checks they read are the ones a run there runs, from the config found: the
+  stanza lists them, `init` probes no other, and `init --baseline` captures
+  them as `baseline --only <the directory's targets>` does from the root. The
+  line reads `reading the checks of <targets>`. Where there's no config,
+  `init` searches for none and sets up a project of its own.
 - A config above that declares a local target or includes a file, and can't
   be loaded, exits 2 with its own error, ending
-  `(in <path>, the config above this directory)`. For `gate` that error is a
-  "could not run" verdict in the harness's protocol instead, as it is for a
-  config of its own that it can't read. Any other config above that can't be
-  loaded is passed over.
+  `(in <path>, the config above this directory)`, before anything is written.
+  For `gate` that error is a "could not run" verdict in the harness's protocol
+  instead, as it is for a config of its own that it can't read. Any other
+  config above that can't be loaded is passed over.
 
 A top-level key the config schema doesn't declare is no error, since nothing
 reads it, but a run, `fix` and `doctor` each print a warning on stderr naming

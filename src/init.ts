@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, posix } from 'node:path';
 
 import type { Adapter, Slot } from './adapters.js';
 import { ADAPTERS, SLOTS, TARGET_SLOTS } from './adapters.js';
@@ -32,24 +32,25 @@ import { observedChecks, runBaseline, stoppedShort } from './baseline-command.js
 import type { Host } from './channel.js';
 import { currentHost, hasBinary, hostName, MISE_IDS } from './channel.js';
 import { claudeMd, claudeMdEdit, STANZA_BEGIN_PREFIX } from './claude-md.js';
-import type { CheckrideConfig, CustomCheck, ResolvedCheck, SlotConfig } from './config.js';
-import { configSchemaUrl, configuredBy, loadConfig, resolveChecks, tsTargets, validateConfigObject } from './config.js';
+import type { CheckrideConfig, Claim, CustomCheck, ResolvedCheck, SlotConfig } from './config.js';
+import { composedConfig, configSchemaUrl, configuredBy, loadConfig, resolveChecks, tsTargets, validateConfigObject } from './config.js';
 import { errorMessage } from './errors.js';
 import type { JsonRecord } from './json.js';
 import { inStyleOf, isRecord, keysOf, withoutMark } from './json.js';
 import type { CheckOutcome } from './links.js';
 import type { CheckRun, Out, SummaryCheck } from './orchestrator/index.js';
 import { NULL_OUT, runChecks, selectChecks } from './orchestrator/index.js';
-import type { EntryLike, PackageManager } from './launch/index.js';
+import type { EntryCommand, EntryLike, PackageManager } from './launch/index.js';
 import { detectPackageManager, entryCheckride, entryText, entryTextWith, failureLine, jsLockfileDeclares, resolveEntry, setupHint } from './launch/index.js';
 import { packNamed, PACKS } from './packs/index.js';
 import { readTextAsync } from './read.js';
 import { packageVersion, readResource } from './resources.js';
 import { readRawConfig, writeTargetChange } from './target-files.js';
-import type { ProposedTarget, TargetChange, Unreached } from './targets/index.js';
+import type { ProposedTarget, Target, TargetChange, Unreached } from './targets/index.js';
 import {
   addTarget,
   checkName,
+  configuredTargets,
   declaresTargets,
   discoverTargets,
   findUnreached,
@@ -60,6 +61,7 @@ import {
   markedPack,
   markerAt,
   rootRunsTsTool,
+  takesTarget,
   unreachedLine,
   unreachedNote,
 } from './targets/index.js';
@@ -122,7 +124,16 @@ export type InitOptions = {
   removeHooks?: readonly HookName[];
   /** Which harnesses to write them for (`--harness <a,b>`). Omitted → detected. */
   harnesses?: readonly HarnessName[];
+  /**
+   * Existing mode: the config above that claims `cwd`, which is then a local
+   * target's directory or an included file's and no repo of its own. Its
+   * checks are read and run from that config's root, narrowed to the targets a
+   * run typed in `cwd` covers, while every file is still written in `cwd`.
+   */
+  claim?: Claim | null;
   stdout?: Out;
+  /** Where the `--baseline` capture says what it ran and wrote. Omitted, the process's stderr. */
+  stderr?: Out;
   slots?: readonly Slot[];
   adapters?: readonly Adapter[];
   /**
@@ -140,8 +151,8 @@ export type InitOptions = {
    * slot with no extractor still falls back to a `false` disable.
    */
   baseline?: boolean;
-  /** Existing mode + `--baseline`: capture the committed baseline (injectable). */
-  captureBaseline?: (cwd: string) => Promise<void>;
+  /** Existing mode + `--baseline`: capture the committed baseline at `cwd`, of the targets `only` names or of every check (injectable). */
+  captureBaseline?: (cwd: string, only: string[] | null) => Promise<void>;
   /**
    * Discovery for existing mode (R11.4); injectable so tests can propose
    * targets a real tree's packs can't yet. Defaults to `discoverTargets`.
@@ -476,7 +487,7 @@ export function buildStanza(
     '',
     ...(activeSlots.includes('struct') ? structSection() : []),
     ...(proseExemplars !== null ? proseSection(proseExemplars) : []),
-    `Active checks in this repo: ${activeSlots.join(', ')}.`,
+    `Active checks in this repo: ${activeSlots.join(', ') || 'none'}.`,
     ...notCoveredSection(notCovered),
   ].join('\n');
 }
@@ -817,6 +828,22 @@ async function writePackage(w: Writer, dir: string, pkgName: string, value: stri
 
 /** The slots and adapters a command resolves checks from. */
 type Catalogue = { slots: readonly Slot[]; adapters: readonly Adapter[] };
+
+/**
+ * Where a directory's checks are read and run, and which of them are its own:
+ * the directory and every check, `only` being `null`, or, where a config above
+ * claims it, that config's root and the targets a run typed in the directory
+ * covers. `at` is the directory's path below `cwd`.
+ */
+type Home = { cwd: string; at: string; only: string[] | null };
+
+/** What a directory's checks resolve from: its {@link Home}, the config there, and the catalogue. */
+type Source = Catalogue & Home & { config: CheckrideConfig | null };
+
+/** The home of the directory `cwd`, `claim` being the config above that claims it. */
+function homeOf(cwd: string, claim: Claim | null = null): Home {
+  return claim === null ? { cwd, at: '.', only: null } : { cwd: claim.root, at: claim.at, only: claim.targets };
+}
 
 /** The hook-writing slice of the init/agent-setup options. */
 type HookSelection = {
@@ -1214,8 +1241,8 @@ async function writeLangScaffold(w: Writer, s: LangScaffold): Promise<string[]> 
   await put(w, CONFIG_FILE, `${JSON.stringify(config, null, 2)}\n`);
   await put(w, 'LICENSE', licenseText(s.license, s.author ?? s.name));
   await put(w, 'README.md', readme(s.name, s.lang === 'go' ? 'Go' : 'Rust', 'mise exec -- checkride   '));
-  const active = activeCheckSlots(w.cwd, SLOTS, ADAPTERS, validateConfigObject(config, join(w.cwd, CONFIG_FILE), w.cwd));
-  await put(w, 'AGENTS.md', agentsMd(active, { kind: 'mise' }));
+  const active = activeChecks({ slots: SLOTS, adapters: ADAPTERS, ...homeOf(w.cwd), config: validateConfigObject(config, join(w.cwd, CONFIG_FILE), w.cwd) });
+  await put(w, 'AGENTS.md', agentsMd(active.map(checkName), { kind: 'mise' }));
   await put(w, 'CLAUDE.md', claudeMd());
   return [...s.pin.setup, ...plan.setup, 'mise exec -- checkride'];
 }
@@ -1349,44 +1376,39 @@ function splitAdd(add: readonly string[]): { publishAdds: Set<string>; fileAdds:
   return { publishAdds, fileAdds };
 }
 
-/**
- * The ts slots a default run under `config` leaves to no tool while configs
- * for them sit in the packages below their target (#12), or none when the
- * file list can't be read.
- */
-async function unreachedChecks(cwd: string, slots: readonly Slot[], adapters: readonly Adapter[], config: CheckrideConfig | null): Promise<Unreached[]> {
-  const resolved = resolveChecks({ slots, adapters, config, cwd });
-  return findUnreached(cwd, tsTargets(selectChecks(resolved, {})), config?.unclaimed?.ignore ?? []).catch(() => []);
+/** The checks a `checkride` typed in the directory of `source` selects, the ones that sit out with no tool among them. */
+function selectedChecks(source: Source): ResolvedCheck[] {
+  return selectChecks(resolveChecks(source), { only: source.only });
 }
 
 /**
- * The stanza's active-check list: the selection a default `checkride` run
- * makes, resolved config-aware, from disk unless `config` is one a scaffold
- * is about to write. `inventory()` is the wrong input
- * here — it has detection semantics and never reads checkride.config.json, so
- * it under-reports the gate (opt-in slots the config opts in, custom checks)
- * to the exact audience the stanza exists to inform. Mirrors `doctor`'s
- * `defaultActive` derivation.
+ * The ts slots a run of `source` leaves to no tool while configs for them sit
+ * in the packages below their target (#12), or none when the file list can't
+ * be read.
  */
-function activeCheckSlots(cwd: string, slots: readonly Slot[], adapters: readonly Adapter[], config: CheckrideConfig | null = loadConfig(cwd)): string[] {
-  // A target's check is named `<target>:<slot>`, as `--only` takes it.
-  return activeChecks(resolveChecks({ slots, adapters, config, cwd })).map(checkName);
-}
-
-/** The checks among `resolved` a default run runs. */
-function activeChecks(resolved: readonly ResolvedCheck[]): ResolvedCheck[] {
-  return selectChecks(resolved, {}).filter((r) => r.adapter !== null);
+async function unreachedChecks(source: Source): Promise<Unreached[]> {
+  return findUnreached(source.cwd, tsTargets(selectedChecks(source)), source.config?.unclaimed?.ignore ?? []).catch(() => []);
 }
 
 /**
- * The voice-exemplars directory the repo's config names on its `prose` entry,
- * or `null`. Read fresh at every stanza build rather than threaded from a
- * caller, so the stanza and the config it describes cannot drift apart within
- * one run — `initExisting` writes config between its stanza guard and its
- * stanza write.
+ * The checks a `checkride` typed in the directory of `source` runs, which the
+ * stanza lists. `inventory()` is the wrong input here — it has detection
+ * semantics and never reads checkride.config.json, so it under-reports the gate
+ * (opt-in slots the config opts in, custom checks) to the exact audience the
+ * stanza exists to inform. Mirrors `doctor`'s `defaultActive` derivation.
  */
-function proseExemplarsDir(cwd: string): string | null {
-  const entry = loadConfig(cwd)?.checks?.['prose'];
+function activeChecks(source: Source): ResolvedCheck[] {
+  return selectedChecks(source).filter((r) => r.adapter !== null);
+}
+
+/**
+ * The voice-exemplars directory the config of `source` names on its `prose`
+ * entry, or `null`, as in a directory narrowed to targets, whose checks never
+ * hold a repo-scope one.
+ */
+function proseExemplarsDir({ config, only }: Source): string | null {
+  if (only !== null) return null;
+  const entry = config?.checks?.['prose'];
   return entry && typeof entry === 'object' && 'use' in entry && typeof entry.exemplars === 'string'
     ? entry.exemplars
     : null;
@@ -1429,21 +1451,32 @@ async function assertStanzaUnedited(cwd: string, body: string, opts: { force?: b
   );
 }
 
+/** How the directory of `repo` runs checkride (R6.6), which a `check` script `init` adds can change. */
+function entryOf({ w, pm }: ExistingRepo): EntryCommand {
+  return resolveEntry(w.cwd, pm);
+}
+
+/** The stanza of the directory of `repo`, for the checks `source` resolves. */
+function stanzaOf(repo: ExistingRepo, source: Source, notCovered: readonly string[] = []): string {
+  return buildStanza(activeChecks(source).map(checkName), entryOf(repo), proseExemplarsDir(source), notCovered);
+}
+
 /**
- * Write (or refresh) the AGENTS.md stanza for `slots`, idempotently: it writes
- * only when the applied stanza differs from the current file, records the outcome
- * on `w`/`skipped`, and honours dry-run.
+ * Write (or refresh) the AGENTS.md stanza for the checks on disk, idempotently:
+ * it writes only when the applied stanza differs from the current file, records
+ * the outcome on `w`/`skipped`, and honours dry-run.
  *
  * It rewrites the marked region unconditionally; whether that is allowed is
  * {@link assertStanzaUnedited}'s call, made before either caller writes anything.
  */
-async function writeAgentsStanza(w: Writer, catalogue: Catalogue, pm: PackageManager, skipped: string[]): Promise<void> {
-  const { cwd } = w;
-  const agentsPath = join(cwd, 'AGENTS.md');
+async function writeAgentsStanza(repo: ExistingRepo): Promise<void> {
+  const { w, skipped } = repo;
+  const agentsPath = join(w.cwd, 'AGENTS.md');
   const existing = await readTextAsync(agentsPath);
-  const active = activeCheckSlots(cwd, catalogue.slots, catalogue.adapters);
-  const notCovered = (await unreachedChecks(cwd, catalogue.slots, catalogue.adapters, loadConfig(cwd))).map(unreachedNote);
-  const nextAgents = applyStanza(existing ?? '', buildStanza(active, resolveEntry(cwd, pm), proseExemplarsDir(cwd), notCovered));
+  // Read again, since `init` writes a config between opening the repo and here, and the stanza describes that one.
+  const source = { ...repo.source, config: loadConfig(repo.source.cwd) };
+  const notCovered = (await unreachedChecks(source)).map(unreachedNote);
+  const nextAgents = applyStanza(existing ?? '', stanzaOf(repo, source, notCovered));
   if (nextAgents !== existing) {
     if (!w.dryRun) await writeFile(agentsPath, nextAgents);
     w.written.push(existing === null ? 'AGENTS.md' : 'AGENTS.md (refreshed stanza)');
@@ -1533,13 +1566,13 @@ function blessedAdapter(pack: string, slot: string): Adapter | undefined {
 }
 
 /**
- * The slots a tool other than the blessed one fills at the repo root, in a
- * root of `pack`, each with that tool's name: `lint`, say, where a
+ * The slots a tool other than the blessed one fills in the directory of
+ * `source`, a root of `pack`, each with that tool's name: `lint`, say, where a
  * `biome.json` is, or the config names eslint. A config for the blessed tool
  * would take the slot from it.
  */
-function takenSlots(resolved: readonly ResolvedCheck[], pack: string): Map<string, string> {
-  const here = resolved.filter((r) => (r.root ?? '.') === '.' && [undefined, pack, PACKS.repo.name].includes(r.pack));
+function takenSlots(source: Source, pack: string): Map<string, string> {
+  const here = resolveChecks(source).filter((r) => (r.root ?? '.') === source.at && [undefined, pack, PACKS.repo.name].includes(r.pack));
   return new Map(here.flatMap(({ slot, adapter }) => (adapter === null || adapter.name === blessedAdapter(pack, slot)?.name ? [] : [[slot, adapter.name]])));
 }
 
@@ -1630,7 +1663,8 @@ function checkScriptNote(check: unknown, scripts: JsonRecord): string | null {
  * the stanza and the hooks run mise's copy instead (R6.6). Returns
  * {@link checkScriptNote}'s line for a script it keeps.
  */
-async function addCheckAlias(w: Writer, pm: PackageManager, skipped: string[]): Promise<string | null> {
+async function addCheckAlias(repo: ExistingRepo): Promise<string | null> {
+  const { w, skipped } = repo;
   const found = await readRootPackage(w.cwd);
   if (found === null) return null;
   const { raw, pkg } = found;
@@ -1639,7 +1673,7 @@ async function addCheckAlias(w: Writer, pm: PackageManager, skipped: string[]): 
     skipped.push('package.json (check script exists)');
     return checkScriptNote(scripts['check'], scripts);
   }
-  if (resolveEntry(w.cwd, pm).kind === 'mise' && !jsLockfileDeclares(w.cwd, w.cwd, 'checkride')) {
+  if (entryOf(repo).kind === 'mise' && !jsLockfileDeclares(w.cwd, w.cwd, 'checkride')) {
     skipped.push('package.json (mise.toml pins checkride)');
     return null;
   }
@@ -1684,40 +1718,48 @@ function resolveAdoptionPlan(
   };
 }
 
-/** Capture a fresh baseline when any slot was grandfathered (a no-op on dry-run). */
+/**
+ * Capture a fresh baseline when any slot was grandfathered (a no-op on
+ * dry-run): every check's, or a claimed directory's targets', as `checkride
+ * baseline --only <targets>` captures them from the root, in the files a run
+ * reads.
+ */
 async function captureBaselineIfNeeded(
   options: InitOptions,
-  cwd: string,
+  { cwd, only }: Home,
   grandfathered: readonly string[],
   dryRun: boolean,
 ): Promise<void> {
   if (grandfathered.length === 0 || dryRun) return;
-  const capture = options.captureBaseline ?? ((at: string) => runBaseline({ cwd: at }).then(() => undefined));
-  await capture(cwd);
+  const stderr = options.stderr ?? process.stderr;
+  const capture = options.captureBaseline ?? (() => runBaseline({ cwd, only, stderr }).then(() => undefined));
+  await capture(cwd, only);
 }
 
 /**
  * What existing mode would write, held in memory until the probe has run:
  * the config file for the adopted tools, `null` when the repo has one, which
  * is never clobbered; the targets discovery would declare in it, or found
- * where none can be declared; and the config every adopted check resolves
- * under, which the first two make.
+ * where none can be declared; and what every adopted check resolves from,
+ * under the config the first two make, or the one that claims the directory.
  */
 type AdoptionPlan = {
   fresh: Record<string, unknown> | null;
   discovery: { proposed: ProposedTarget[]; change: TargetChange } | null;
   undeclared: readonly ProposedTarget[];
-  config: CheckrideConfig;
+  source: Source & { config: CheckrideConfig };
   raw: Record<string, unknown>;
 };
 
 /** Plan the config and targets existing mode writes, from the adopted tools and the publish-ready bundle. */
-async function planAdoption(cwd: string, options: InitOptions, adopted: readonly InventoryEntry[], bundleChecks: Record<string, string>): Promise<AdoptionPlan> {
+async function planAdoption({ w: { cwd }, source }: ExistingRepo, options: InitOptions, adopted: readonly InventoryEntry[], bundleChecks: Record<string, string>): Promise<AdoptionPlan> {
   const fresh = existsSync(join(cwd, CONFIG_FILE)) ? null : adoptedConfig(adopted, bundleChecks);
   const own = fresh ?? readRawConfig(cwd, () => ({}));
-  const { discovery, undeclared } = await planDiscovery(cwd, options, own);
+  const { discovery, undeclared } = await planDiscovery(cwd, source, options, own);
   const raw = discovery?.change.config ?? own;
-  return { fresh, discovery, undeclared, raw, config: validateConfigObject(raw, join(cwd, CONFIG_FILE), cwd) };
+  // A claimed directory's file is one part of the config above, which is the whole.
+  const config = source.only === null ? validateConfigObject(raw, join(cwd, CONFIG_FILE), cwd) : (source.config ?? {});
+  return { fresh, discovery, undeclared, raw, source: { ...source, config } };
 }
 
 /**
@@ -1733,7 +1775,7 @@ function adoptedConfig(adopted: readonly InventoryEntry[], bundleChecks: Record<
 }
 
 /**
- * The checks existing mode probes under `config`: every target's, by the name
+ * The checks existing mode probes of `source`: every target's, by the name
  * `--only` takes (`api:lint`), and the repo's own, each with the adapter that
  * fills it, for the default-on catalogue slots {@link inventory} reads. Never
  * an opt-in slot, the publish bundle among them, an ordered pipeline the user
@@ -1741,10 +1783,9 @@ function adoptedConfig(adopted: readonly InventoryEntry[], bundleChecks: Record<
  * `unclaimed`, which runs once targets are declared to report what discovery
  * left unclaimed, so a failing probe must not switch it off.
  */
-function adoptedChecks(cwd: string, slots: readonly Slot[], adapters: readonly Adapter[], config: CheckrideConfig): InventoryEntry[] {
-  const probed = new Set(slots.filter((s) => s.optIn !== true && s.activeWith === undefined).map((s) => s.name));
-  const resolved = resolveChecks({ slots, adapters, config, cwd });
-  return selectChecks(resolved, {}).flatMap((r) => (r.adapter === null || r.skip !== null || !probed.has(r.slot) ? [] : [{ slot: checkName(r), status: 'adopted' as const, adapter: r.adapter.name }]));
+function adoptedChecks(source: Source): InventoryEntry[] {
+  const probed = new Set(source.slots.filter((s) => s.optIn !== true && s.activeWith === undefined).map((s) => s.name));
+  return selectedChecks(source).flatMap((r) => (r.adapter === null || r.skip !== null || !probed.has(r.slot) ? [] : [{ slot: checkName(r), status: 'adopted' as const, adapter: r.adapter.name }]));
 }
 
 /** Whether `init` writes the config entry of the check `name` under `plan`: every one in a config of its own, and in a repo's, those of the targets it declares there. */
@@ -1852,9 +1893,10 @@ async function claudeEditFor(path: string): Promise<ReturnType<typeof claudeMdEd
  * or already installed), and the skills a harness can't get from the bundled
  * plugin. Returns what the report says of the repo's own files.
  */
-async function writeAgentContract({ w, pm, skipped, slots, adapters }: ExistingRepo, options: HookSelection): Promise<FileNotes> {
-  const checkNote = await addCheckAlias(w, pm, skipped);
-  await writeAgentsStanza(w, { slots, adapters }, pm, skipped);
+async function writeAgentContract(repo: ExistingRepo, options: HookSelection): Promise<FileNotes> {
+  const { w, skipped } = repo;
+  const checkNote = await addCheckAlias(repo);
+  await writeAgentsStanza(repo);
   const claudeNote = await ensureClaudeImport(w, skipped);
   await writeHook(w, options, skipped);
   await writeSkills(w, options, skipped);
@@ -1980,10 +2022,18 @@ function nestsImplicit(proposed: readonly ProposedTarget[], pack: string): boole
   return ofPack.length > 0 && ofPack.every((t) => t.root !== '.');
 }
 
-/** True when the config in `cwd` is a local target's own file, which alone sets a top-level `lang`, itself or in a preset. */
-function holdsLocalFile(cwd: string): boolean {
-  const config: Record<string, unknown> | null = loadConfig(cwd);
-  return config?.['lang'] !== undefined;
+/**
+ * The targets the repo around a local target's own file declares, that target
+ * among them, or `null` where the config in the directory of `source` is no
+ * such file. With no `claim` on the directory, as outside git, the file still
+ * shows itself, since it alone sets a top-level `lang`, itself or in a preset,
+ * and its own target is all there is to know.
+ */
+function targetsAround({ cwd, config }: Source, claim: Claim | null = null): Target[] | null {
+  if (claim !== null) return claim.local === null ? null : configuredTargets(composedConfig(config, cwd));
+  const own: Record<string, unknown> | null = config;
+  const lang = own?.['lang'];
+  return typeof lang === 'string' ? [{ name: lang, pack: lang, root: '.' }] : null;
 }
 
 /**
@@ -1995,15 +2045,18 @@ function holdsLocalFile(cwd: string): boolean {
  * the root's pack won, no target sits at the root to take those entries, so
  * they're dropped, as `--discover` drops them, and each is printed. A config
  * that already declares targets has made its choice, and is left alone. So is
- * a local target's file, which can't declare any: what discovery found below
- * that target's root comes back `undeclared`, for the report.
+ * a local target's file, which can't declare any: each target discovery found
+ * there that the repo around it could take comes back `undeclared`, for the
+ * report.
  */
-async function planDiscovery(cwd: string, options: InitOptions, raw: Record<string, unknown>): Promise<Pick<AdoptionPlan, 'discovery' | 'undeclared'>> {
-  if (declaresTargets(raw)) return { discovery: null, undeclared: [] };
+async function planDiscovery(cwd: string, source: Source, options: InitOptions, raw: Record<string, unknown>): Promise<Pick<AdoptionPlan, 'discovery' | 'undeclared'>> {
+  const around = targetsAround(source, options.claim);
+  // A local target's `include` lists its files, and any other config's lists the ones that declare its targets.
+  if (around === null && declaresTargets(raw)) return { discovery: null, undeclared: [] };
   const proposed = await (options.discoverTargets ?? ((dir: string) => discoverTargets(dir, undefined, raw)))(cwd);
   const pack = implicitPack(markerAt(cwd));
   if (isImplicit(proposed, pack)) return { discovery: null, undeclared: [] };
-  if (holdsLocalFile(cwd)) return { discovery: null, undeclared: proposed.filter((t) => t.root !== '.') };
+  if (around !== null) return { discovery: null, undeclared: proposed.filter((t) => takesTarget(around, { ...t, root: posix.join(source.at, t.root) })) };
   // Where an inner root won, the root is no target's, as `--discover` reads it.
   const lifted = nestsImplicit(proposed, pack)
     ? liftDiscovered(raw, proposed, { implicitPack: pack, targetSlots: TARGET_SLOTS })
@@ -2065,14 +2118,13 @@ function reportInitBundle(stdout: Out, bundle: InitBundle): void {
 }
 
 /** An existing repo as `init` and `agent-setup` work on it: what it holds, and what the command has written, removed and skipped so far. */
-type ExistingRepo = Catalogue & {
+type ExistingRepo = {
   w: Writer;
   skipped: string[];
   pm: PackageManager;
   root: RootPackage | null;
-  /** Every check the config on disk resolves, and the ones a default run runs. */
-  resolved: readonly ResolvedCheck[];
-  active: readonly ResolvedCheck[];
+  /** What its checks resolve from, with the config on disk as the command found it. */
+  source: Source;
 };
 
 /**
@@ -2080,55 +2132,56 @@ type ExistingRepo = Catalogue & {
  * that isn't one stops the command, and so does a stanza this repo has
  * customized, rather than being clobbered by the refresh to come.
  */
-async function openRepo(cwd: string, options: Partial<Catalogue> & { dryRun?: boolean; force?: boolean }): Promise<ExistingRepo> {
-  const slots = options.slots ?? SLOTS;
-  const adapters = options.adapters ?? ADAPTERS;
+async function openRepo(cwd: string, options: Partial<Catalogue> & { claim?: Claim | null; dryRun?: boolean; force?: boolean }): Promise<ExistingRepo> {
   const root = await readRootPackage(cwd);
-  const pm = detectPackageManager({ cwd });
-  const resolved = resolveChecks({ slots, adapters, config: loadConfig(cwd), cwd });
-  const active = activeChecks(resolved);
-  await assertStanzaUnedited(cwd, buildStanza(active.map(checkName), resolveEntry(cwd, pm), proseExemplarsDir(cwd)), options);
-  return { slots, adapters, w: { cwd, dryRun: options.dryRun ?? false, written: [], removed: [] }, skipped: [], pm, root, resolved, active };
+  const home = homeOf(cwd, options.claim);
+  const source = { slots: options.slots ?? SLOTS, adapters: options.adapters ?? ADAPTERS, ...home, config: loadConfig(home.cwd) };
+  const w: Writer = { cwd, dryRun: options.dryRun ?? false, written: [], removed: [] };
+  const repo = { w, skipped: [], pm: detectPackageManager({ cwd }), root, source };
+  await assertStanzaUnedited(cwd, stanzaOf(repo, source), options);
+  return repo;
 }
 
 async function initExisting(options: InitOptions, cwd: string): Promise<InitResult> {
   const repo = await openRepo(cwd, options);
-  const { slots, adapters, w, skipped, resolved, active } = repo;
+  const { w, skipped, source } = repo;
+  const active = new Set(activeChecks(source).map((r) => r.slot));
 
   // Route --add: publish slots (and the library path) opt into the bundle; the
   // rest scaffold blessed configs before inventory, so they're detected this run.
   const { publishAdds, fileAdds } = splitAdd(options.add ?? []);
   const pack = implicitPack(markerAt(cwd));
-  const left = await addConfigs(w, fileAdds, skipped, { pack, taken: takenSlots(resolved, pack) });
+  const left = await addConfigs(w, fileAdds, skipped, { pack, taken: takenSlots(source, pack) });
 
-  const items = inventory({ cwd, slots, adapters });
+  const items = inventory({ cwd, slots: source.slots, adapters: source.adapters });
   const adopted = items.filter((i) => i.status === 'adopted');
 
-  const bundle = await planInitBundle(cwd, publishAdds, initManifest(repo.root), new Set(active.map((r) => r.slot)));
+  const bundle = await planInitBundle(cwd, publishAdds, initManifest(repo.root), active);
   if (bundle.snippetsPointer) skipped.push(bundle.snippetsPointer);
 
   // The config init would write and the targets discovery would declare in
   // it, held in memory, so every check they resolve runs once, a dry run's
   // included, to see what currently fails, and why.
-  const plan = await planAdoption(cwd, options, adopted, bundle.checks);
-  const checks = adoptedChecks(cwd, slots, adapters, plan.config);
+  const plan = await planAdoption(repo, options, adopted, bundle.checks);
+  const checks = adoptedChecks(plan.source);
   const probe = options.probeFailures ?? defaultProbe;
-  const failures = probeAnswers(await probe(checks.map((c) => c.slot), cwd, plan.config));
+  const failures = probeAnswers(await probe(checks.map((c) => c.slot), plan.source.cwd, plan.source.config));
 
   const { grandfathered, disabled, kept, setup } = resolveAdoptionPlan(checks, failures, options.baseline ?? false, (name) => writesEntry(plan, name));
   const discovery = await writeAdoptedConfig(w, cwd, plan, disabled, skipped);
   // Captured once the config declares every target, so each one's keys are.
-  await captureBaselineIfNeeded(options, cwd, grandfathered, w.dryRun);
+  await captureBaselineIfNeeded(options, source, grandfathered, w.dryRun);
   await ensureGitignore(w, cwd, skipped);
   // After the config above, which the stanza reads its checks from.
   const notes = await writeAgentContract(repo, options);
 
   if (options.stdout) {
     const stopped = new Set(failures.filter((f) => f.stopped === true).map((f) => f.slot));
-    reportExisting(options.stdout, repo.pm, adopted, w, { grandfathered, disabled, kept, setup, stopped, causes: new Map(failures.map((f) => [f.slot, f.cause])), left, ...notes });
+    // What detection finds in a claimed directory isn't what the repo runs there.
+    reportExisting(options.stdout, repo.pm, source.only === null ? adopted : checks, w, { grandfathered, disabled, kept, setup, stopped, causes: new Map(failures.map((f) => [f.slot, f.cause])), left, ...notes });
     reportDiscovery(options.stdout, discovery, w.dryRun);
     reportUndeclared(options.stdout, plan.undeclared);
-    reportUnreached(options.stdout, await unreachedChecks(cwd, slots, adapters, plan.config));
+    reportUnreached(options.stdout, await unreachedChecks(plan.source));
     reportInitBundle(options.stdout, bundle);
   }
   return {
@@ -2273,7 +2326,8 @@ function addProblem(options: InitOptions, cwd: string): string | null {
 /** Run `checkride init` against `cwd`. */
 export async function runInit(options: InitOptions): Promise<InitResult> {
   const cwd = options.cwd ?? process.cwd();
-  const marker = await existingProject(cwd, options.discoverTargets ?? discoverTargets);
+  // A directory the config above claims is part of that repo, whatever its files look like.
+  const marker = options.claim ? CONFIG_FILE : await existingProject(cwd, options.discoverTargets ?? discoverTargets);
   const problem = langProblem(options, marker) ?? (marker === null ? nameProblem(options, cwd) : null) ?? addProblem(options, cwd);
   if (problem !== null) throw new Error(problem);
   if (marker !== null) return initExisting(options, cwd);
@@ -2303,6 +2357,8 @@ export type AgentSetupOptions = {
    * customized stanza stops the run (exit 2) instead of being overwritten.
    */
   force?: boolean;
+  /** The config above that claims `cwd`, whose checks the stanza then lists as a run typed in `cwd` runs them ({@link InitOptions.claim}). */
+  claim?: Claim | null;
   stdout?: Out;
   slots?: readonly Slot[];
   adapters?: readonly Adapter[];

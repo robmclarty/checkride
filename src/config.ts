@@ -1254,10 +1254,11 @@ function runnableBy(inherited: Record<string, unknown>, lang: unknown): Record<s
 
 /**
  * The config a directory belongs to: the repo root it sits at, its path, the
- * targets a run from that directory covers, and the local target the
- * directory is inside, `null` beside an included file.
+ * directory's own path below that root, the targets a run from that directory
+ * covers, and the local target the directory is inside, `null` beside an
+ * included file.
  */
-export type Claim = { root: string; file: string; targets: string[]; local: string | null };
+export type Claim = { root: string; file: string; at: string; targets: string[]; local: string | null };
 
 /**
  * The config that claims `cwd`, a directory inside the git work tree whose
@@ -1285,7 +1286,7 @@ export function claimingConfig(cwd: string, top: string, fileName: string = CONF
     if (whole === null) continue;
     const below = relative(root, from).split(sep).join('/');
     const claimed = claimedTargets(whole, below);
-    if (claimed !== null && !crossesAnother(whole, root, below, fileName)) return { root, file: join(root, fileName), ...claimed };
+    if (claimed !== null && !crossesAnother(whole, root, below, fileName)) return { root, file: join(root, fileName), at: below, ...claimed };
   }
   return null;
 }
@@ -1401,6 +1402,16 @@ export function loadConfig(cwd: string, warn?: ConfigWarning, file: string = CON
   const path = join(cwd, file);
   if (!existsSync(path)) return null;
   return validated(resolveConfigFile(path, rootChain(file, warn, cwd)).keys, cwd, file, { file, ...(warn === undefined ? {} : { warn }) });
+}
+
+/**
+ * True when the config in `cwd` is a local target's own file, which alone sets
+ * a top-level `lang`, itself or in a preset. {@link loadConfig} would read it
+ * as a repo's own, and take the files its `include` lists for configs.
+ */
+export function holdsLocalFile(cwd: string): boolean {
+  const path = join(cwd, CONFIG_FILE);
+  return existsSync(path) && resolveConfigFile(path, rootChain(CONFIG_FILE)).keys['lang'] !== undefined;
 }
 
 /**

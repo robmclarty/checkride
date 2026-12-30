@@ -4,6 +4,45 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`init --baseline` in a local target's directory grandfathers what a run
+  reports.** It took the directory for a repo of its own, so `web/` got an
+  entry named `lint` where a run reads `web:lint`, and the check stayed red.
+  Beside an included file it wrote a `checkride.baseline.json` that no run
+  opens. It now captures the checks of the targets the directory holds, in the
+  files a run reads. What an earlier `init --baseline` left there is read by
+  nothing, and can be deleted.
+- **`init`, `agent-setup` and `hooks` work in a local target that lists its
+  files.** They took the globs in its `include` for configs to read, so each
+  stopped with exit 2 and `includes **/*.sh/checkride.config.json, which is
+  missing`.
+- **The stanza written there lists the checks a run there runs.** `init` and
+  `agent-setup` named `lint` and `links` in a directory whose run checks
+  `web:lint` alone.
+- **`init` names only the targets a repo could add.** Inside a local target it
+  also named the ones the repo declares already, and ones of that target's own
+  language, which the root's config refuses.
+- **`init` no longer offers to scaffold over a local target.** Where a bash
+  target's `include` picks out files `init` doesn't know, `*.zsh` for one, it
+  saw no project there, and `--force` would have written a TypeScript one.
+
+### Contract
+
+#### Not additive
+
+- `agent-setup`, and `init` in a directory that holds a config, look above it
+  for the config that claims it, as a run does. One that declares a local
+  target or an included file and can't be loaded is exit 2, with nothing
+  written, where neither read it before.
+
+#### Additive
+
+- `init` and `agent-setup` say on stderr which config they found, in the line
+  the other commands write, which reads `reading the checks of <targets>`.
+
 ## [0.28.0] - 2026-12-30
 
 This release carries changes that are not additive: read "Not additive" under

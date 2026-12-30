@@ -1136,16 +1136,14 @@ describe('the config that claims a directory (D33)', () => {
   test('a directory inside a local target is claimed by the config that declares it, at any depth', async () => {
     await lay(tree);
     const found = { root: repo, file: join(repo, 'checkride.config.json'), targets: ['web'], local: 'web' };
-    expect(claim('web')).toEqual(found);
-    expect(claim('web/src')).toEqual(found);
-    expect(claim('web/src/deep')).toEqual(found);
-    expect(claim('services/billing/ledger/pkg')).toMatchObject({ root: repo, targets: ['ledger'], local: 'ledger' });
+    for (const at of ['web', 'web/src', 'web/src/deep']) expect(claim(at)).toEqual({ ...found, at });
+    expect(claim('services/billing/ledger/pkg')).toMatchObject({ root: repo, at: 'services/billing/ledger/pkg', targets: ['ledger'], local: 'ledger' });
   });
 
   test('the directory of an included file covers every target that file and the files it includes declare', async () => {
     await lay(tree);
     // Beside an included file, which holds targets of its own, the directory is in no local target.
-    expect(claim('services')).toEqual({ root: repo, file: join(repo, 'checkride.config.json'), targets: ['api', 'billing', 'ledger'], local: null });
+    expect(claim('services')).toEqual({ root: repo, file: join(repo, 'checkride.config.json'), at: 'services', targets: ['api', 'billing', 'ledger'], local: null });
     expect(claim('services/billing')).toMatchObject({ root: repo, targets: ['billing', 'ledger'], local: null });
   });
 
@@ -1202,7 +1200,7 @@ describe('the config that claims a directory (D33)', () => {
       'examples/shop/checkride.config.json': { targets: { web: { root: 'web', local: true } } },
       'examples/shop/web/checkride.config.json': { lang: 'ts' },
     });
-    expect(claim('examples/shop/web')).toEqual({ root: join(repo, 'examples', 'shop'), file: join(repo, 'examples', 'shop', 'checkride.config.json'), targets: ['web'], local: 'web' });
+    expect(claim('examples/shop/web')).toEqual({ root: join(repo, 'examples', 'shop'), file: join(repo, 'examples', 'shop', 'checkride.config.json'), at: 'web', targets: ['web'], local: 'web' });
     expect(claim('examples/shop')).toBeNull();
   });
 

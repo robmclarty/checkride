@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -11,7 +11,7 @@ import { CLAUDE_SETTINGS_FILE, GATE_SCRIPT_FILE, runHooks } from '../agent-setup
 import { runBaseline } from '../baseline-command.js';
 import { currentHost, hasBinary } from '../channel.js';
 import type { CheckrideConfig, ResolvedCheck } from '../config.js';
-import { configSchemaUrl, loadConfig, resolveChecks } from '../config.js';
+import { claimingConfig, configSchemaUrl, loadConfig, resolveChecks } from '../config.js';
 import type { ProbeFailure, Probed } from '../init.js';
 import { applyStanza, buildStanza, classifyProbe, detectMode, inspectStanza, inventory, runAgentSetup, runInit } from '../init.js';
 import type { CheckRunner } from '../orchestrator/index.js';
@@ -1828,6 +1828,121 @@ describe('runAgentSetup (existing repo, no full init)', () => {
     expect(result.written).toContain('AGENTS.md');
     expect(existsSync(join(dir, CLAUDE_SETTINGS_FILE))).toBe(false);
     expect(existsSync(join(dir, GATE_SCRIPT_FILE))).toBe(false);
+  });
+});
+
+/**
+ * A local target's directory, or an included file's, holds a config and is no
+ * repo of its own. The CLI hands `init` and `agent-setup` the claim of the
+ * config above, and they read and run the checks a run typed there does.
+ */
+describe('in a directory a config above claims', () => {
+  let repo: string;
+  // Real, as git names a work tree's top level (macOS's /var is /private/var).
+  beforeEach(async () => { repo = realpathSync(await mkdtemp(join(tmpdir(), 'checkride-claimed-'))); });
+  afterEach(async () => { await rm(repo, { recursive: true, force: true }); });
+
+  /** Write `files` under the repo, each a JSON value, or text as it is, at a path relative to it. */
+  async function lay(files: Record<string, unknown>): Promise<void> {
+    for (const [path, value] of Object.entries(files)) {
+      await mkdir(dirname(join(repo, path)), { recursive: true });
+      await writeFile(join(repo, path), typeof value === 'string' ? value : JSON.stringify(value));
+    }
+  }
+
+  /** The directory `at` and the claim on it, as the CLI hands them over. */
+  const claimed = (at: string): { cwd: string; claim: ReturnType<typeof claimingConfig> } => ({ cwd: join(repo, at), claim: claimingConfig(join(repo, at), repo) });
+
+  /** The targets `init` in the directory `at` names as found and not declared, as its report lists them. */
+  async function undeclared(at: string): Promise<string | undefined> {
+    const out = sink();
+    await runInit({ ...claimed(at), hook: false, probeFailures: noFailures, stdout: out });
+    return /not declared, since a local target's checkride\.config\.json can't hold targets: ([^;]*);/.exec(out.text())?.[1];
+  }
+
+  /** A ts local target with a target of another pack below it, and a bash one whose scripts sit a level down. */
+  const shop = {
+    'checkride.config.json': { targets: { web: { root: 'web', local: true }, tools: { lang: 'go', root: 'web/tools' }, scripts: { root: 'scripts', local: true } } },
+    'web/checkride.config.json': { lang: 'ts', checks: { lint: 'biome' } },
+    'web/package.json': { name: 'web' },
+    'web/tools/go.mod': 'module example.com/tools\n',
+    'scripts/checkride.config.json': { lang: 'bash', include: ['lib/*.sh'], checks: { lint: 'shellcheck' } },
+    'scripts/lib/deploy.sh': '#!/bin/sh\n',
+  };
+
+  test('init probes the checks a run there covers, from the root and under its config, and captures those targets alone', async () => {
+    await lay(shop);
+    const probed: { checks: string[]; cwd: string; targets: string[] }[] = [];
+    const captured: unknown[] = [];
+    const result = await runInit({
+      ...claimed('web'),
+      hook: false,
+      baseline: true,
+      probeFailures: (checks, cwd, config) => {
+        probed.push({ checks, cwd, targets: Object.keys(config.targets ?? {}) });
+        return Promise.resolve([{ slot: 'web:lint', kind: 'findings', cause: '2 finding(s)' }]);
+      },
+      captureBaseline: (cwd, only) => { captured.push({ cwd, only }); return Promise.resolve(); },
+    });
+    expect(probed).toEqual([{ checks: expect.arrayContaining(['web:lint', 'tools:types']) as string[], cwd: repo, targets: ['web', 'tools', 'scripts'] }]);
+    expect(probed[0]?.checks.filter((name) => !/^(?:web|tools):/.test(name))).toEqual([]);
+    expect(result.grandfathered).toEqual(['web:lint']);
+    expect(captured).toEqual([{ cwd: repo, only: ['web', 'tools'] }]);
+  });
+
+  test('init adopts the checks a run there runs, and none of the repo-wide ones', async () => {
+    await lay(shop);
+    const out = sink();
+    await runInit({ ...claimed('scripts'), hook: false, probeFailures: noFailures, stdout: out });
+    expect(out.text()).toMatch(/^checkride init: adopted 1 slot\(s\); /);
+    expect(await readFile(join(repo, 'scripts', 'AGENTS.md'), 'utf8')).toContain('\nActive checks in this repo: scripts:lint.\n');
+  });
+
+  test('a target with no tool yet has a stanza that says no check is active', async () => {
+    await lay({ ...shop, 'scripts/checkride.config.json': { lang: 'bash' } });
+    await runInit({ ...claimed('scripts'), hook: false, probeFailures: noFailures });
+    expect(await readFile(join(repo, 'scripts', 'AGENTS.md'), 'utf8')).toContain('\nActive checks in this repo: none.\n');
+  });
+
+  test('init names only the targets the repo could still declare: none it holds, and none of the pack around them', async () => {
+    await lay({ ...shop, 'web/svc/pyproject.toml': '', 'scripts/rel/Cargo.toml': '[package]\nname = "rel"\n' });
+    // `tools` is declared already.
+    expect(await undeclared('web')).toBe('svc (python at svc)');
+    // A bash target at `lib` would nest in the one that lists its files.
+    expect(await undeclared('scripts')).toBe('rel (rust at rel)');
+  });
+
+  test('--add leaves a slot another tool of the target fills', async () => {
+    await lay(shop);
+    const result = await runInit({ ...claimed('web'), hook: false, add: ['lint', 'spell'], probeFailures: noFailures });
+    expect(result.skipped).toContain('--add lint (biome fills it already)');
+    expect(existsSync(join(repo, 'web', '.oxlintrc.json'))).toBe(false);
+    expect(existsSync(join(repo, 'web', 'cspell.json'))).toBe(true);
+  });
+
+  test('it is an existing project whatever its files, so nothing is scaffolded over it', async () => {
+    await lay({ ...shop, 'scripts/checkride.config.json': { lang: 'bash', include: ['*.zsh'], checks: { lint: 'shellcheck' } } });
+    await rm(join(repo, 'scripts', 'lib'), { recursive: true });
+    await writeFile(join(repo, 'scripts', 'release.zsh'), 'echo hi\n');
+    const result = await runInit({ ...claimed('scripts'), hook: false, probeFailures: noFailures });
+    expect(result.mode).toBe('existing');
+    await expect(runInit({ ...claimed('scripts'), lang: 'go' })).rejects.toThrow(
+      'init: --lang go scaffolds a new project, and this directory has a checkride.config.json; run it in an empty directory',
+    );
+  });
+
+  test('agent-setup lists the checks a run there runs, in a directory below the target’s root too', async () => {
+    await lay({ ...shop, 'web/src/a.js': '' });
+    await runAgentSetup({ ...claimed('web/src'), hook: false });
+    expect(await readFile(join(repo, 'web', 'src', 'AGENTS.md'), 'utf8')).toContain('\nActive checks in this repo: web:lint.\n');
+  });
+
+  test('a local target with no claim on it, as outside git, still takes no targets, and is offered none of its own pack', async () => {
+    await lay({ 'checkride.config.json': { lang: 'bash' }, 'package.json': { name: 'legacy' }, 'lib/deploy.sh': '#!/bin/sh\n', 'svc/go.mod': 'module example.com/svc\n' });
+    const out = sink();
+    await runInit({ cwd: repo, hook: false, probeFailures: noFailures, stdout: out });
+    expect(out.text()).toContain('can\'t hold targets: svc (go at svc); add any');
+    expect(JSON.parse(await readFile(join(repo, 'checkride.config.json'), 'utf8'))).toEqual({ lang: 'bash' });
   });
 });
 

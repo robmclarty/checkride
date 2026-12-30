@@ -1298,6 +1298,9 @@ describe('runGate — the gate profile', () => {
 
     await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({ gate: { preflight: '' } }));
     expect(gatePreflight(dir)).toBeNull();
+    // A local target's own file, whose `include` lists files and names no config to read.
+    await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({ lang: 'bash', include: ['*.zsh'] }));
+    expect(gatePreflight(dir)).toBeNull();
   });
 });
 

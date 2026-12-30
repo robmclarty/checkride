@@ -46,7 +46,7 @@ import { ADAPTERS, SLOTS } from './adapters.js';
 import { formatDuration, OUT_ENV, readSummary, type SummaryRead, writtenFrom } from './artifacts/index.js';
 import { runtime } from './channel.js';
 import type { CheckrideConfig, GateProfile } from './config.js';
-import { CONFIG_ENV, DEFAULTS_ENV, loadConfig, resolveChecks } from './config.js';
+import { CONFIG_ENV, DEFAULTS_ENV, holdsLocalFile, loadConfig, resolveChecks } from './config.js';
 import { DIGEST_FILE, withinBudget } from './digest/index.js';
 import { errorMessage } from './errors.js';
 import { BASE_ENV } from './git.js';
@@ -480,8 +480,9 @@ function readPlan(cwd: string, options: Pick<GateOptions, 'suite' | 'profile' | 
  * Kept separate from {@link gateProfile} because a preflight narrows nothing —
  * it must never put a "NOT the full check" clause on a verdict.
  */
-export function gatePreflight(cwd: string, config: CheckrideConfig | null = loadConfig(cwd)): string | null {
-  const path = config?.gate?.preflight;
+export function gatePreflight(cwd: string): string | null {
+  // A local target's file holds no `gate`, which belongs to the whole repo.
+  const path = holdsLocalFile(cwd) ? undefined : loadConfig(cwd)?.gate?.preflight;
   return path !== undefined && path.length > 0 ? path : null;
 }
 

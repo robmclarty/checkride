@@ -46,6 +46,7 @@ export {
   presetProblem,
   show,
   skipExitCodeProblem,
+  takesTarget,
 } from './resolve.js';
 export type { Target } from './resolve.js';
 export { checkName, namedBy, selectedBy, tokenProblem } from './tokens.js';
