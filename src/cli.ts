@@ -1370,8 +1370,24 @@ export function parseHooksArgs(argv: string[]): HooksOptions {
   };
 }
 
+/**
+ * The root of the repo the directory `hooks` was typed in is part of, whose
+ * package manager and pins a hook runs checkride through. A config above that
+ * can't be read stops `add`, as it stops `agent-setup`, and never `remove`,
+ * which then goes by the directory alone: nothing should hold a hook in place.
+ */
+async function hooksTop(action: HooksOptions['action'], deps: CliDeps): Promise<string> {
+  try {
+    return (await homeOf(deps, {}, {})).deps.cwd;
+  } catch (error) {
+    if (action === 'remove') return deps.cwd;
+    throw error;
+  }
+}
+
 async function dispatchHooks(argv: string[], deps: CliDeps): Promise<number> {
-  const result = await runHooks({ ...parseHooksArgs(argv), cwd: deps.cwd, stdout: deps.stdout });
+  const options = parseHooksArgs(argv);
+  const result = await runHooks({ ...options, cwd: deps.cwd, top: await hooksTop(options.action, deps), stdout: deps.stdout });
   return result.exitCode;
 }
 

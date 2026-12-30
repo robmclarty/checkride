@@ -2309,12 +2309,17 @@ read against the directory the command was typed in.
   them as `baseline --only <the directory's targets>` does from the root. The
   line reads `reading the checks of <targets>`. Where there's no config,
   `init` searches for none and sets up a project of its own.
+- `hooks` makes the search too, and prints no line. It writes where it's
+  typed. The hooks it writes, and the stanza and hooks `agent-setup` and
+  `init` write, run checkride by the repo's
+  [entry command](./packs.md#the-entry-command), read up to the root.
 - A config above that declares a local target or includes a file, and can't
   be loaded, exits 2 with its own error, ending
   `(in <path>, the config above this directory)`, before anything is written.
   For `gate` that error is a "could not run" verdict in the harness's protocol
-  instead, as it is for a config of its own that it can't read. Any other
-  config above that can't be loaded is passed over.
+  instead, as it is for a config of its own that it can't read. `hooks remove`
+  goes by the directory alone, since nothing should keep a hook in place. Any
+  other config above that can't be loaded is passed over.
 
 A top-level key the config schema doesn't declare is no error, since nothing
 reads it, but a run, `fix` and `doctor` each print a warning on stderr naming

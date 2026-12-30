@@ -1069,6 +1069,18 @@ describe('writeHooks', () => {
     expect(result.files.map((f) => f.path)).toEqual([...CLAUDE_FILES, ...CURSOR_FILES]);
   });
 
+  test('in a directory of a repo, the gate runs checkride through the package manager the repo declares', async () => {
+    const web = join(dir, 'web');
+    await mkdir(web);
+    await writeFile(join(dir, 'yarn.lock'), '');
+    const gate = async (top?: string): Promise<string> => {
+      await writeHooks(web, { hooks: ['gate'], harnesses: ['claude'], ...(top === undefined ? {} : { top }) });
+      return readFile(join(web, GATE_SCRIPT_FILE), 'utf8');
+    };
+    expect(await gate(dir)).toContain('body=$(yarn checkride gate --harness claude)');
+    expect(await gate()).toContain('body=$(checkride gate --harness claude)');
+  });
+
   test('with no package.json, the gate runs the checkride mise pins, or the one on PATH (R6.6)', async () => {
     await rm(join(dir, 'package.json'));
     await writeFile(join(dir, 'mise.toml'), '[tools]\n"npm:checkride" = "0.14.0"\n');

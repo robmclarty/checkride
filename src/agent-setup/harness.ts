@@ -10,8 +10,8 @@
  */
 
 import { gatePreflight, type HarnessName } from '../gate.js';
-import type { EntryCommand, EntryLike, PackageManager } from '../launch/index.js';
-import { detectPackageManager, entryText, resolveEntry } from '../launch/index.js';
+import type { EntryCommand, EntryLike } from '../launch/index.js';
+import { entryText, nearestPackageManager, resolveEntry } from '../launch/index.js';
 import type { HookFile } from './files.js';
 import { dropFile, putFile, putJson, readJson } from './files.js';
 import { dirtyScript, gateScript, protectScript } from './scripts.js';
@@ -115,7 +115,8 @@ export type HarnessSpec<T> = {
 };
 
 export type WriteOptions = {
-  pm?: PackageManager;
+  /** The root of the repo the directory is part of, which says how checkride runs there. Omitted, the directory itself. */
+  top?: string;
   dryRun?: boolean;
   /**
    * The hooks to write. Omitted means the default: {@link DEFAULT_HOOKS}, plus
@@ -171,9 +172,9 @@ export async function writeHarnessHooks<T extends object>(
   spec: HarnessSpec<T>,
   opts: WriteOptions,
 ): Promise<HookFile[]> {
-  const pm = opts.pm ?? detectPackageManager({ cwd });
+  const top = opts.top ?? cwd;
   // The hooks run checkride the way the repo does (R6.6).
-  const entry = resolveEntry(cwd, pm);
+  const entry = resolveEntry(cwd, nearestPackageManager(cwd, top), { top });
   const dryRun = opts.dryRun ?? false;
   const gone = opts.remove ?? [];
   const { entries, scripts, after } = plannedHooks(spec.installed(await readJson<T>(cwd, spec.configFile)), opts);

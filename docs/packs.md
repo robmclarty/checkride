@@ -866,6 +866,12 @@ plugin skills run checkride in a repo, chosen from the repo root:
    reports the harness unpinned. A standalone binary installed by hand lands
    here: the stanza and the hooks run `checkride`.
 
+Inside a [local target](./targets.md#local-targets), or beside an included
+file, `init`, `agent-setup` and `hooks` read the same rules up to the repo's
+root. The nearest `package.json` and the nearest pin decide, and so does the
+nearest lockfile or `packageManager` field for `<pm>`. A bash target with no
+`package.json` of its own is run as the root is.
+
 The gate runs the entry command with `--strict --digest` and the gate
 profile's flags. The hook script tests whether that copy is there to run
 (`node_modules/.bin`, `mise which checkride`, or `command -v checkride`)

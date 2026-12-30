@@ -19,9 +19,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   files.** They took the globs in its `include` for configs to read, so each
   stopped with exit 2 and `includes **/*.sh/checkride.config.json, which is
   missing`.
-- **The stanza written there lists the checks a run there runs.** `init` and
-  `agent-setup` named `lint` and `links` in a directory whose run checks
-  `web:lint` alone.
+- **The stanza and the hooks written there run checkride as the repo does.**
+  `init`, `agent-setup` and `hooks` looked for a package manager and a
+  `mise.toml` in that directory alone. In an npm, yarn or bun workspace they
+  named pnpm, and with no `package.json` there a bare `checkride`, so the stop
+  gate could stand down without running a check. They now read up to the
+  repo's root. To repair a gate, run `checkride hooks add gate` there again.
+- **The stanza lists the checks a run there runs.** `init` and `agent-setup`
+  named `lint` and `links` in a directory whose run checks `web:lint` alone.
 - **`init` names only the targets a repo could add.** Inside a local target it
   also named the ones the repo declares already, and ones of that target's own
   language, which the root's config refuses.
@@ -33,10 +38,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 #### Not additive
 
-- `agent-setup`, and `init` in a directory that holds a config, look above it
-  for the config that claims it, as a run does. One that declares a local
-  target or an included file and can't be loaded is exit 2, with nothing
-  written, where neither read it before.
+- `agent-setup`, `hooks add`, and `init` in a directory that holds a config
+  look above it for the config that claims it, as a run does. One that
+  declares a local target or an included file and can't be loaded is exit 2,
+  with nothing written, where none of them read it before.
 
 #### Additive
 

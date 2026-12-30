@@ -41,7 +41,7 @@ import type { CheckOutcome } from './links.js';
 import type { CheckRun, Out, SummaryCheck } from './orchestrator/index.js';
 import { NULL_OUT, runChecks, selectChecks } from './orchestrator/index.js';
 import type { EntryCommand, EntryLike, PackageManager } from './launch/index.js';
-import { detectPackageManager, entryCheckride, entryText, entryTextWith, failureLine, jsLockfileDeclares, resolveEntry, setupHint } from './launch/index.js';
+import { detectPackageManager, entryCheckride, entryText, entryTextWith, failureLine, jsLockfileDeclares, nearestPackageManager, resolveEntry, setupHint } from './launch/index.js';
 import { packNamed, PACKS } from './packs/index.js';
 import { readTextAsync } from './read.js';
 import { packageVersion, readResource } from './resources.js';
@@ -856,19 +856,20 @@ type HookSelection = {
 /**
  * Write/refresh the agent hooks unless opted out (`hook === false`), remove any
  * named for removal, for the selected harnesses (default: detected) and the
- * repo's detected package manager. Records each file when it changed, else a
- * no-op note in `skipped` when one is provided.
+ * detected package manager of the repo at `top`. Records each file when it
+ * changed, else a no-op note in `skipped` when one is provided.
  *
  * `--no-hook` and `--remove-hook` compose rather than conflict: the first says
  * "write nothing", the second "take this one out", and together they mean
  * "remove the gate and leave the rest of the setup untouched" — which is the
  * whole point of being able to drop a hook after the fact.
  */
-async function writeHook(w: Writer, options: HookSelection, skipped?: string[]): Promise<void> {
+async function writeHook(w: Writer, options: HookSelection, skipped?: string[], top: string = w.cwd): Promise<void> {
   const remove = options.removeHooks ?? [];
   if (options.hook === false && remove.length === 0) return;
   const hooks = options.hook === false ? [] : options.hooks;
   const result = await writeHooks(w.cwd, {
+    top,
     dryRun: w.dryRun,
     ...(hooks ? { hooks } : {}),
     ...(remove.length > 0 ? { remove } : {}),
@@ -1452,8 +1453,8 @@ async function assertStanzaUnedited(cwd: string, body: string, opts: { force?: b
 }
 
 /** How the directory of `repo` runs checkride (R6.6), which a `check` script `init` adds can change. */
-function entryOf({ w, pm }: ExistingRepo): EntryCommand {
-  return resolveEntry(w.cwd, pm);
+function entryOf({ w, pm, source }: ExistingRepo): EntryCommand {
+  return resolveEntry(w.cwd, pm, { top: source.cwd });
 }
 
 /** The stanza of the directory of `repo`, for the checks `source` resolves. */
@@ -1898,7 +1899,7 @@ async function writeAgentContract(repo: ExistingRepo, options: HookSelection): P
   const checkNote = await addCheckAlias(repo);
   await writeAgentsStanza(repo);
   const claudeNote = await ensureClaudeImport(w, skipped);
-  await writeHook(w, options, skipped);
+  await writeHook(w, options, skipped, repo.source.cwd);
   await writeSkills(w, options, skipped);
   return { checkNote, claudeNote };
 }
@@ -2137,7 +2138,7 @@ async function openRepo(cwd: string, options: Partial<Catalogue> & { claim?: Cla
   const home = homeOf(cwd, options.claim);
   const source = { slots: options.slots ?? SLOTS, adapters: options.adapters ?? ADAPTERS, ...home, config: loadConfig(home.cwd) };
   const w: Writer = { cwd, dryRun: options.dryRun ?? false, written: [], removed: [] };
-  const repo = { w, skipped: [], pm: detectPackageManager({ cwd }), root, source };
+  const repo = { w, skipped: [], pm: nearestPackageManager(cwd, home.cwd), root, source };
   await assertStanzaUnedited(cwd, stanzaOf(repo, source), options);
   return repo;
 }

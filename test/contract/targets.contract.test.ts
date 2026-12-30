@@ -22,9 +22,9 @@
  * the config that claims the directory and runs from the repo's root (D33;
  * docs/contract.md §Running from inside a target). The last suite locks what
  * a run there covers, that every other command acts on the whole repo, that
- * `init` and `agent-setup` write where they're typed and read the checks a run
- * there runs, the stderr line each gives, and that without a git work tree
- * nothing walks up.
+ * `init`, `agent-setup` and `hooks` write where they're typed, from what the
+ * repo around it runs, the stderr line each gives, and that without a git work
+ * tree nothing walks up.
  *
  * The real CLI runs in-process with `spawn` faked, as the invariance golden
  * does, so the real adapter rows resolve and launch while nothing is
@@ -658,6 +658,14 @@ describe('running from inside a target', () => {
     return (await readdir(dir, { recursive: true })).filter((file) => file.split('/').at(-1) === name).toSorted();
   }
 
+  /** The commands that the stanza in the directory `at`, and the gate's script there, run checkride by. */
+  async function commandsIn(at: string): Promise<{ stanza: string | undefined; gate: string | undefined }> {
+    return {
+      stanza: /^`(.*)` is the single source of truth/m.exec(await readFile(join(dir, at, 'AGENTS.md'), 'utf8'))?.[1],
+      gate: /^body=\$\((.*)\)$/m.exec(await readFile(join(dir, at, '.claude', 'hooks', 'checkride-gate.sh'), 'utf8'))?.[1],
+    };
+  }
+
   /** The line a command writes when it found the config above `from`, running `how`. */
   const found = (from: string, how: string): string =>
     `checkride: found ${join(...from.split('/').map(() => '..'), 'checkride.config.json')}, which claims this directory: ${how}, from ${dir}\n`;
@@ -875,10 +883,22 @@ describe('running from inside a target', () => {
       expect(ran(await summaryAt('.'))).toEqual([checks]);
     });
 
-    test.each(['init', 'agent-setup'])('%s under a config above that cannot be read is exit 2 with its error, and writes nothing', async (command) => {
+    test.each([
+      { repo: 'npm', files: { 'package.json': { scripts: { check: 'checkride' } }, 'package-lock.json': {} }, stanza: 'npm run check', gate: 'npx --no-install checkride gate --harness claude' },
+      { repo: 'mise', files: { 'mise.toml': '[tools]\n"npm:checkride" = "0.28.0"\n' }, stanza: 'mise exec -- checkride', gate: 'mise exec -- checkride gate --harness claude' },
+    ])('agent-setup and hooks from a local target with no package.json run checkride as the $repo repo around it does', async ({ files, stanza, gate }) => {
+      await lay({ ...linted, ...files });
+      expect((await cliFrom('scripts', ['agent-setup', '--hook', 'gate'])).code).toBe(0);
+      expect(await commandsIn('scripts')).toEqual({ stanza, gate });
+      const { code, stdout, stderr } = await cliFrom('scripts', ['hooks', 'add', 'gate']);
+      expect({ code, stderr }).toEqual({ code: 0, stderr: '' });
+      expect(stdout).toBe('checkride hooks: wrote gate — 0 file(s) changed.\n');
+    });
+
+    test.each(['init', 'agent-setup', 'hooks add'])('%s under a config above that cannot be read is exit 2 with its error, and writes nothing', async (command) => {
       await lay({ 'web/checkride.config.json': { lang: 'ts', schemas: [] }, 'web/package.json': { name: 'web' } });
       const before = await readdir(dir, { recursive: true });
-      const { code, stdout, stderr } = await cliFrom('web', [command]);
+      const { code, stdout, stderr } = await cliFrom('web', command.split(' '));
       expect({ code, stdout }).toEqual({ code: 2, stdout: '' });
       expect(stderr).toContain(`(in ${join(dir, 'checkride.config.json')}, the config above this directory)`);
       expect(await readdir(dir, { recursive: true })).toEqual(before);

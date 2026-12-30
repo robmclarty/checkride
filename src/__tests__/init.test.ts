@@ -1904,6 +1904,32 @@ describe('in a directory a config above claims', () => {
     expect(await readFile(join(repo, 'scripts', 'AGENTS.md'), 'utf8')).toContain('\nActive checks in this repo: none.\n');
   });
 
+  test('the stanza, the check script and the hooks run checkride as the repo does', async () => {
+    const pinned = '[tools]\n"npm:checkride" = "0.28.0"\n';
+    await lay({ ...shop, 'mise.toml': pinned });
+    const written = async (at: string): Promise<{ stanza: string | undefined; gate: string | undefined; check: unknown }> => {
+      await runInit({ ...claimed(at), hooks: ['gate'], harnesses: ['claude'], probeFailures: noFailures });
+      const read = (file: string): Promise<string> => readFile(join(repo, at, file), 'utf8');
+      const pkg = existsSync(join(repo, at, 'package.json')) ? (JSON.parse(await read('package.json')) as { scripts?: Record<string, string> }) : {};
+      return {
+        stanza: /^`(.*)` is the single source of truth/m.exec(await read('AGENTS.md'))?.[1],
+        gate: /^body=\$\((.*)\)$/m.exec(await read(GATE_SCRIPT_FILE))?.[1],
+        check: pkg.scripts?.['check'],
+      };
+    };
+    // Pinned in the root's mise.toml alone: no script, which would name a command nothing installs.
+    const mise = { stanza: 'mise exec -- checkride', gate: 'mise exec -- checkride gate --harness claude', check: undefined };
+    expect(await written('web')).toEqual(mise);
+    expect(await written('scripts')).toEqual(mise);
+
+    // An npm repo, which only the root's lockfile says it is.
+    await rm(join(repo, 'mise.toml'));
+    await lay({ 'package.json': { name: 'shop', scripts: { check: 'checkride' } }, 'package-lock.json': {} });
+    const npm = { stanza: 'npm run check', gate: 'npx --no-install checkride gate --harness claude' };
+    expect(await written('web')).toEqual({ ...npm, check: 'checkride' });
+    expect(await written('scripts')).toEqual({ ...npm, check: undefined });
+  });
+
   test('init names only the targets the repo could still declare: none it holds, and none of the pack around them', async () => {
     await lay({ ...shop, 'web/svc/pyproject.toml': '', 'scripts/rel/Cargo.toml': '[package]\nname = "rel"\n' });
     // `tools` is declared already.
