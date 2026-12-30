@@ -1113,7 +1113,7 @@ function langPlan(lang: Exclude<Lang, 'ts'>, shape: Shape, name: string): LangPl
     }
     return {
       files: [
-        { to: 'go.mod', from: 'go/module/go.mod' },
+        { to: 'go.mod', from: 'go/module/module.go.mod' },
         { to: join('cmd', name, 'main.go'), from: 'go/module/main.go' },
         { to: 'internal/greet/greet.go', from: 'go/module/greet.go' },
         { to: 'internal/greet/greet_test.go', from: 'go/module/greet_test.go' },

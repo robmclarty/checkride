@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -1917,6 +1917,12 @@ describe('new-project generation for another language (--lang)', () => {
     await runInit({ cwd: dir, lang: 'go', name: 'demo', module: 'github.com/acme/demo' });
     expect(await readFile(join(dir, 'go.mod'), 'utf8')).toBe('module github.com/acme/demo\n\ngo 1.24\n');
     expect(await readFile(join(dir, 'cmd', 'demo', 'main.go'), 'utf8')).toContain('"github.com/acme/demo/internal/greet"');
+  });
+
+  test('no template is named go.mod, since GitHub scans each file of that name and fails over a placeholder', async () => {
+    const names = (await readdir(join(repoRoot, 'templates'), { recursive: true })).map((file) => basename(file));
+    expect(names).toEqual(expect.arrayContaining(['module.go.mod', 'core.go.mod', 'cli.go.mod']));
+    expect(names).not.toContain('go.mod');
   });
 
   test("runs the gate through mise's checkride, and prints the setup that needs the network", async () => {

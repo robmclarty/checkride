@@ -377,6 +377,9 @@ Contract before moving the pin.
 - The docs no longer speak of 1.x as if it were out. `SECURITY.md` says the
   latest release gets fixes, and `docs/reliability.md` and the site say to pin a
   0.x release exactly.
+- The Go scaffold's template is no longer named `go.mod`. GitHub's dependency
+  scan reads each file of that name, and failed over its placeholder. `init`
+  writes the same `go.mod`.
 - `pnpm mutation` starts where the `node` on `PATH` is a mise shim. mise refused
   the sandbox's copy of `mise.toml`, so each test that spawned a package manager
   there failed, and no mutant ran.
