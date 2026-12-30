@@ -614,13 +614,14 @@ function headline(verdict: string, glyph: string, elapsedMs: number, detail: str
 /**
  * The triage command a red verdict names: `<pm> exec checkride triage`, as the
  * gate has always spelled it in a package-manager repo, else the entry
- * command's own.
+ * command's own. bun takes its own too, since `bun exec` runs a shell command,
+ * which finds no checkride in the repo.
  */
 function triageCommand(entry: EntryCommand, suite: Suite): string {
   // A named suite's goes through the package manager's own exec form, which keeps the flag from the manager itself.
   const flags = suiteFlags(suite);
-  if (flags.length > 0) return entryCheckride(entry, ['triage', ...flags]);
-  return entry.kind === 'script' ? `${entry.pm} exec checkride triage` : entryCheckride(entry, ['triage']);
+  if (flags.length > 0 || entry.kind !== 'script' || entry.pm === 'bun') return entryCheckride(entry, ['triage', ...flags]);
+  return `${entry.pm} exec checkride triage`;
 }
 
 /**

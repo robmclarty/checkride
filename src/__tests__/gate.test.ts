@@ -1451,8 +1451,13 @@ describe('runGate — named suites', () => {
     expect(stderr.text()).toContain('`.check/suites/evals/` holds nothing from this turn');
   });
 
-  test('the default suite’s verdict spells its commands as it always has, under every package manager', async () => {
-    for (const [pm, check, triage] of [['npm', 'npm run check', 'npm exec checkride triage'], ['pnpm', 'pnpm check', 'pnpm exec checkride triage']] as const) {
+  test('the default suite’s verdict names commands each package manager runs from the repo', async () => {
+    for (const [pm, check, triage] of [
+      ['pnpm', 'pnpm check', 'pnpm exec checkride triage'],
+      ['npm', 'npm run check', 'npm exec checkride triage'],
+      ['yarn', 'yarn run check', 'yarn exec checkride triage'],
+      ['bun', 'bun run check', 'bunx --no-install checkride triage'],
+    ] as const) {
       const stderr = capture();
       await runGate({ cwd: dir, pm, spawn: exits(1), stdout: capture(), stderr, env: {}, pinEnv: pinEnv() });
       expect(stderr.text()).toContain(`run \`${check}\` to see why`);

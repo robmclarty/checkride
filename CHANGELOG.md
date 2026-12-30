@@ -14,6 +14,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `nodeLinker`. It gives each process an `fs` of yarn's own, where an open file
   has no working `sync()`, and checkride called that to flush each file it
   writes to `.check/`. The files are flushed as before, by a call yarn has.
+- **In a bun repo, a red stop gate names a triage command that runs.** It named
+  `bun exec checkride triage`, and `bun exec` runs a shell command, which finds
+  no checkride in the repo. It now names `bunx --no-install checkride triage`.
 - **A red stop gate blocks in a yarn 1 repo.** yarn 1 prints lines of its own
   above and below a command's output, so what the gate printed wasn't the JSON
   a harness reads, and Claude Code let the turn end on a red check. The gate

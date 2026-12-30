@@ -74,6 +74,12 @@ async function stopGate(dir: string, env: NodeJS.ProcessEnv): Promise<string> {
   return spawnSync('sh', ['.claude/hooks/checkride-gate.sh'], { cwd: dir, env: { ...env, CLAUDE_PROJECT_DIR: dir }, input: '{}', encoding: 'utf8' }).stdout;
 }
 
+/** What the command a red verdict's `reason` names for triage prints, typed in `dir` as it stands. */
+function namedTriage(reason: string, dir: string, env: NodeJS.ProcessEnv): string {
+  const command = /Run `([^`]+)` for full triage/.exec(reason)?.[1] ?? 'exit 1';
+  return spawnSync('sh', ['-c', command], { cwd: dir, env, encoding: 'utf8' }).stdout;
+}
+
 describe('package-manager quartet', () => {
   let dir: string;
   beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-e2e-pm-')); });
@@ -126,7 +132,10 @@ describe('package-manager quartet', () => {
       // A harness reads a verdict only where stdout is one JSON value, so
       // anything the manager printed around it would let the turn end.
       await writeFile(join(dir, 'src', 'index.ts'), "export const answer: number = '42';\n");
-      expect(JSON.parse(await stopGate(dir, env))).toMatchObject({ decision: 'block', reason: expect.stringContaining('TS2322') as string });
+      const verdict = JSON.parse(await stopGate(dir, env)) as { decision: string; reason: string };
+      expect(verdict).toMatchObject({ decision: 'block', reason: expect.stringContaining('TS2322') as string });
+      // The command it names for the rest has to find the repo's own checkride.
+      expect(namedTriage(verdict.reason, dir, env)).toContain('**red** — 1 of 1 executed check(s) failed');
     });
   }
 });
