@@ -47,6 +47,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { CliDeps } from '../../src/cli.js';
 import { runCli } from '../../src/cli.js';
 import { runChecks } from '../../src/index.js';
+import { stopClock } from '../helpers/still-clock.js';
 
 /** Prefix of the stderr line the fake spawner writes; nothing a real tool prints starts with it. */
 const { MARKER } = vi.hoisted(() => ({ MARKER: 'targets-spawn: ' }));
@@ -744,6 +745,29 @@ describe('running from inside a target', () => {
       const diff = await cliFrom('web', ['baseline', 'diff', 'HEAD', '--json']);
       expect(diff.code, diff.stderr).toBe(0);
       expect(diff.stderr).toContain(found('web', 'running baseline diff for the whole repo'));
+    });
+
+    test.each(['triage', 'qa'])('%s from web/, or given web/ as its path, gives the report it gives at the root', async (command) => {
+      // How long the run took and how old each artifact is are in the report.
+      stopClock();
+      await lay({ 'package.json': { scripts: { check: 'checkride' } } });
+      const run = await cliFrom('.');
+      expect(run.code, run.stderr).toBe(0);
+      const fromRoot = await cliFrom('.', [command]);
+      expect(fromRoot.stderr).not.toContain('found');
+      for (const [from, argv] of [['web', [command]], ['web/src', [command]], ['.', [command, 'web']]] as const) {
+        // oxlint-disable-next-line no-await-in-loop -- each reads the output directory the one before it did.
+        const inside = await cliFrom(from, [...argv]);
+        expect(inside.code, inside.stderr).toBe(0);
+        expect(inside.stderr).toContain(found(argv[1] ?? from, `running ${command} for the whole repo`));
+        expect(inside.stdout).toBe(fromRoot.stdout);
+      }
+    });
+
+    test('triage from services/api, which a config declares whole, reads that directory as it always has', async () => {
+      const { stdout, stderr } = await cliFrom('services/api', ['triage']);
+      expect(stderr).not.toContain('found');
+      expect(stdout).toContain('this repo has no `check` script');
     });
 
     test("the gate from web/ gates the whole repo, from its root", async () => {

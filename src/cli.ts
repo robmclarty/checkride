@@ -1396,37 +1396,41 @@ async function dispatchProtect(argv: string[], deps: CliDeps): Promise<number> {
 }
 
 /**
- * The reader commands' arguments: the optional repo-path positional, and the
- * output directory `--out` or `CHECKRIDE_OUT` named, resolved against the
- * working directory (`null` for the repo's own `.check/`), and the suite
- * `--suite` or `CHECKRIDE_SUITE` named, of the repo being read (`null` for
- * the default one, which is the default suite). `startsRun` is true for `triage`, which runs the repo's
- * check: a variable or a `check` script flag a suite can't run beside is then
- * a usage error here, before anything starts.
+ * The reader commands' arguments: the repo to read, which is the optional
+ * path or the directory `command` was typed in, or the root of the repo that
+ * directory belongs to ({@link repoHome}); the output directory `--out` or
+ * `CHECKRIDE_OUT` named, resolved against the working directory (`null` for
+ * the repo's own `.check/`); and the suite `--suite` or `CHECKRIDE_SUITE`
+ * named, of the repo being read (`null` for the default one, which is the
+ * default suite). `triage` runs the repo's check, so a variable or a `check`
+ * script flag a suite can't run beside is a usage error here, before anything
+ * starts.
  */
-function readerArgs(argv: string[], deps: CliDeps, startsRun = false): { cwd: string; out: string | null; suite: Suite } {
+async function readerArgs(command: 'triage' | 'qa', argv: string[], deps: CliDeps): Promise<{ cwd: string; out: string | null; suite: Suite }> {
   const { rest } = detectCommand(argv);
   const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: READER_OPTIONS });
   refuseWords(positionals.slice(1), 'it reads one repo, named by its path, and the whole of it');
-  const cwd = positionals[0] ?? deps.cwd;
+  const named = positionals[0] ?? deps.cwd;
+  const home = await repoHome(command, { ...deps, cwd: resolve(deps.cwd, named) }, values);
+  const cwd = home.claim?.root ?? named;
   const repo = resolve(deps.cwd, cwd);
   const env = deps.env ?? process.env;
   // A reader that starts a run refuses, itself, what would make that run a usage error beside a suite.
   // Asked only once a suite is named, since only then is there anything to refuse.
   const asked = flagOrVariable('--suite', values.suite, SUITE_ENV, env) !== null;
-  const conflicts = startsRun && asked ? suiteRunConflicts(repo, env) : [];
+  const conflicts = command === 'triage' && asked ? suiteRunConflicts(repo, env) : [];
   return { cwd, out: namedOut(deps.cwd, values.out, env), suite: suiteOf(values.suite, deps, repo, conflicts) };
 }
 
 async function dispatchTriage(argv: string[], deps: CliDeps): Promise<number> {
-  const { cwd, out, suite } = readerArgs(argv, deps, true);
+  const { cwd, out, suite } = await readerArgs('triage', argv, deps);
   const report = await triage(cwd, realEnv, out, suite);
   deps.stdout.write(`${renderTriage(report)}\n`);
   return 0;
 }
 
 async function dispatchQa(argv: string[], deps: CliDeps): Promise<number> {
-  const { cwd, out, suite } = readerArgs(argv, deps);
+  const { cwd, out, suite } = await readerArgs('qa', argv, deps);
   const report = await qaExtract(cwd, Date.now, out, suite);
   deps.stdout.write(`${renderQa(report)}\n`);
   return 0;

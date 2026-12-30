@@ -71,8 +71,10 @@ pnpm exec checkride qa       # what /checkride:qa runs
 Each takes one optional argument, a repo path that defaults to the current
 directory, and `--out <dir>` (or `CHECKRIDE_OUT`) for a run that wrote its
 artifacts somewhere other than `.check/`; `triage` hands that directory to the
-run it starts. Each writes Markdown to stdout and exits 0 whenever a report was
-produced. In a repo with no `package.json`, run them as
+run it starts. [Inside a local
+target](./targets.md#running-from-inside-a-target), each reports on the whole
+repo the target belongs to. Each writes Markdown to stdout and exits 0 whenever
+a report was produced. In a repo with no `package.json`, run them as
 `mise exec -- checkride triage` where a `mise.toml` pins checkride, or through
 the `checkride` on `PATH`, as the skills do. What you lose is the skill — the
 procedure and the judgment that turn a report into a diagnosis.

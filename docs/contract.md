@@ -2256,10 +2256,11 @@ repo root, and the table gains it as a fourth column. A config that includes
 nothing reports its targets as before.
 
 **A command typed inside a target runs from the repo's root.** A run, `fix`,
-`doctor`, `baseline`, `baseline --versions`, `baseline diff`, `recover` and
-`gate` each look above the directory they are typed in for the config that
-claims it: a config claims every directory inside one of its local targets,
-and the directory of each file it includes. The search covers the
+`doctor`, `baseline`, `baseline --versions`, `baseline diff`, `recover`,
+`gate`, `triage` and `qa` each look above the directory they are typed in for
+the config that claims it, and `triage` and `qa` look above the path they are
+given. A config claims every directory inside one of its local targets, and
+the directory of each file it includes. The search covers the
 directories above, up to the git top level and no further, and the highest
 config that claims the directory wins. It never crosses a config that isn't
 part of the one it finds: a config file between the two that is neither a
@@ -2277,9 +2278,9 @@ writes one line to stderr:
 checkride: found ../checkride.config.json, which claims this directory: running as --only web, from /work/shop
 ```
 
-The path is the config's, relative to the directory the command was typed
-in, and the last is the root. A path a flag names, `--out` or `--defaults`,
-is still read against the directory the command was typed in.
+The path is the config's, relative to the directory the search began from, and
+the last is the root. A path a flag names, `--out` or `--defaults`, is still
+read against the directory the command was typed in.
 
 - A run is narrowed to the targets the directory holds: every target rooted
   at the directory or below it, else the local target the directory is
@@ -2292,8 +2293,8 @@ is still read against the directory the command was typed in.
   reads `running as --only <tokens>`.
 - Every other command acts on the whole repo, and the line reads
   `running doctor for the whole repo`, with `fix`, `baseline`,
-  `baseline diff`, `recover` or `the gate` in `doctor`'s place.
-  `gate --if-dirty` runs when an edit is marked at the root or in the
+  `baseline diff`, `recover`, `triage`, `qa` or `the gate` in `doctor`'s
+  place. `gate --if-dirty` runs when an edit is marked at the root or in the
   directory it was typed in, where hooks installed there mark theirs.
 - A config above that declares a local target or includes a file, and can't
   be loaded, exits 2 with its own error, ending

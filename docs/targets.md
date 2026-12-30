@@ -291,8 +291,8 @@ checkride: found ../../checkride.config.json, which claims this directory: runni
   `--only lint` in `web/` is `web:lint`, and a token that selects nothing
   there exits 2.
 - **Every other command acts on the whole repo.** `doctor`, `fix`,
-  `baseline`, `baseline diff`, `recover` and `gate` run from the root, over
-  everything, and say which config they found.
+  `baseline`, `baseline diff`, `recover`, `gate`, `triage` and `qa` run from
+  the root, over everything, and say which config they found.
 - **Where the search stops.** At the git top level, and with no git work
   tree there's no search at all. The highest config that claims the
   directory wins, so a repo nested in another is found by its own root. A
