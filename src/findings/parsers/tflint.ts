@@ -5,8 +5,8 @@
  * ran from, a nested module's included under `--recursive`. A rule's
  * `severity` is `error`, `warning` or `info`, the JSON's name for a notice.
  *
- * Where `PWD` reaches that directory through a symlink, as it does for a repo
- * under macOS's `/tmp` checked without targets, tflint names a nested
+ * Where `PWD` reaches that directory through a symlink, as a shell's does under
+ * macOS's `/tmp` (a run hands its checks the real path), tflint names a nested
  * module's file from the symlinked path while the file is its real one, so
  * the name climbs to `/` and back down (`../../../private/tmp/r/mod/a.tf`).
  * Read from `/`, such a name is the file's absolute path, which `repoRoot`
@@ -17,22 +17,11 @@ import { isRecord } from '../../json.js';
 import { findingKey } from '../key.js';
 import type { PathBase } from '../paths.js';
 import { rebasePath } from '../paths.js';
-import { asArray, located, oneBased, parseJson, runsTool, str } from '../read.js';
+import { asArray, flagValue, located, oneBased, parseJson, runsTool, str } from '../read.js';
 import type { Argv, KeyedFinding, ParseContext, Parser } from '../types.js';
 
 /** How severe each level is, `--minimum-failure-severity`'s values and the JSON's `info` alike. */
 const RANK: Readonly<Record<string, number>> = { error: 3, warning: 2, notice: 1, info: 1 };
-
-/** The flag that sets the lowest severity a run fails on. */
-const MINIMUM = '--minimum-failure-severity';
-
-/** The value `argv` gives `--minimum-failure-severity`, as `--flag=value` or `--flag value`, or `undefined`. */
-function minimumIn(argv: readonly string[]): string | undefined {
-  const at = argv.findIndex((arg) => arg === MINIMUM || arg.startsWith(`${MINIMUM}=`));
-  if (at === -1) return undefined;
-  const arg = argv[at] ?? '';
-  return arg === MINIMUM ? argv[at + 1] : arg.slice(MINIMUM.length + 1);
-}
 
 /**
  * The lowest severity rank that fails the run, or `null` when nothing does,
@@ -44,7 +33,7 @@ function minimumIn(argv: readonly string[]): string | undefined {
 function failureRank(argv: Argv): number | null {
   if (argv === undefined || !runsTool(argv, ['tflint'])) return 1;
   if (argv.includes('--force')) return null;
-  return RANK[minimumIn(argv) ?? 'notice'] ?? 1;
+  return RANK[flagValue(argv, ['--minimum-failure-severity']) ?? 'notice'] ?? 1;
 }
 
 /** `file` as a finding names it: a name that climbs to `/` and back into the repo, as its real path inside it. */

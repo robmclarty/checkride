@@ -92,7 +92,11 @@ src/
   atomic.ts         atomic file writes (temp file + fsync + rename)
   contain.ts        the containment rule: a path a config names is read only where it really is in the repo
   proc.ts           process-group kill + SIGTERM→SIGKILL escalation
-  json.ts           the one `isRecord` narrowing primitive
+  json.ts           the narrowing primitives for parsed JSON: `isRecord`, `isStringArray`; a JSON object read
+                    from a file's text; and JSON written back in the layout its file had
+  read.ts           a file's text, or null when it can't be read
+  errors.ts         a caught value's message
+  semver.ts         whether a version is in a range, as npm reads one in `engines`
   resources.ts      the only reader of the shipped templates/, schema/ and skills/, from the
                     package directory or the binary's embedded assets
   tool-json.ts      tolerant JSON extraction from a tool's stdout
@@ -118,7 +122,8 @@ test/
   e2e/              the slow suite (`pnpm test:e2e`)
   fixtures/         test data
 rules/              ast-grep structural rules (dogfooded here)
-build/              sea/build.mjs: `pnpm build:sea`, the standalone binary for the host platform
+build/              sea/build.mjs: `pnpm build:sea`, the standalone binary for the host platform;
+                    security/: the scripts of `pnpm check --suite security`, the weekly advisory checks
 ```
 
 Same principle either way: a single file is a module; a module only becomes a
@@ -163,7 +168,8 @@ testing stops killing mutants.
 - **`@vvago/vale` releases often.** When it moves, grep the new version's
   `dist/index.cjs` for `api.github.com`. If it's gone, the patch is retired.
   If not, re-create the patch with the new version's links; its
-  `pnpm-workspace.yaml` comment says where to find them.
+  `pnpm-workspace.yaml` comment says where to find them. Then prove the `tar`
+  override again, as its comment there says: vale asks for tar 7 and gets 8.
 - **When braces ships a fix,** delete its entry, the patch file and the
   `auditConfig` ignore, re-install, and run `pnpm check --include security`.
   If the slot is green, the release fixed it.

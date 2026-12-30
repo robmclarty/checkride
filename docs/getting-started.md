@@ -15,7 +15,7 @@ exist on your machine outside the project:
 | Tool | Minimum | Install |
 | ---- | ------- | ------- |
 | Node | `>=22.18` | <https://nodejs.org> or `nvm install 22 && nvm use 22` (24 and 26 work too) |
-| a package manager | pnpm `>=9` (default) / npm / yarn / bun | pnpm: `corepack enable && corepack prepare pnpm@latest --activate` |
+| a package manager | pnpm `>=9` (default) / npm / yarn / bun | pnpm: `npm install -g pnpm` |
 | git  | any | <https://git-scm.com/downloads> |
 
 A repo with no `package.json`, such as a Go or Rust project, needs
@@ -64,7 +64,9 @@ have and writes only what's missing:
 
 - **`checkride.config.json`**, naming each check it set up and the tool that
   runs it. [Configuration](./configuration.md) covers every key.
-- **A `check` script** in `package.json`, so the gate is `pnpm check`.
+- **A `check` script** in `package.json`, so the gate is `pnpm check`. A script
+  of that name you already have is kept, and `init` says so when it doesn't name
+  checkride.
 - **An AGENTS.md stanza** saying exit 0 means done, and an `@AGENTS.md` line in
   CLAUDE.md, so Claude Code loads it.
 - **A guard hook** that refuses an agent's edit to the baseline and `.check/`.

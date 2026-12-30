@@ -25,6 +25,7 @@
 
 import { dirname, resolve } from 'node:path';
 
+import { errorMessage } from '../errors.js';
 import { isRecord } from '../json.js';
 import type { AjvConstructor, AjvInstance, AjvLibrary, AjvValidate } from './library-types.js';
 
@@ -160,8 +161,20 @@ function resolved(ref: string, base: string): string | null {
 /** One schema file being registered: its key in `ajv`, its path on disk (`null` for a bundled one), and the name its errors carry. */
 type Unit = { key: string; path: string | null; label: string };
 
-/** What a compile gathers as it follows references: the instance, the keys registered, and the URLs it met. */
-type Gathering = { instance: AjvInstance; context: CompileContext; seen: Set<string>; remote: RemoteRef[] };
+/**
+ * What a compile gathers as it follows references: the instance; `known`, the
+ * file at each URL it met one at; `files`, each file's schema by its path, as
+ * `ajv` is handed it; `aliases`, each file reached by a URL after its first;
+ * and `remote`, each `$ref` to a URL.
+ */
+type Gathering = {
+  instance: AjvInstance;
+  context: CompileContext;
+  known: Map<string, Unit>;
+  files: Map<string | null, Record<string, unknown>>;
+  aliases: Unit[];
+  remote: RemoteRef[];
+};
 
 /** A failure to register a schema, as the refusal's reason. */
 type Refusal = string;
@@ -214,54 +227,114 @@ function siblingPath(from: string, half: string): string | null {
   }
 }
 
-/** Read and register the sibling file a relative reference of `unit` names, under `key`, the key `ajv` will look it up by. */
+/** Note `unit`'s file as the one at `url`, or say which other file is, as a copy that kept its `$id` can be. */
+function claim(url: string, unit: Unit, into: Gathering): Refusal | null {
+  const holder = into.known.get(url);
+  if (holder !== undefined && holder.path !== unit.path) {
+    const place = url.startsWith(LOCAL_BASE) ? url.slice(LOCAL_BASE.length) : url;
+    return `the schemas \`${holder.label}\` and \`${unit.label}\` are both \`${place}\`: give each an \`$id\` of its own`;
+  }
+  into.known.set(url, unit);
+  return null;
+}
+
+/** {@link claim} each URL `ajv` finds `unit`'s file at: its key, and its `$id`, once that is a whole URL. */
+function claimBoth({ $id }: Record<string, unknown>, unit: Unit, into: Gathering): Refusal | null {
+  return claim(unit.key, unit, into) ?? (typeof $id === 'string' && isUrl($id) ? claim(fileHalf($id), unit, into) : null);
+}
+
+/** The schema at `path`, the file `unit` refers to as `ref`, or why it can't be read. */
+function siblingSchema(ref: string, path: string, unit: Unit, { read, nameOf }: CompileContext): Record<string, unknown> | Refusal {
+  const found = read(path);
+  if (found === 'outside') return `the schema \`${unit.label}\` refers to \`${ref}\`, which resolves outside the repository: a schema is read only from inside it`;
+  if (found === 'missing') return `the schema \`${unit.label}\` refers to \`${ref}\`, and ${nameOf(path)} can't be read`;
+  return schemaIn(found.text, nameOf(path));
+}
+
+/**
+ * Read and register the sibling file a relative reference of `unit` names,
+ * under `key`, the key `ajv` will look it up by. A file read already, such as
+ * one that refers back to this one, takes the key as another of its own.
+ */
 function followSibling(ref: string, key: string | null, unit: Unit, into: Gathering): Refusal | null {
   if (key === null || unit.path === null) return `the schema \`${unit.label}\` refers to \`${ref}\`, which names no file beside it`;
   const path = siblingPath(unit.path, fileHalf(ref));
   if (path === null) return `the schema \`${unit.label}\` refers to \`${ref}\`, which is no path: its percent-encoding is malformed`;
-  if (into.seen.has(key)) return null;
-  const read = into.context.read(path);
-  if (read === 'outside') return `the schema \`${unit.label}\` refers to \`${ref}\`, which resolves outside the repository: a schema is read only from inside it`;
-  if (read === 'missing') return `the schema \`${unit.label}\` refers to \`${ref}\`, and ${into.context.nameOf(path)} can't be read`;
-  const label = into.context.nameOf(path);
-  const schema = schemaIn(read.text, label);
-  return typeof schema === 'string' ? schema : register(schema, { key, path, label }, into);
+  if (into.known.get(key)?.path === path) return null;
+  const sibling: Unit = { key, path, label: into.context.nameOf(path) };
+  if (into.files.has(path)) {
+    into.aliases.push(sibling);
+    return claim(key, sibling, into);
+  }
+  const schema = siblingSchema(ref, path, unit, into.context);
+  return typeof schema === 'string' ? schema : register(schema, sibling, into);
 }
 
 /**
- * Follow one `$ref` of the file `unit`. Nothing for a reference within the
- * file, by pointer or to one of the `$id`s the file declares (`ids`, each
- * resolved), whether the reference is a URL or relative. Then a URL is a
- * finding unless `ajv` holds it, as it holds its draft's meta-schemas, and a
- * relative path is the sibling file it names.
+ * Where a `$ref` leads from a file whose references resolve against `base`:
+ * `within` the file, by pointer or to one of the `$id`s it declares (`ids`,
+ * each resolved), whether the reference is a URL or relative; to a `url`; or
+ * to the file it names `beside` this one.
  */
+function leadsTo(ref: string, base: string, ids: readonly string[]): 'within' | 'url' | 'beside' {
+  const half = fileHalf(ref);
+  if (half === '' || ids.includes(resolved(half, base) ?? '')) return 'within';
+  return isUrl(half) ? 'url' : 'beside';
+}
+
+/** Follow one `$ref` of the file `unit`, by where it {@link leadsTo}: a URL is gathered, and a relative path is the sibling file it names. */
 function follow(ref: { ref: string; pointer: string }, unit: Unit, base: string, ids: readonly string[], into: Gathering): Refusal | null {
-  const half = fileHalf(ref.ref);
-  if (half === '') return null;
-  const key = resolved(half, base);
-  if (key !== null && ids.includes(key)) return null;
-  if (!isUrl(half)) return followSibling(ref.ref, key, unit, into);
-  if (!holds(into.instance, half)) into.remote.push({ file: unit.path === null ? unit.label : into.context.nameOf(unit.path), pointer: ref.pointer, ref: ref.ref });
+  const where = leadsTo(ref.ref, base, ids);
+  if (where === 'beside') return followSibling(ref.ref, resolved(fileHalf(ref.ref), base), unit, into);
+  if (where === 'url') into.remote.push({ file: unit.path === null ? unit.label : into.context.nameOf(unit.path), pointer: ref.pointer, ref: ref.ref });
   return null;
 }
 
-/** Register `schema` under `unit.key`, and every sibling file its references reach. */
+/** `schema` with an `$id` relative to its file made `base`, the whole URL. */
+function withWholeId(schema: Record<string, unknown>, base: string): Record<string, unknown> {
+  const own = schema['$id'];
+  return typeof own !== 'string' || isUrl(own) || own.startsWith('#') ? schema : { ...schema, $id: base };
+}
+
+/** Hand `ajv` a gathered file's schema under the unit's key, or say why it won't take it. */
+function added({ instance, files }: Gathering, { key, path, label }: Unit): Refusal | null {
+  try {
+    instance.addSchema(files.get(path), key);
+    return null;
+  } catch (error) {
+    return `the schema \`${label}\` is not a valid schema: ${errorMessage(error)}`;
+  }
+}
+
+/**
+ * Register `schema` under `unit.key`, and every sibling file its references
+ * reach, each file once. Where it refers to one, `ajv` is handed its `$id`
+ * whole: it resolves a file's references against the `$id` as written, and
+ * would look for a sibling under a name no file is registered by. Any other
+ * file keeps its `$id`, since a copy's can still be the name of the first.
+ */
 function register(schema: Record<string, unknown>, unit: Unit, into: Gathering): Refusal | null {
-  if (into.seen.has(unit.key)) return null;
-  into.seen.add(unit.key);
   const walked: Walked = { refs: [], ids: [] };
   walk(schema, '', walked);
   const own = schema['$id'];
   const base = typeof own === 'string' ? (resolved(own, unit.key) ?? unit.key) : unit.key;
   const ids = [base, ...walked.ids.flatMap((id) => resolved(id, base) ?? [])].map(fileHalf);
+  const whole = walked.refs.some(({ ref }) => leadsTo(ref, base, ids) === 'beside') ? withWholeId(schema, base) : schema;
+  into.files.set(unit.path, whole);
+  const clash = claimBoth(whole, unit, into);
+  if (clash !== null) return clash;
   for (const ref of walked.refs) {
     const refusal = follow(ref, unit, base, ids, into);
     if (refusal !== null) return refusal;
   }
-  try {
-    into.instance.addSchema(schema, unit.key);
-  } catch (error) {
-    return `the schema \`${unit.label}\` is not a valid schema: ${error instanceof Error ? error.message : String(error)}`;
+  return added(into, unit);
+}
+
+/** Have `ajv` find each file by the other URLs it was reached by, too: handed the one schema object again, it keeps the one schema. */
+function addAliases(into: Gathering): Refusal | null {
+  for (const unit of into.aliases) {
+    const refusal = added(into, unit);
+    if (refusal !== null) return refusal;
   }
   return null;
 }
@@ -271,7 +344,7 @@ function validatorOf(instance: AjvInstance, key: string, label: string): AjvVali
   try {
     return instance.getSchema(key) ?? `the schema \`${label}\` is not a valid schema`;
   } catch (error) {
-    return `the schema \`${label}\` is not a valid schema: ${error instanceof Error ? error.message : String(error)}`;
+    return `the schema \`${label}\` is not a valid schema: ${errorMessage(error)}`;
   }
 }
 
@@ -284,10 +357,12 @@ export function compileSchema(source: SchemaSource, context: CompileContext): Co
     return refusedWith(`the schema \`${source.label}\` declares $schema ${JSON.stringify(root['$schema'])}, and the schema slot reads draft 2020-12 and draft-07`);
   }
   const key = resolved(source.path === null ? source.label.replaceAll(':', '/') : context.nameOf(source.path), LOCAL_BASE) ?? LOCAL_BASE;
-  const into: Gathering = { instance: new draft(AJV_OPTIONS), context, seen: new Set(), remote: [] };
-  const refusal = register(root, { key, path: source.path, label: source.label }, into);
+  const into: Gathering = { instance: new draft(AJV_OPTIONS), context, known: new Map(), files: new Map(), aliases: [], remote: [] };
+  const refusal = register(root, { key, path: source.path, label: source.label }, into) ?? addAliases(into);
   if (refusal !== null) return refusedWith(refusal);
-  if (into.remote.length > 0) return { kind: 'remote', refs: into.remote };
+  // A URL `ajv` holds needs no network: a file's own `$id`, or its draft's meta-schema.
+  const remote = into.remote.filter(({ ref }) => !into.known.has(fileHalf(ref)) && !holds(into.instance, fileHalf(ref)));
+  if (remote.length > 0) return { kind: 'remote', refs: remote };
   const validate = validatorOf(into.instance, key, source.label);
   return typeof validate === 'string' ? refusedWith(validate) : { kind: 'ready', validate };
 }

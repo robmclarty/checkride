@@ -20,26 +20,11 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
+import { expectGone } from '../../../test/helpers/process.js';
 import { spawnCapture } from '../env.js';
 
 /** A generous budget for the cases that are not about the timeout. */
 const NO_TIMEOUT = { timeoutMs: 60_000 };
-
-/**
- * True while `pid` names a live process. An empty pid file reads as 0, which
- * names this process's own group, so the SIGKILL safety net after a probe
- * would take the test runner down with it: a pid that isn't positive fails the
- * test instead.
- */
-function isAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) throw new Error(`no pid to probe: read ${pid}`);
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 describe('spawnCapture', () => {
   let dir: string;
@@ -108,6 +93,8 @@ describe('spawnCapture', () => {
     );
     // Died by signal, so no exit code — the gate reads this as off-contract.
     expect(outcome.code).toBeNull();
+    // And says whose limit it was, since a killed script can also exit with a code.
+    expect(outcome.timedOut).toBe(true);
     expect(outcome.signal).toBe('SIGKILL');
     // It took the SIGTERM grace to get there, but it did get there.
     expect(Date.now() - started).toBeLessThan(14_000);
@@ -133,15 +120,12 @@ describe('spawnCapture', () => {
     const outcome = await spawnCapture(process.execPath, [join(dir, 'wrap.js')], { cwd: dir, timeoutMs: 1000 });
     expect(outcome.code).toBeNull();
 
-    const gcPid = Number(await readFile(pidFile, 'utf8'));
-    await new Promise((r) => setTimeout(r, 200)); // let the group signal reach the grandchild
-    const alive = isAlive(gcPid);
-    if (alive) process.kill(gcPid, 'SIGKILL'); // safety net: never leak the orphan if this regresses
-    expect(alive).toBe(false);
+    await expectGone(Number(await readFile(pidFile, 'utf8')));
   }, 20_000);
 
   test('a run that finishes inside the budget is unaffected by it', async () => {
     const outcome = await spawnCapture(process.execPath, ['-e', 'process.exit(0)'], { cwd: dir, timeoutMs: 30_000 });
     expect(outcome).toMatchObject({ code: 0, signal: null, error: null });
+    expect(outcome.timedOut).toBeUndefined();
   });
 });

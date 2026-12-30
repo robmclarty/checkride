@@ -17,6 +17,14 @@ import type { Pack } from './types.js';
  */
 const SNIPPETS_TSCONFIG = `${CHECK_DIR}/doc-snippets/tsconfig.json`;
 
+/** Every config name prettier reads by running it. */
+const PRETTIER_SCRIPTS: readonly string[] = ['.prettierrc', 'prettier.config'].flatMap((name) =>
+  ['js', 'ts', 'mjs', 'mts', 'cjs', 'cts'].map((ending) => `${name}.${ending}`),
+);
+
+/** Every config name fallow reads, with the one `init` writes first. */
+const FALLOW_CONFIGS: readonly string[] = ['fallow.toml', '.fallowrc.json', '.fallowrc.jsonc', '.fallow.toml'];
+
 export const TS_PACK: Pack = {
   name: 'ts',
   markers: ['package.json', 'tsconfig.json'],
@@ -31,7 +39,7 @@ export const TS_PACK: Pack = {
       command: 'pnpm',
       args: ['exec', 'tsc', '--build'],
       outputFile: null,
-      devDeps: { typescript: '7.0.2', '@types/node': '22.20.5' },
+      devDeps: { typescript: '7.1.2', '@types/node': '22.20.8' },
     },
     {
       name: 'prettier',
@@ -43,14 +51,8 @@ export const TS_PACK: Pack = {
         '.prettierrc.yml',
         '.prettierrc.yaml',
         '.prettierrc.json5',
-        '.prettierrc.js',
-        '.prettierrc.cjs',
-        '.prettierrc.mjs',
         '.prettierrc.toml',
-        'prettier.config.js',
-        'prettier.config.cjs',
-        'prettier.config.mjs',
-        'prettier.config.ts',
+        ...PRETTIER_SCRIPTS,
       ],
       detectDeps: ['prettier'],
       command: 'pnpm',
@@ -58,20 +60,7 @@ export const TS_PACK: Pack = {
       outputFile: null,
       fixArgs: ['exec', 'prettier', '--write', '.'],
       static: true,
-      codeConfigs: [
-        'prettier.config.js',
-        'prettier.config.cjs',
-        'prettier.config.mjs',
-        'prettier.config.ts',
-        'prettier.config.mts',
-        'prettier.config.cts',
-        '.prettierrc.js',
-        '.prettierrc.cjs',
-        '.prettierrc.mjs',
-        '.prettierrc.ts',
-        '.prettierrc.mts',
-        '.prettierrc.cts',
-      ],
+      codeConfigs: [...PRETTIER_SCRIPTS],
       // An rc file may instead name a shared config, a module prettier loads,
       // and so may package.json's `prettier`.
       codeKeys: [
@@ -86,7 +75,7 @@ export const TS_PACK: Pack = {
       // prettier takes the nearest config above a file, so one at the repo
       // root reaches a target below it.
       configSearchesUp: true,
-      devDeps: { prettier: '3.9.6' },
+      devDeps: { prettier: '3.10.3' },
     },
     {
       name: 'biome-format',
@@ -98,13 +87,13 @@ export const TS_PACK: Pack = {
       outputFile: null,
       fixArgs: ['exec', 'biome', 'format', '--write', '.'],
       static: true,
-      devDeps: { '@biomejs/biome': '2.5.6' },
+      devDeps: { '@biomejs/biome': '2.6.12' },
     },
     {
       name: 'oxlint',
       slot: 'lint',
       description: 'Oxlint, type-aware with oxlint-tsgolint',
-      detect: ['.oxlintrc.json'],
+      detect: ['.oxlintrc.json', '.oxlintrc.jsonc', 'oxlint.config.ts', 'oxlint.config.mts'],
       detectDeps: ['oxlint'],
       command: 'pnpm',
       args: ['exec', 'oxlint', '--type-aware', '--format=json'],
@@ -120,9 +109,13 @@ export const TS_PACK: Pack = {
         note: "Runs without `--type-aware`, so oxlint's type-aware rules are off. They run where `oxlint-tsgolint` is a dependency, or where the check's `args` carry the flag.",
       },
       codeConfigs: ['oxlint.config.ts', 'oxlint.config.mts', 'oxlint.config.cts', 'oxlint.config.js', 'oxlint.config.mjs', 'oxlint.config.cjs'],
-      // A config it extends can add jsPlugins, and the sniff doesn't follow it.
-      codeKeys: [{ file: '.oxlintrc.json', keys: ['jsPlugins', 'extends'] }],
-      devDeps: { oxlint: '1.97.0', 'oxlint-tsgolint': '7.0.2009' },
+      // A config it extends can add jsPlugins, and the sniff doesn't follow it. `typeAware` is `--type-aware` by another road.
+      codeKeys: ['.oxlintrc.json', '.oxlintrc.jsonc'].flatMap((file) => [
+        { file, keys: ['jsPlugins', 'extends'] },
+        { file, keys: ['typeAware'], value: '^true$' },
+      ]),
+      configSearchesUp: true,
+      devDeps: { oxlint: '1.100.0', 'oxlint-tsgolint': '7.1.2000' },
     },
     {
       name: 'biome',
@@ -134,7 +127,7 @@ export const TS_PACK: Pack = {
       outputFile: 'lint.json',
       fixArgs: ['exec', 'biome', 'check', '--write'],
       static: true,
-      devDeps: { '@biomejs/biome': '2.5.6' },
+      devDeps: { '@biomejs/biome': '2.6.12' },
     },
     {
       name: 'eslint',
@@ -145,6 +138,8 @@ export const TS_PACK: Pack = {
         'eslint.config.mjs',
         'eslint.config.cjs',
         'eslint.config.ts',
+        'eslint.config.mts',
+        'eslint.config.cts',
         '.eslintrc.json',
         '.eslintrc.cjs',
         '.eslintrc.js',
@@ -153,17 +148,16 @@ export const TS_PACK: Pack = {
       args: ['exec', 'eslint', '.', '--format', 'json'],
       outputFile: 'lint.json',
       fixArgs: ['exec', 'eslint', '.', '--fix'],
-      // Held at 9.x deliberately: eslint 10 is a major and nothing in this repo
-      // exercises the eslint adapter, so bumping it would ship a pin no run has
-      // ever executed. Needs a fixture project proving this command line and
-      // `--format json` still hold before it moves.
-      devDeps: { eslint: '9.36.0' },
+      // Nothing in this repo runs eslint, so a new major moves here only once a
+      // scratch project has: 9.36.0, 9.39.5 and 10.17.0 give this command line
+      // and `--fix` the same exit codes, and checkride's parser the same keys.
+      devDeps: { eslint: '10.17.0' },
     },
     {
       name: 'fallow',
       slot: 'dead',
       description: 'Fallow: unused code, cycles, and boundary violations (dead-code)',
-      detect: ['fallow.toml'],
+      detect: [...FALLOW_CONFIGS],
       command: 'pnpm',
       // Per-analysis subcommand, not combined `fallow`: only the subcommands emit a
       // single-kind report, and checkride reads the issue count out of it to gate
@@ -171,52 +165,57 @@ export const TS_PACK: Pack = {
       // adapter's *name* — see `REPORT_VERDICTS` in `baseline/fingerprint.ts`,
       // computed by `baseline/fallow.ts` — so the entry declares nothing for it.
       args: ['exec', 'fallow', 'dead-code', '--format', 'json', '--quiet'],
+      // fallow 4 moved cycles and boundaries out of `dead-code`, into an
+      // analysis of their own, and runs both in one report under this flag.
+      fromMajor: { major: 4, args: ['exec', 'fallow', '--only-analyses', 'dead-code,architecture', '--format', 'json', '--quiet'] },
       outputFile: 'dead.json',
       fixArgs: ['exec', 'fallow', 'fix'],
-      devDeps: { fallow: '3.55.0' },
+      devDeps: { fallow: '4.1.0' },
     },
     {
       name: 'knip',
       slot: 'dead',
       description: 'Knip: unused files, exports, and dependencies',
-      detect: ['knip.json', 'knip.jsonc', '.knip.json', 'knip.config.ts', 'knip.config.js'],
+      detect: ['knip.json', 'knip.jsonc', '.knip.json', '.knip.jsonc', 'knip.ts', 'knip.js', 'knip.config.ts', 'knip.config.js'],
       detectDeps: ['knip'],
       command: 'pnpm',
       args: ['exec', 'knip', '--reporter', 'json'],
       outputFile: 'dead.json',
       fixArgs: ['exec', 'knip', '--fix'],
-      // Held at 5.x deliberately, for the same reason as eslint above: knip 6 is
-      // a major, the knip adapter is unexercised here, and `--reporter json` is
-      // exactly the kind of surface a major rearranges.
-      devDeps: { knip: '5.64.0' },
+      // Checked like eslint above: 5.88.1 and 6.59.0 exit alike on this command
+      // line and on `--fix`. 6 moved the unused files inside `issues`, which
+      // nothing here reads. knip 5 crashes beside the TypeScript 7 pinned above.
+      devDeps: { knip: '6.59.0' },
     },
     {
       name: 'fallow',
       slot: 'dupes',
       description: 'Fallow: code duplication (clones)',
-      detect: ['fallow.toml'],
+      detect: [...FALLOW_CONFIGS],
       command: 'pnpm',
       args: ['exec', 'fallow', 'dupes', '--format', 'json', '--quiet'],
+      // fallow 4 renamed it, and refuses the old name.
+      fromMajor: { major: 4, args: ['exec', 'fallow', 'duplication', '--format', 'json', '--quiet'] },
       outputFile: 'dupes.json',
       // Report-gated by name, like `dead` above: see `REPORT_VERDICTS`.
-      devDeps: { fallow: '3.55.0' },
+      devDeps: { fallow: '4.1.0' },
     },
     {
       name: 'fallow',
       slot: 'health',
       description: 'Fallow: complexity & maintainability (health)',
-      detect: ['fallow.toml'],
+      detect: [...FALLOW_CONFIGS],
       command: 'pnpm',
       args: ['exec', 'fallow', 'health', '--format', 'json', '--quiet'],
       outputFile: 'health.json',
       // Report-gated by name, like `dead` above: see `REPORT_VERDICTS`.
-      devDeps: { fallow: '3.55.0' },
+      devDeps: { fallow: '4.1.0' },
     },
     {
       name: 'vitest',
       slot: 'test',
       description: 'Vitest tests with coverage',
-      detect: ['vitest.config.ts', 'vitest.config.js', 'vitest.config.mjs', 'vitest.config.mts'],
+      detect: ['ts', 'js', 'mjs', 'mts', 'cts', 'cjs'].map((ending) => `vitest.config.${ending}`),
       detectDeps: ['vitest'],
       command: 'pnpm',
       args: [
@@ -239,19 +238,21 @@ export const TS_PACK: Pack = {
         'jest.config.ts',
         'jest.config.mjs',
         'jest.config.cjs',
+        'jest.config.mts',
+        'jest.config.cts',
         'jest.config.json',
       ],
       command: 'pnpm',
       args: ['exec', 'jest', '--ci', '--json', '--outputFile={out}/test.json'],
       outputFile: null,
       changedArgs: ['--changedSince', '{base}'],
-      devDeps: { jest: '30.4.2' },
+      devDeps: { jest: '30.5.2' },
     },
     {
       name: 'stryker',
       slot: 'mutation',
       description: 'Stryker mutation testing (incremental)',
-      detect: ['stryker.config.mjs', 'stryker.config.json', 'stryker.conf.json', 'stryker.conf.js'],
+      detect: ['.config', '.conf'].flatMap((suffix) => ['mjs', 'json', 'js', 'cjs'].map((extension) => `stryker${suffix}.${extension}`)),
       command: 'pnpm',
       args: ['exec', 'stryker', 'run'],
       // Ships uncapped (`0`). A real mutation run legitimately takes 15–20 min, past
@@ -260,8 +261,8 @@ export const TS_PACK: Pack = {
       timeout: 0,
       outputFile: null,
       devDeps: {
-        '@stryker-mutator/core': '10.1.1',
-        '@stryker-mutator/vitest-runner': '10.1.1',
+        '@stryker-mutator/core': '10.3.0',
+        '@stryker-mutator/vitest-runner': '10.3.0',
       },
     },
     {
@@ -322,7 +323,7 @@ export const TS_PACK: Pack = {
       command: 'pnpm',
       args: ['exec', 'attw', '--pack', '.', '--format', 'json'],
       outputFile: 'attw.json',
-      devDeps: { '@arethetypeswrong/cli': '0.18.5' },
+      devDeps: { '@arethetypeswrong/cli': '0.18.6' },
     },
     {
       name: 'pack',

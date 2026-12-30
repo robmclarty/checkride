@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { writeFileAtomic } from '../atomic.js';
 
@@ -37,6 +37,19 @@ describe('writeFileAtomic', () => {
     await writeFileAtomic(path, 'new');
     expect(await readFile(path, 'utf8')).toBe('new');
     expect(await readdir(dir)).toEqual(['summary.json']);
+  });
+
+  test('once writes are held, the ones under way finish and no other starts', async () => {
+    vi.resetModules(); // a copy of its own, as holding is for good
+    const { holdWrites, writeFileAtomic: write } = await import('../atomic.js');
+    void write(join(dir, 'under-way.json'), 'done');
+    await holdWrites();
+    expect(await readFile(join(dir, 'under-way.json'), 'utf8')).toBe('done');
+    let settled = false;
+    void write(join(dir, 'late.json'), 'never').finally(() => { settled = true; });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(settled).toBe(false);
+    expect(await readdir(dir)).toEqual(['under-way.json']);
   });
 
   test('a failed write cleans up its temp file and leaves the target untouched', async () => {

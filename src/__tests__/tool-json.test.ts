@@ -20,7 +20,32 @@ const GO_BUILD_JSONL = [
   '',
 ].join('\n');
 
+/**
+ * What a package manager adds on stdout once a script it ran has failed:
+ * pnpm 11.28.5, pnpm 9.0.0, which sets the word between thin spaces and can
+ * print a warning after it, and yarn 1.22.22, whose footer follows its own
+ * header.
+ */
+const EPILOGUES: [string, string][] = [
+  ['pnpm 11', '[ELIFECYCLE] Command failed with exit code 1.\n'],
+  ['pnpm 9', '\u2009ELIFECYCLE\u2009 Command failed with exit code 1.\n\u2009WARN\u2009  Local package.json exists, but node_modules missing, did you mean to install?\n'],
+  ['yarn 1', 'info Visit https://yarnpkg.com/en/docs/cli/run for documentation about this command.\n'],
+  ['yarn 1, a script that passed', 'Done in 0.22s.\n'],
+];
+
 describe('parseToolJson', () => {
+  test.each(EPILOGUES)('drops what %s prints after a script, and keeps the report byte for byte', (_name, epilogue) => {
+    const json = '{\n  "errors": 1\n}\n';
+    expect(parseToolJson(`${json}${epilogue}`)).toEqual({ value: { errors: 1 }, text: json });
+    expect(parseToolJson(`${PNPM_PREAMBLE}${json}\n${epilogue}`)?.value).toEqual({ errors: 1 });
+    expect(parseToolJsonLines(`{"n":1}\n{"n":2}\n${epilogue}`)).toEqual({ values: [{ n: 1 }, { n: 2 }], text: '{"n":1}\n{"n":2}\n' });
+  });
+
+  test("a tool's own text after its JSON keeps the output from reading as JSON", () => {
+    expect(parseToolJson('{"errors":1}\nerror: 1 problem found\n')).toBeNull();
+    expect(parseToolJson('[ELIFECYCLE] Command failed with exit code 1.\n')).toBeNull();
+  });
+
   test('returns clean JSON byte for byte', () => {
     const raw = '{\n  "kind": "dead-code",\n  "total_issues": 0\n}\n';
     const parsed = parseToolJson(raw);

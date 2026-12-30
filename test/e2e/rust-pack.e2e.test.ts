@@ -8,7 +8,9 @@
  * cargo-machete through its mise pin. Each S5 plant fails the check it names:
  * a clippy warning fails `lint`, a failing doctest fails `snippets`, and an
  * unused dependency fails `dead`. The `struct` plant arrives with the Rust
- * dialect rules. Only rustup reads the toolchain file, so the cases need it.
+ * dialect rules. Two more hold clippy to what a baseline can mask: a lint in
+ * the crate above a grandfathered one, and one a crate denies, which stops
+ * cargo. Only rustup reads the toolchain file, so the cases need it.
  */
 
 import { execFile, spawnSync } from 'node:child_process';
@@ -46,6 +48,11 @@ const LIB = [
   '}',
   '',
 ].join('\n');
+
+/** {@link LIB} with a needless `return` in its function, beneath `attribute`. */
+function returning(attribute = ''): string {
+  return LIB.replace('pub fn', `${attribute}pub fn`).replace('    x + 1\n', '    return x + 1;\n');
+}
 
 const MAIN = 'fn main() {\n    println!("{}", kit::add_one(1));\n}\n';
 
@@ -85,15 +92,18 @@ const hasRustup = spawnSync('rustup', ['--version'], { stdio: 'ignore' }).status
 
   const put = (rel: string, content: string): Promise<void> => writeFile(join(dir, rel), content);
 
-  async function run(...args: string[]): Promise<{ code: number; stderr: string; checks: Map<string, Check> }> {
+  type Ran = { code: number; stderr: string; checks: Map<string, Check> };
+
+  async function runWith(env: Record<string, string>, ...args: string[]): Promise<Ran> {
     const { code, stderr } = await new Promise<{ code: number; stderr: string }>((resolve) => {
-      execFile(process.execPath, [CLI, ...args], { cwd: dir, maxBuffer: 32 * 1024 * 1024 }, (error, _stdout, err) => {
+      execFile(process.execPath, [CLI, ...args], { cwd: dir, env: { ...process.env, ...env }, maxBuffer: 32 * 1024 * 1024 }, (error, _stdout, err) => {
         resolve({ code: error === null ? 0 : typeof error.code === 'number' ? error.code : -1, stderr: err });
       });
     });
     const summary = JSON.parse(await readFile(join(dir, '.check', 'summary.json'), 'utf8')) as { checks: Check[] };
     return { code, stderr, checks: new Map(summary.checks.map((c) => [String(c['name']), c])) };
   }
+  const run = (...args: string[]): Promise<Ran> => runWith({}, ...args);
 
   test('a clean workspace is green, each tool resolving through its pin', async () => {
     const { code, checks, stderr } = await run('--only', 'app', '--include', 'app:format,app:snippets');
@@ -104,7 +114,7 @@ const hasRustup = spawnSync('rustup', ['--version'], { stdio: 'ignore' }).status
       adapter: 'clippy',
       pin_source: 'rust-toolchain',
       tool_version: CHANNEL,
-      argv: ['cargo', 'clippy', '--workspace', '--all-targets', '--message-format=json', '--', '-D', 'warnings'],
+      argv: ['cargo', 'clippy', '--workspace', '--all-targets', '--message-format=json', '--', '-W', 'warnings'],
     });
     expect(checks.get('app:format')).toMatchObject({ ok: true, adapter: 'rustfmt', pin_source: 'rust-toolchain', argv: ['cargo', 'fmt', '--all', '--check'] });
     expect(checks.get('app:dead')).toMatchObject({
@@ -123,8 +133,49 @@ const hasRustup = spawnSync('rustup', ['--version'], { stdio: 'ignore' }).status
     await put('rust/crates/cli/src/main.rs', 'fn main() {\n    let unused = 3;\n    println!("{}", kit::add_one(1));\n}\n');
     const { code, checks } = await run('--only', 'app:lint');
     expect(code).toBe(1);
-    expect(checks.get('app:lint')).toMatchObject({ ok: false, output_file: 'app/lint.jsonl' });
+    expect(checks.get('app:lint')).toMatchObject({
+      ok: false,
+      exit_code: 0,
+      reason: 'clippy exited 0 but reported findings on stdout',
+      output_file: 'app/lint.jsonl',
+    });
     expect(await readFile(join(dir, '.check', 'app', 'lint.jsonl'), 'utf8')).toContain('unused_variables');
+  });
+
+  const KIT = 'rust/crates/kit/src/lib.rs:clippy::needless_return:unneeded `return` statement';
+  const CLI_KEY = 'rust/crates/cli/src/main.rs:unused_variables:unused variable: `unused`';
+  const UNUSED = 'fn main() {\n    let unused = 3;\n    println!("{}", kit::add_one(1));\n}\n';
+
+  // cargo checks no crate that depends on one with an error, so a lint made one hid `cli`'s from a baseline that held `kit`'s.
+  test("a baseline that holds one crate's lint still fails on a new one in the crate that depends on it, RUSTFLAGS notwithstanding", async () => {
+    await put('rust/crates/kit/src/lib.rs', returning());
+    expect(await run('baseline')).toMatchObject({ code: 0 });
+    const masked = await run('--only', 'app:lint');
+    expect(masked.checks.get('app:lint'), masked.stderr).toMatchObject({ ok: true, exit_code: 0, baselined: 1 });
+
+    await put('rust/crates/cli/src/main.rs', UNUSED);
+    for (const env of [{}, { RUSTFLAGS: '-D warnings' }]) {
+      // oxlint-disable-next-line no-await-in-loop -- both runs build in one target directory.
+      const { code, checks, stderr } = await runWith(env, '--only', 'app:lint');
+      expect(code, stderr).toBe(1);
+      expect(checks.get('app:lint')).toMatchObject({ ok: false, exit_code: 0, baselined: 1, new_count: 1, new: [CLI_KEY] });
+    }
+  });
+
+  test('a lint a crate denies stops cargo, so no baseline masks it, and the check says what gets past it', async () => {
+    await put('rust/crates/kit/src/lib.rs', returning());
+    await put('rust/crates/cli/src/main.rs', UNUSED);
+    expect(await run('baseline')).toMatchObject({ code: 0 });
+    const held = await readFile(join(dir, 'checkride.baseline.json'), 'utf8');
+    expect(JSON.parse(held)).toMatchObject({ slots: { 'app:lint': [CLI_KEY, KIT] } });
+
+    await put('rust/crates/kit/src/lib.rs', returning('#[deny(clippy::needless_return)]\n'));
+    const { code, checks } = await run('--only', 'app:lint');
+    expect(code).toBe(1);
+    const lint = checks.get('app:lint');
+    expect(lint).toMatchObject({ ok: false, exit_code: 101 });
+    expect(lint?.['reason']).toMatch(/^clippy stopped short at `` rust\/crates\/kit\/src\/lib\.rs:8:5 unneeded `return` statement \[clippy::needless_return\] `` \(cargo checks no crate that depends on one with an error; set the lint to `warn`, which still fails the check\), so the baseline neither masked/);
+    expect(await readFile(join(dir, 'checkride.baseline.json'), 'utf8')).toBe(held);
   });
 
   // S5: a failing doctest fails snippets.

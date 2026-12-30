@@ -27,7 +27,7 @@ type Run = { code: number; stdout: string; stderr: string };
 
 async function checkride(cwd: string, args: string[], env: Record<string, string> = {}): Promise<Run> {
   try {
-    const { stdout, stderr } = await execFileP('node', [CLI, ...args], { cwd, env: { ...process.env, ...env } });
+    const { stdout, stderr } = await execFileP(process.execPath, [CLI, ...args], { cwd, env: { ...process.env, ...env } });
     return { code: 0, stdout, stderr };
   } catch (err) {
     const e = err as { code?: number; stdout?: string; stderr?: string };

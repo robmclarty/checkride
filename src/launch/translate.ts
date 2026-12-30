@@ -60,8 +60,11 @@ export function translateExec(
   if (pm === 'pnpm') return { command, args: quieted(args) };
   // Drop 'exec'; keep <tool> and its arguments, for example `npx --no-install oxlint --type-aware`.
   if (args[0] === 'exec') return { command: EXEC[pm].command, args: [...EXEC[pm].flags, ...args.slice(1)] };
-  // `<pm> run <script>` is universal; only the launcher changes.
-  if (args[0] === 'run') return { command: pm, args: [...args] };
+  // `<pm> run <script>` is universal, but npm hands a script only the flags after a `--`.
+  if (args[0] === 'run') {
+    const own = pm === 'npm' && args.length > 2 && !args.includes('--') ? ['--'] : [];
+    return { command: pm, args: [...args.slice(0, 2), ...own, ...args.slice(2)] };
+  }
   return { command, args: [...args] };
 }
 

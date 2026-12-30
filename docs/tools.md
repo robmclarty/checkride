@@ -35,7 +35,7 @@ odin packs fill the target slots with their own (see
 | `lint`     | target | Linting                                | `oxlint`            | `biome`, `eslint`|
 | `struct`   | repo   | Structural rules (deep modules by default) | `ast-grep`      | —                |
 | `dead`     | target | Dead code, deps, cycles, boundaries    | `fallow` (dead-code)| `knip`           |
-| `dupes`    | target | Code duplication (opt-in)              | `fallow` (dupes)    | —                |
+| `dupes`    | target | Code duplication (opt-in)              | `fallow` (clones)   | —                |
 | `health`   | target | Complexity / maintainability (opt-in)  | `fallow` (health)   | —                |
 | `test`     | target | Tests + coverage                       | `vitest`            | `jest`           |
 | `docs`     | repo   | Markdown lint                          | `markdownlint-cli2` | `rumdl`          |
@@ -72,8 +72,10 @@ then `PATH`), so the project owns the pinned tool versions.
 `publint`, `attw`, `pack`, `smoke`, `snippets`) stay out of the
 default run so adopting checkride — or bumping its version — never turns a repo red on a
 check it didn't ask for. Turn one on with `--include <slot>` (or `--all`), or by **naming
-it in `checks`**: an explicit entry like `"format": "prettier"` opts the slot into every
-run. `checkride fix` then runs its write form (for example `prettier --write`) alongside the
+its tool in `checks`**: an entry like `"format": "prettier"` opts the slot into every
+run. One that only tunes the slot, such as `{ "timeout": 60 }`, names no tool and doesn't:
+add `"optIn": false` to it to run the slot with the tool detection finds.
+`checkride fix` then runs its write form (for example `prettier --write`) alongside the
 other fixers. `format` sits before `lint` so the tree is tidy before the linters look.
 
 `unclaimed` isn't opt-in but **inactive** until the config declares `targets`:
@@ -135,7 +137,7 @@ tool only `PATH` provides.
 | Tool | Minimum | Install |
 | ---- | ------- | ------- |
 | Node | `>=22.18` | <https://nodejs.org> or `nvm install 22 && nvm use 22` (24 and 26 work too) |
-| a package manager | pnpm `>=9` (default) / npm / yarn / bun | pnpm: `corepack enable && corepack prepare pnpm@latest --activate` |
+| a package manager | pnpm `>=9` (default) / npm / yarn / bun | pnpm: `npm install -g pnpm` |
 | git  | any | <https://git-scm.com/downloads> |
 
 A repo with no `package.json` runs checkride through mise instead, which
@@ -160,14 +162,22 @@ field in `package.json` first, then the lockfile:
 | Lockfile | Manager | Exec form |
 | -------- | ------- | --------- |
 | `pnpm-lock.yaml` | pnpm (default) | `pnpm exec <tool>` |
-| `package-lock.json` | npm | `npx --no-install <tool>` |
+| `package-lock.json` / `npm-shrinkwrap.json` | npm | `npx --no-install <tool>` |
 | `yarn.lock` | yarn | `yarn <tool>` |
 | `bun.lock` / `bun.lockb` | bun | `bunx --no-install <tool>` |
+
+`yarn <tool>` runs a `package.json` script of that name before the tool, so
+where there is one, checkride runs `yarn exec -- <tool>` instead, which never
+runs a script. A script that only hands over to the tool, `oxlint` alone or
+yarn 4's `run -T oxlint`, still runs: that second form is how a workspace
+package reaches a tool only the root depends on.
 
 With no lockfile or field, checkride falls back to pnpm. A target's checks
 and fixers take the nearest declaration from the target's root up to the
 repo root, so a target with its own lockfile runs under its own manager, and
-a workspace package that declares neither runs under the root's. `doctor`
+a workspace package that declares neither runs under the root's. An
+`npm-shrinkwrap.json` counts at the repo root alone, since a package can hold
+one for the people who install it. `doctor`
 prints the detected manager at the top of its report and verifies that
 manager is on your PATH (pnpm keeps its `>=9` floor; the others are
 presence-only for now).
@@ -205,8 +215,9 @@ accepting one would put the verdict back on machine state. A slot whose tool
 doesn't resolve fails there — exit 1, a finding like any other — naming the tool
 and the install command, rather than handing you the launcher's own error.
 `pnpm exec` and `yarn` resolve from the project tree already and are not
-pre-flighted, which also keeps Yarn PnP, where there is no `node_modules/.bin`
-to find, working as before.
+pre-flighted. `yarn exec` is, since it also runs a copy from `PATH`, except
+under an install with no `node_modules/.bin` to look in: Yarn PnP's, or its
+pnpm linker's.
 
 The practical consequence: **adding a tool's config file is not enough to turn
 its slot on.** Install the tool too (`doctor` reports which active slots are
@@ -225,7 +236,8 @@ reported `unknown` rather than missing — the probe not answering is not eviden
 the tool is absent, and "install it" would be the wrong advice.
 
 Detection is gated on yarn, so a `.pnp.cjs` left behind by a migration *off*
-Yarn will not reroute an npm or pnpm repo.
+Yarn will not reroute an npm or pnpm repo. `nodeLinker: pnpm` writes a
+`node_modules/` with no `.bin` in it, so `doctor` asks `yarn bin` there too.
 
 One slot can't run from a PnP install. The
 [`schema` slot](#the-schema-slot-data-files-against-json-schemas) reads its
@@ -294,8 +306,11 @@ in the supported range (`engines.pnpm >= 9`, verified against 9, 10 and 11), so
 it is applied unconditionally rather than gated on a version.
 
 Belt and braces: checkride's JSON reader tolerates a leading preamble anyway,
-because a consumer's launcher is not checkride's to pin. See
-[the contract](./contract.md#checksummaryjson) for exactly how much it skips.
+because a consumer's launcher is not checkride's to pin. It drops what a package
+manager prints after a script that failed too, pnpm's
+`[ELIFECYCLE] Command failed with exit code 1.` and yarn 1's footer, which land
+behind the report of a check that runs `pnpm run <script>` without `--silent`.
+See [the contract](./contract.md#checksummaryjson) for exactly how much it skips.
 
 **`npx` and `bunx` install what they cannot find.** Covered above — this is why
 both carry `--no-install`.
@@ -430,13 +445,16 @@ protects, letting it run to completion costs the gate nothing. It also runs
 New projects start on TypeScript 7, the native compiler, and every default tool
 above runs on it. checkride itself runs whatever TypeScript a project installs, so
 a project on 5 or 6 keeps checking with its own compiler. TypeScript 7 no longer
-ships the JavaScript compiler API, and two kinds of tools still need it:
+ships the JavaScript compiler API older releases had, and some tools still need
+it:
 
-- **stryker** rewrites tsconfig files in its sandbox through that API and crashes
-  under TypeScript 7 (`ts.parseConfigFileTextToJson is not a function`). Point
-  `tsconfigFile` in `stryker.config.mjs` at a file that doesn't exist, as this
-  repo's config does: stryker then skips the rewrite, which the vitest runner
-  doesn't need.
+- **stryker** before 10.2.0 rewrites tsconfig files in its sandbox through that
+  API and crashes under TypeScript 7 (`ts.parseConfigFileTextToJson is not a
+  function`). Upgrade it, or point `tsconfigFile` in `stryker.config.mjs` at a
+  file that doesn't exist: stryker then skips the rewrite, which the vitest
+  runner doesn't need.
+- **knip** 5 crashes at startup under TypeScript 7. Upgrade it: knip 6 parses
+  without TypeScript.
 - **typescript-eslint** supports TypeScript only up to 6.0, and **ts-jest** only
   up to 6. A project that relies on either stays on TypeScript 6 until they
   catch up.
@@ -447,7 +465,7 @@ under vitest 5 every mutant run executes zero tests, every mutant survives, and
 no error says why
 ([stryker-js #6210](https://github.com/stryker-mutator/stryker-js/issues/6210),
 fixed in 10.1.1). `init` pins `@stryker-mutator/core` and
-`@stryker-mutator/vitest-runner` at 10.1.1; a project that added `mutation` on
+`@stryker-mutator/vitest-runner` at 10.3.0; a project that added `mutation` on
 10.0.0 bumps both, or stays on vitest 4.
 
 And `fallow`, the one unfamiliar name in the table: a Rust-native
@@ -455,11 +473,11 @@ codebase-intelligence tool (unused code, duplication, circular dependencies,
 complexity hotspots, architecture drift). checkride splits it across three slots
 so each analysis gates and baselines on its own:
 
-| Slot | fallow analysis | Default? |
-| ---- | --------------- | -------- |
-| `dead` | `fallow dead-code` — unused code, cycles, boundary violations | on (when `fallow.toml` present) |
-| `dupes` | `fallow dupes` — code duplication (clones) | opt-in |
-| `health` | `fallow health` — function complexity / maintainability | opt-in |
+| Slot | What it finds | fallow 4 runs | fallow 3 runs | Default? |
+| ---- | ------------- | ------------- | ------------- | -------- |
+| `dead` | unused code, cycles, boundary violations | `fallow --only-analyses dead-code,architecture` | `fallow dead-code` | on (when fallow has a config) |
+| `dupes` | code duplication (clones) | `fallow duplication` | `fallow dupes` | opt-in |
+| `health` | function complexity / maintainability | `fallow health` | the same | opt-in |
 
 `dupes` and `health` are **opt-in** (like `format`) so adopting checkride never
 fails a repo on duplication or complexity it never signed up for. Enable them by
@@ -468,15 +486,45 @@ dupes,health` / `--all`. All three share the one `fallow.toml`.
 
 **checkride owns the pass/fail decision for fallow.** Unlike most slots —
 where the tool's exit code is the verdict — checkride reads fallow's JSON and
-gates on the issue count. That is deliberate: fallow's JSON/combined modes exit
-`0` even with findings (and `fallow dupes` never fails on its own), so keying off
-the exit code would let a green ✔ hide real issues. Reading the count gates all
-three analyses uniformly, and an **unrecognized report fails loudly** rather than
-passing silently.
+gates on the issue count. That is deliberate: fallow exits `0` over a finding
+whose rule is at `warn`, as most of its rules are unless you set them, so keying
+off the exit code would let a green ✔ hide real issues. Reading the count gates
+all three analyses uniformly, and an **unrecognized report fails loudly** rather
+than passing silently. So a rule at `warn` still fails the slot: to drop one, set
+it to `off`.
 
-This needs **fallow ≥ 3.5** (JSON `schema_version` 7); checkride pins `3.55.0`.
-An older fallow (2.x emitted `schema_version` 4) fails the slot with an explicit
-"unsupported schema_version" message — upgrade with `pnpm up fallow`.
+A gate of fallow's own that failed on something other than a finding fails the
+slot too, and no baseline masks it: a file fallow couldn't parse under
+`failOnParseError = true`, a coverage gap under fallow 3's
+`coverage-gaps = "error"`, a score below its floor. The status line names it.
+
+checkride reads **fallow 4**, which `init` pins at `4.1.0`, and **fallow 3**
+from 3.5 on. fallow 4 renamed two of the commands, so each check runs the ones
+its own copy takes: the installed release's, or, with nothing installed, those of
+the lowest release your `package.json` admits. A fallow older than 3.5, or one
+whose reports have a layout checkride doesn't know, fails the slot with a message
+naming the version to install.
+
+To move a repo from fallow 3 to 4:
+
+```bash
+pnpm add -D fallow@4
+pnpm exec fallow migrate v4 --write   # rewrites fallow.toml in the new names
+pnpm check
+```
+
+fallow 4 refuses the old names, such as `unused-exports` and `[duplicates]`, and
+fallow 3.59 and later read the new ones. `checkride.baseline.json` carries over:
+a finding keeps its key from one major to the other. Expect a few new ones all
+the same. fallow 4 counts each `?.` in a function's complexity, has more rules on
+by default, and gives some clones another fingerprint. It leaves every test file
+out of duplication, helpers under `test/` included, unless `[duplication.tests]`
+sets `ignore = false`.
+
+An entry with its own `args` runs them as written on either major. If yours name
+`fallow dead-code`, change them to `--only-analyses dead-code,architecture` when
+you move: on fallow 4 `dead-code` alone reports no cycle and no boundary
+violation.
 
 Baselines work two ways, and you can use either:
 
@@ -514,11 +562,17 @@ The built-in `links` check walks every `*.md` under the repo (minus a built-in
 exclude set — `node_modules`, `dist`, `.git`, the tool caches, the
 dependencies a toolchain installs in the tree (`vendor`, `.venv`, `target`, and
 the `.terraform` directories `terraform init` fills), and any directory named
-`fixtures`) and fails on any relative Markdown link whose
-target doesn't exist on disk. Links inside fenced code blocks and inline code
-spans are skipped — a `[text](target)` shown as an example isn't a link to
-verify. Two config knobs adapt it to repos that would otherwise
-false-positive, so you can retire a bespoke link-checker script:
+`fixtures`) and fails on any relative link or image written inline,
+`[text](target)`, whose target doesn't exist on disk. Links inside fenced code
+blocks and inline code spans are skipped — a `[text](target)` shown as an
+example isn't a link to verify. Neither a reference link, `[text][label]`, nor
+a file with another extension, such as `.mdx`, is read. A target is read as
+Markdown and URLs read it: a title after it, the
+`<…>` around it, a `?query` and a `#fragment` are no part of the file's name,
+and `%20` is a space. One with a URL's scheme or a host, `tel:` or
+`//example.com`, is external and skipped, though a `file:` URL isn't. Two
+config knobs adapt it to repos that would otherwise false-positive, so you can
+retire a bespoke link-checker script:
 
 ```jsonc
 "links": {
@@ -779,7 +833,7 @@ a **built-in** (or runs the consumer's own `build`/`tsc`), so enabling them adds
 | ---- | ---- | --------------- |
 | `build` | 10 | The package won't build — runs the consumer's `build` script so the checks below inspect fresh output, not stale `dist/`. |
 | `pack` | 20 | The tarball ships the wrong files — packs a dry-run and fails if a required file (a resolved `exports`/`main`/`types`/`bin` target, or `README`) is missing, or a forbidden one (`src/`, tests, `.ts` sources) is present. |
-| `smoke` | 20 | The built package throws on `import` — loads every `exports` entry through the package's own resolution and asserts each declared value export is live at runtime. |
+| `smoke` | 20 | The built package throws on `import` — loads every `exports` entry through the package's own resolution and asserts each value export it declares is live at runtime. A name it passes on from anything but a relative path isn't looked for, since it may be a type. |
 | `snippets` | any / 20 | Doc examples have rotted — type-checks the fenced code blocks tagged `<!-- snippet: check -->` in `README.md` and `docs/*.md`, against your source in any wave, or, as `snippets-dist`, against the built `.d.ts` in wave 20. |
 
 Because they carry waves, the bundle **orders itself with no config**: `build`
@@ -787,12 +841,13 @@ runs first (wave 10), then `pack`, `smoke`, `publint` and `attw` share wave 20
 and run concurrently against the built artifact. `snippets` checks your source
 by default, so it needs no build and runs in any wave; `snippets-dist`, which
 checks the built `.d.ts`, joins wave 20. Enable the bundle
-with `--all`, with `--include build,pack,smoke,snippets`, or by naming the slots
-in `checkride.config.json`; `checkride init` on a library can scaffold it for you.
+with `--all`, with `--include build,pack,smoke,snippets`, or by naming each
+slot's tool in `checkride.config.json`; `checkride init` on a library can
+scaffold it for you.
 
 ### Configure a slot without opting it in
 
-Naming an opt-in slot in `checks` normally opts it into every run — which is a
+Naming an opt-in slot's tool in `checks` normally opts it into every run — which is a
 problem when you only want to *configure* it. Giving `attw` an `esm-only`
 profile, for instance, shouldn't drag `attw` (and, if you also name them,
 `build`/`pack`/`smoke`) into the default `checkride` run. Add `"optIn": true` to
@@ -829,6 +884,9 @@ Two details worth knowing:
 - **`pack` is npm/pnpm only.** It shells the manager's `pack --dry-run`, whose
   JSON shape is shared by npm and pnpm; on yarn/bun the slot reports
   **unavailable** until a per-manager adapter lands, exactly like `security`.
+  Under pnpm it checks the manifest that ships: the `exports`, `main`, `types`,
+  `typings` and `bin` a `publishConfig` gives stand in for the manifest's own,
+  and a `publishConfig.directory` is packed with the manifest found there.
 
 ## When to write a custom check
 
@@ -879,7 +937,10 @@ template accessibility rules on a repo whose `lint` slot runs another config:
 today, and a run fails only on new ones. The check's output has to be the
 format that parser reads: eslint's `--format json` here, or biome's
 `--reporter=json`, oxlint's `--format=json`, and so on, as the adapter's own
-args print it. The summary records the check's `adapter` as that name.
+args print it. A clippy check needs `-- -W warnings` beside
+`--message-format=json`, as [the rust pack](./packs.md#the-rust-pack) runs it:
+its report then decides whether it passes, and under `-D warnings` no baseline
+masks it. The summary records the check's `adapter` as that name.
 
 ### A custom check that can't run everywhere
 
@@ -1036,6 +1097,12 @@ instead, which that limit doesn't count, and keeps the pinned sha256 check:
 [`patches/@vvago__vale@3.25.1.patch`](../patches/@vvago__vale@3.25.1.patch).
 A project on vale 3.25.1 can carry the same patch (copy the file and its
 `patchedDependencies` entry in `pnpm-workspace.yaml`).
+
+That postinstall unpacks the download with tar 7, and most of the advisories
+against tar 7 are fixed only in 8, so a project that also opts into `security`
+goes red on it. checkride's `pnpm-workspace.yaml` moves it to tar 8, which the
+postinstall works with, and a project can carry the same entry under
+`overrides`: `'tar@<8.0.2': '^8.0.2'`.
 
 ### Why cspell stays
 

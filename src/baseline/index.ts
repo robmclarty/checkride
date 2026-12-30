@@ -7,7 +7,7 @@
  */
 
 export type { Fingerprint, Tally } from './fingerprint.js';
-export { findingText, fingerprint, gatingFindings, isFingerprintable, observedTally, printedByKey, reportVerdict, stoppedShortReason, tallied, tally } from './fingerprint.js';
+export { findingText, fingerprint, gatingFindings, isFingerprintable, observedTally, printedByKey, reportFailure, reportVerdict, stoppedShortReason, tallied, tally } from './fingerprint.js';
 export type { FallowVerdict } from './fallow.js';
 export { fallowVerdict } from './fallow.js';
 export type { BaselineDelta, Candidate, HistoryScan, Recount } from './history.js';
@@ -33,6 +33,7 @@ export {
   copyNamed,
   countBaselineKeys,
   countGrandfathered,
+  EMPTY_BASELINE,
   entryFor,
   loadBaseline,
   parseBaseline,
@@ -40,5 +41,7 @@ export {
   readBaselineStatus,
   renameBaselineSlots,
   rerecordCopies,
+  withCaptured,
+  withCounts,
   writeBaseline,
 } from './store.js';

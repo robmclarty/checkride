@@ -30,16 +30,17 @@ describe('isExactChannel', () => {
 });
 
 describe('rustToolchainDeclaration', () => {
-  test('finds the file nearest the check, prefers the .toml form, and ignores one above the repo root', async () => {
+  test('finds the file nearest the check, prefers the one without .toml, as rustup does, and ignores one above the repo root', async () => {
     const root = await mkdtemp(join(tmpdir(), 'checkride-rust-toolchain-'));
     const repo = join(root, 'repo');
     try {
       await mkdir(join(repo, 'crates', 'core'), { recursive: true });
       await writeFile(join(root, 'rust-toolchain.toml'), '[toolchain]\nchannel = "1.80.0"\n');
       expect(rustToolchainDeclaration(join(repo, 'crates', 'core'), repo)).toBeNull();
-      await writeFile(join(repo, 'rust-toolchain'), '1.85.0\n');
       await writeFile(join(repo, 'rust-toolchain.toml'), '[toolchain]\nchannel = "1.86.0"\n');
       expect(rustToolchainDeclaration(join(repo, 'crates', 'core'), repo)).toEqual({ file: 'rust-toolchain.toml', channel: '1.86.0' });
+      await writeFile(join(repo, 'rust-toolchain'), '1.85.0\n');
+      expect(rustToolchainDeclaration(join(repo, 'crates', 'core'), repo)).toEqual({ file: 'rust-toolchain', channel: '1.85.0' });
       await writeFile(join(repo, 'crates', 'rust-toolchain'), 'stable\n');
       expect(rustToolchainDeclaration(join(repo, 'crates', 'core'), repo)).toEqual({ file: 'crates/rust-toolchain', channel: 'stable' });
     } finally {

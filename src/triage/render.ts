@@ -46,6 +46,7 @@ function ageCell(freshness: Freshness): string {
 }
 
 function exitClause(gate: GateOutcome): string {
+  if (gate.timedOut) return "stopped at this reader's own limit";
   if (gate.spawnError !== null) return `could not start (${gate.spawnError})`;
   if (gate.exitCode !== null) return `exit ${gate.exitCode}`;
   return gate.signal === null ? 'ended with no exit code' : `killed by ${gate.signal}`;
@@ -79,7 +80,7 @@ function provenance(report: TriageReport): string {
  * measurement that was never taken.
  */
 function summaryParsed(report: TriageReport): boolean {
-  return report.summary.state === 'ok';
+  return report.summary.state === 'ok' && report.fromThisRun !== false;
 }
 
 /**
@@ -89,7 +90,7 @@ function summaryParsed(report: TriageReport): boolean {
  */
 function coveredLine(report: TriageReport): string {
   if (!summaryParsed(report)) {
-    return 'covered: unknown — no summary this reader could parse, so ran, skipped and baselined counts are all unknown, NOT zero';
+    return 'covered: unknown — this run left no summary this reader could parse, so ran, skipped and baselined counts are all unknown, NOT zero';
   }
   const { coverage } = report;
   return `covered: ${coverage.ran.length} slot(s) ran, ${coverage.skipped.length} skipped`;
@@ -117,12 +118,15 @@ const VERDICTS: Readonly<Record<GateOutcome['verdict'], (r: TriageReport) => str
     'one. This is an environment finding, not a code one — no edit will clear it. The most common cause ' +
     'is Node: an agent harness runs hooks in a non-login shell, so a hook gets the machine’s default ' +
     'interpreter rather than the one your terminal has, and a repo pinning `engines.node` then refuses ' +
-    'to run anything at all. See the `doctor` fold above for what this process is running.',
+    'to run anything at all. See the `doctor` fold below for what this process is running.',
   'harness-broken': () =>
     '**harness broken** — the gate exited 2, which checkride reserves for "the harness broke or was ' +
     'misused". No check result from this run is evidence of anything; fix the harness first.',
   'off-contract': (r) =>
-    `**off-contract exit** — the gate ${exitClause(r.gate)}, which is not one of checkride's promised ` +
+    r.gate.timedOut
+      ? `**stopped by this reader** — the \`check\` script was still running after ${formatDuration(r.gate.durationMs)}, this ` +
+        "reader's own limit on a run, so it was killed. That says nothing about the code: run the `check` script yourself, without a limit."
+      : `**off-contract exit** — the gate ${exitClause(r.gate)}, which is not one of checkride's promised ` +
     '0/1/2. Something in the `check` script failed before or around checkride itself.',
   'not-run': (r) =>
     '**gate not run** — this repo has no `check` script, so there is nothing that defines done here. ' +
@@ -192,10 +196,14 @@ function redVerdict(report: TriageReport): string {
       `and what was skipped are all unknown. ${gateEvidenceClause(report)}`
     );
   }
+  const where =
+    report.fromThisRun === true
+      ? 'no check in the summary it wrote failed. Something in the `check` script failed after checkride ran'
+      : 'wrote no summary. Something in the `check` script failed before checkride ran (a compound script like ' +
+        '`tsc --build && node dist/cli.js` short-circuits)';
   return (
-    '**red, but no slot explains it** — the gate exited 1 and no check in the summary failed. Something in the ' +
-    '`check` script failed before checkride ran (a compound script like `tsc --build && node dist/cli.js` ' +
-    `short-circuits), so nothing in the table below describes this failure. ${gateEvidenceClause(report)}`
+    `**red, but no slot explains it** — the gate exited 1 and ${where}, ` +
+    `so nothing in the table below describes this failure. ${gateEvidenceClause(report)}`
   );
 }
 
@@ -211,13 +219,20 @@ function greenVerdict(report: TriageReport): string {
       'header for why the summary could not be read.'
     );
   }
+  if (report.failing.length > 0) {
+    return (
+      `**green, but ${report.failing.length} of ${report.coverage.ran.length} executed check(s) failed** — the gate exited 0 over a ` +
+      "summary with failures in it, so the `check` script loses checkride's exit code (a pipe into `tee`, a `|| true`) and " +
+      'cannot go red. Fix the failing slots below, and the script.'
+    );
+  }
   if (report.vacuous) {
     return (
       '**vacuous green** — the gate exited 0 but `checks_run` is 0: nothing was verified. This is a ' +
       'failure wearing a pass. Find out why no check was selected before believing anything else here.'
     );
   }
-  if (report.gate.narrowingFlags.length > 0 || report.coverage.uncovered.length > 0) {
+  if (report.coverage.narrow) {
     return (
       `**green, but narrow** — ${report.coverage.ran.length} check(s) passed and that is all this run ` +
       'verified. See coverage below before calling the work done.'
@@ -289,13 +304,15 @@ function renderCoverage(report: TriageReport): string {
   const { coverage, gate } = report;
   const config = report.suite.configFile;
   const lines: string[] = [];
-  if (gate.narrowingFlags.length > 0) {
+  if (coverage.narrow && gate.narrowingFlags.length > 0) {
     lines.push(`The \`check\` script narrows the run on purpose (${gate.narrowingFlags.join(', ')}). A green here is green *for those slots*.`);
+  } else if (coverage.narrow && summaryParsed(report)) {
+    lines.push('The run was a partial one (the summary\'s `run` says how). A green here is green *for those slots*.');
   }
   if (!summaryParsed(report)) {
-    lines.push('What this run covered is unknown — there is no parseable summary to read it from.');
+    lines.push('What this run covered is unknown — it left no parseable summary to read it from.');
   } else if (coverage.configured === null) {
-    lines.push(`This repo has no \`${config}\`, so the slots below are simply what the run selected — this reader will not guess at the default catalogue.`);
+    lines.push(`There is no \`${config}\` here that names a check, so the slots below are simply what the run selected — this reader will not guess at the default catalogue.`);
   } else if (coverage.uncovered.length > 0) {
     lines.push(`\`${config}\` names ${coverage.configured.length} slot(s); ${coverage.uncovered.length} had no entry in this run: ${coverage.uncovered.join(', ')}.`);
   } else {
@@ -408,7 +425,7 @@ function renderDigest(report: TriageReport): string {
   if (digest === null) {
     // Only a run this reader can index supports the `--digest` explanation;
     // a gate it could not parse may have no such flag to pass.
-    const why = summaryParsed(report) ? 'this run passed no `--digest`, so there is' : 'there is';
+    const why = summaryParsed(report) ? 'a run writes one only when it is given `--digest` and a check fails, so there is' : 'there is';
     return heading('digest', `No ${at}: ${why} no pre-built excerpt. Read the raw files above.`);
   }
   if (digest.freshness.state === 'stale') {
@@ -452,7 +469,7 @@ function summaryCaveats(report: TriageReport): string[] {
   const at = `\`${report.outLabel}/summary.json\``;
   if (report.summary.state !== 'ok') {
     return [
-      `${at} could not be parsed, so there is no slot table: \`baselined\` and \`skipped\` counts are ` +
+      `${at} ${report.summary.state === 'missing' ? 'is absent' : 'could not be parsed'}, so there is no slot table: \`baselined\` and \`skipped\` counts are ` +
         '**unknown**, not zero, and no slot in this repo can be reported as passing on this run\'s evidence.',
     ];
   }

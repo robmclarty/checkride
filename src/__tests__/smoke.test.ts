@@ -102,6 +102,28 @@ describe('enumerateExports', () => {
     expect(skipped).toEqual([{ subpath: './package.json', reason: 'json data subpath' }]);
   });
 
+  test('skips and counts a subpath that leads to no module: a stylesheet, or types alone', () => {
+    const { targets, skipped } = enumerateExports({
+      name: 'lib',
+      exports: {
+        '.': './dist/index.js',
+        './style.css': './dist/style.css',
+        './types': { types: './dist/types.d.ts' },
+        './nested': { import: { types: './dist/nested.d.mts' } },
+        './declared': './dist/declared.d.ts',
+        './native': './build/native.node',
+        './bin': './bin/run',
+      },
+    });
+    expect(targets.map((t) => t.subpath)).toEqual(['.', './native', './bin']);
+    expect(skipped).toEqual([
+      { subpath: './style.css', reason: 'not a JavaScript module' },
+      { subpath: './types', reason: 'types-only subpath' },
+      { subpath: './nested', reason: 'types-only subpath' },
+      { subpath: './declared', reason: 'types-only subpath' },
+    ]);
+  });
+
   test('flags a dual package (explicit require condition) for a require probe', () => {
     const { targets } = enumerateExports({
       name: 'lib',
@@ -232,6 +254,90 @@ describe('checkSmoke (real subprocess)', () => {
     expect(outcome.ok).toBe(true);
   });
 
+  describe('names a .d.ts passes on, as tsc writes them, with nothing to tell a type from a value', () => {
+    const index = [
+      "export { Options, run as start, gone } from './impl.js';",
+      "export { default as main } from './main.js';",
+      "export { Elsewhere } from 'another-package';",
+      "import { Mode as Mode_1, Level } from './impl.js';",
+      'export { Mode_1 as Mode, Level };',
+    ].join('\n');
+    const declared = {
+      'dist/index.d.ts': index,
+      'dist/impl.d.ts': [
+        "export { Options } from './types.js';",
+        'export declare function run(): void;',
+        'declare const gone: number;',
+        'export { gone };',
+        'export type Mode = "a";',
+        'export declare const enum Level { Low }',
+      ].join('\n'),
+      'dist/types.d.ts': 'export interface Options { a: string }\n',
+      'dist/main.d.ts': 'declare const _default: { a: string };\nexport default _default;\n',
+    };
+
+    test('a type isn’t looked for at run time, wherever it’s declared', async () => {
+      await fixture({ name: 'smoke-reexport', exports: healthyExports }, { ...declared, 'dist/index.js': 'export const start = 1, main = 2, gone = 3;\n' });
+      expect(JSON.parse((await checkSmoke({ cwd: dir, spawn: realSpawn, scratch: '.check' })).stdout)).toMatchObject({ ok: true });
+    });
+
+    test('a value still is, under the name it’s passed on by', async () => {
+      await fixture({ name: 'smoke-reexport', exports: healthyExports }, { ...declared, 'dist/index.js': 'export const run = 1;\n' });
+      const outcome = await checkSmoke({ cwd: dir, spawn: realSpawn, scratch: '.check' });
+      expect(outcome.stderr).toContain('missing value export(s): gone, main, start\n');
+    });
+
+    test('a namespace is a value when it holds one, or is a module taken whole', async () => {
+      await fixture({ name: 'smoke-namespace', exports: healthyExports }, {
+        'dist/index.js': 'export const a = 1;\n',
+        'dist/index.d.ts': [
+          "import * as whole from 'another-package';",
+          'declare namespace full {',
+          '    const x: number;',
+          '}',
+          'declare namespace types {',
+          '    interface Shape { x: number }',
+          '    const enum Level { Low }',
+          '}',
+          'export { full, types, whole };',
+        ].join('\n'),
+      });
+      const outcome = await checkSmoke({ cwd: dir, spawn: realSpawn, scratch: '.check' });
+      expect(outcome.stderr).toContain('missing value export(s): full, whole\n');
+    });
+  });
+
+  test('a module that prints as it loads, and one that leaves a timer running, still pass, at once', async () => {
+    await fixture({ name: 'smoke-noisy', exports: { '.': './noisy.js', './busy': './busy.js' } }, {
+      'noisy.js': "process.stdout.write('loaded, with no newline');\nexport const a = 1;\n",
+      'busy.js': 'setInterval(() => {}, 1000);\nexport const b = 1;\n',
+    });
+    expect(JSON.parse((await checkSmoke({ cwd: dir, spawn: realSpawn, scratch: '.check' })).stdout)).toMatchObject({ ok: true });
+  });
+
+  test('a module that ends the process fails, though what it printed reads as a verdict', async () => {
+    await fixture({ name: 'smoke-exit', exports: './index.js' }, { 'index.js': 'console.log(JSON.stringify({ ok: true, results: [] }));\nprocess.exit(0);\n' });
+    const outcome = await checkSmoke({ cwd: dir, spawn: realSpawn, scratch: '.check' });
+    expect(outcome).toMatchObject({ ok: false, exit_code: 1 });
+    expect(outcome.stderr).toContain('smoke probe failed (exit 0)');
+  });
+
+  test.each(['dist/index', './dist', './dist/'])('a main of %s is found as Node finds it', async (main) => {
+    await fixture({ name: 'smoke-main', main, type: 'commonjs' }, { 'dist/index.js': 'exports.a = 1;\n' });
+    expect((await checkSmoke({ cwd: dir, spawn: realSpawn, scratch: '.check' })).ok).toBe(true);
+  });
+
+  test('a types field that names a directory asserts nothing, and is no crash', async () => {
+    await fixture({ name: 'smoke-types-dir', main: 'dist/index.js', types: './dist' }, { 'dist/index.js': 'export const a = 1;\n' });
+    expect((await checkSmoke({ cwd: dir, spawn: realSpawn, scratch: '.check' })).ok).toBe(true);
+  });
+
+  test('a probe that never finished reports why, as any check does', async () => {
+    await fixture({ name: 'smoke-hung', exports: './index.js' }, { 'index.js': 'export const a = 1;\n' });
+    const timedOut = { ok: false, exit_code: -1, stdout: '', stderr: 'timed out after 5s\n' };
+    expect(await checkSmoke({ cwd: dir, spawn: () => Promise.resolve(timedOut), scratch: '.check' })).toEqual(timedOut);
+  });
+
   test.skipIf(process.getuid?.() === 0)('skips with the scratch reason when .check/ is read-only, and never spawns (F29)', async () => {
     await fixture(
       { name: 'smoke-read-only', exports: healthyExports },
@@ -250,6 +356,15 @@ describe('checkSmoke (real subprocess)', () => {
     } finally {
       await chmod(join(dir, '.check'), 0o755);
     }
+  });
+
+  test('fails when no entry is a module, naming what each one is', async () => {
+    await fixture({ name: 'smoke-none', exports: { './a.css': './a.css', '.': { types: './index.d.ts' } } }, { 'a.css': '', 'index.d.ts': '' });
+    const outcome = await checkSmoke({ cwd: dir, spawn: realSpawn, scratch: '.check' });
+    expect(outcome).toMatchObject({ ok: false, exit_code: 1 });
+    expect(outcome.stderr).toContain('nothing to smoke-test (./a.css: not a JavaScript module, .: types-only subpath)');
+    await fixture({ name: 'smoke-bare' }, {});
+    expect((await checkSmoke({ cwd: dir, spawn: realSpawn, scratch: '.check' })).stderr).toMatch(/nothing to smoke-test\n$/);
   });
 
   test('fails with a "did build run?" hint when the dist artifact is absent (never spawns)', async () => {

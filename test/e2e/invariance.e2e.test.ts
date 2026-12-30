@@ -115,7 +115,7 @@ function cleanEnv(): NodeJS.ProcessEnv {
 /** Run the built CLI, returning its exit code instead of throwing on failure. */
 async function runCli(cwd: string, args: readonly string[]): Promise<number> {
   try {
-    await execFileP('node', [CLI, ...args], { cwd, env: cleanEnv(), ...BIG });
+    await execFileP(process.execPath, [CLI, ...args], { cwd, env: cleanEnv(), ...BIG });
     return 0;
   } catch (error) {
     const code: unknown = (error as { code?: unknown }).code;
@@ -126,18 +126,22 @@ async function runCli(cwd: string, args: readonly string[]): Promise<number> {
 /**
  * Make the checkride devDependency one a copy can install, and install. An
  * example's `link:../..` can't resolve from a copy, so it is dropped, as its
- * frozen summary was recorded. A scaffold's names a version the registry may
- * not hold yet, so the working tree is linked in its place: it stays listed,
- * since the scaffold's scripts run `checkride` and its fallow, 3.43, reports
- * a binary no dependency provides.
+ * frozen summary was recorded, and so is the `check` script that runs it. A
+ * scaffold's names a version the registry may not hold yet, so the working tree
+ * is linked in its place: it stays listed, since the scaffold's scripts run
+ * `checkride` and fallow, from 3.40, reports a binary no dependency provides.
  */
 async function install(dir: string): Promise<void> {
   const pkgPath = join(dir, 'package.json');
-  const pkg = await readJson<{ devDependencies?: Record<string, string> }>(pkgPath);
+  const pkg = await readJson<{ devDependencies?: Record<string, string>; scripts?: Record<string, string> }>(pkgPath);
   const spec = pkg.devDependencies?.['checkride'];
   if (pkg.devDependencies && spec !== undefined) {
-    if (spec.startsWith('link:')) delete pkg.devDependencies['checkride'];
-    else pkg.devDependencies['checkride'] = `link:${ROOT}`;
+    if (spec.startsWith('link:')) {
+      delete pkg.devDependencies['checkride'];
+      delete pkg.scripts?.['check'];
+    } else {
+      pkg.devDependencies['checkride'] = `link:${ROOT}`;
+    }
   }
   await writeFile(pkgPath, JSON.stringify(pkg, null, 2));
   await execFileP('pnpm', ['install'], { cwd: dir, ...BIG });
@@ -158,7 +162,7 @@ function shapeSubject(shape: string): Subject {
   return {
     key: `init:${shape}`,
     prepare: async (dir) => {
-      await execFileP('node', [CLI, 'init', '--shape', shape, '--name', 't', '--scope', '@demo'], { cwd: dir, ...BIG });
+      await execFileP(process.execPath, [CLI, 'init', '--shape', shape, '--name', 't', '--scope', '@demo'], { cwd: dir, ...BIG });
       return { args: [], requires: [] };
     },
   };

@@ -2,10 +2,9 @@
  * The bundled plugin's two executable readers.
  *
  * `dist/triage/cli.js` and `dist/qa/cli.js` are what the `/checkride:check` and
- * `/checkride:qa` skills actually invoke, and `dist/cli.js` knows nothing about
- * either — so nothing else in the suite touches them. They were the only files
- * in the package with no coverage of any kind: three lines each, but three
- * lines whose failure mode is a skill that silently produces nothing.
+ * `/checkride:qa` skills actually invoke. Each hands its arguments to the CLI's
+ * command of that name, and nothing else in the suite touches them: a few lines
+ * each, but lines whose failure mode is a skill that silently produces nothing.
  *
  * They can only be exercised as processes. Each does its work at module top
  * level, which is correct for a bin and untestable in-process, so these spawn
@@ -39,9 +38,9 @@ const READERS = [
 
 type Run = { code: number; stdout: string; stderr: string };
 
-async function run(bin: string, args: string[]): Promise<Run> {
+async function run(bin: string, args: string[], env: Record<string, string> = {}): Promise<Run> {
   try {
-    const { stdout, stderr } = await execFileP('node', [bin, ...args], BIG);
+    const { stdout, stderr } = await execFileP(process.execPath, [bin, ...args], { ...BIG, env: { ...process.env, ...env } });
     return { code: 0, stdout, stderr };
   } catch (err) {
     const e = err as { code?: number; stdout?: string; stderr?: string };
@@ -90,8 +89,23 @@ describe('the bundled plugin readers', () => {
     }, 60_000);
 
     test(`${name}: defaults to the process cwd when given no argument`, async () => {
-      const { stdout } = await execFileP('node', [bin], { cwd: dir, ...BIG });
+      const { stdout } = await execFileP(process.execPath, [bin], { cwd: dir, ...BIG });
       expect(stdout.trim().length).toBeGreaterThan(0);
     }, 60_000);
+
+    test(`${name}: reads the suite CHECKRIDE_SUITE names, as \`checkride ${name}\` does`, async () => {
+      await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'suited', private: true, scripts: { check: 'node -e ""' } }));
+      await writeFile(join(dir, 'checkride.evals.config.json'), JSON.stringify({ checks: {} }));
+      const result = await run(bin, [dir], { CHECKRIDE_SUITE: 'evals' });
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain('.check/suites/evals/summary.json');
+    }, 60_000);
+
+    test(`${name}: refuses a flag it doesn't take in one line, with exit 2`, async () => {
+      const result = await run(bin, [dir, '--bogus']);
+      expect(result.code).toBe(2);
+      expect(result.stderr).toContain('--bogus');
+      expect(result.stderr).not.toMatch(/^\s+at /m);
+    });
   }
 });

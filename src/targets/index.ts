@@ -31,9 +31,11 @@ export type { DeclaringFile } from './include.js';
 export { composedEntry, declaresLocal, heldByLocal, isLocalEntry, localFileOf, localFileProblem, unreadWarnings } from './local.js';
 export { markerAt } from './markers.js';
 export {
+  checkEntries,
   checkKeys,
   configProblem,
   configuredTargets,
+  declaresTargets,
   hasParentSegment,
   implicitPack,
   isAbsoluteForm,

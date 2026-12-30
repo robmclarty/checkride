@@ -38,7 +38,7 @@
  *
  * A target claims every marker of its pack at or below its root, as
  * `unclaimed` reads a claim, so two targets of one pack never nest (V4),
- * terraform's lock-file roots apart.
+ * terraform's lock-file roots and odin's packages apart.
  * Within one of a pack's rules the top-most root wins and claims the ones
  * under it. Across a pack's two rules the inner root wins: a lock-file root
  * over the `.tf` directory above it, a `[workspace]` over a `[package]`, a
@@ -53,24 +53,25 @@
  * the implicit mode a repo already runs in, which writes no `targets` block.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
-import { SLOTS } from '../adapters.js';
-import { isRecord } from '../json.js';
+import { SLOTS, TARGET_SLOTS } from '../adapters.js';
+import { isRecord, keysOf, parseRecord } from '../json.js';
 import type { Baseline } from '../baseline/index.js';
 import { renameBaselineSlots } from '../baseline/index.js';
+import { workTree } from '../contain.js';
 import type { GitRunner } from '../git.js';
 import { realGit } from '../git.js';
 import { readGoWorkspace } from '../launch/index.js';
-import { PACKS } from '../packs/index.js';
-import { SUITES_DIR } from '../suite.js';
+import { packNamed, PACKS } from '../packs/index.js';
+import { readText } from '../read.js';
 import { liftDiscovered, picksTool } from './add.js';
 import { isDefaultShellFile } from './files.js';
-import { isWithin, markerAt, markerKind, repoFiles, slugName } from './markers.js';
+import { depthOf, isWithin, markerAt, markerKind, repoFiles, slugName } from './markers.js';
 import { nameTargets } from './names.js';
 import type { Target } from './resolve.js';
-import { checkKeys, configProblem, configuredTargets, implicitPack } from './resolve.js';
+import { checkKeys, configProblem, configuredTargets, implicitPack, RESERVED_NAMES } from './resolve.js';
 
 /**
  * A target discovery proposes, with `checks` switching off what a target of
@@ -78,14 +79,8 @@ import { checkKeys, configProblem, configuredTargets, implicitPack } from './res
  */
 export type ProposedTarget = { name: string; lang: string; root: string; checks?: Record<string, false> };
 
-/** Names a proposed target can't take: the slots', and the ones V2 reserves. */
-const TAKEN: readonly string[] = [...SLOTS.map((s) => s.name), 'doc-snippets', SUITES_DIR];
-
 /** The file that marks a Terraform root module, the directory `terraform init` runs in. */
 const TERRAFORM_LOCK = '.terraform.lock.hcl';
-
-/** The target-scope slots, whose top-level entries the target at the root takes. */
-const TARGET_SLOTS: ReadonlySet<string> = new Set(SLOTS.filter((s) => s.scope !== 'repo').map((s) => s.name));
 
 /** The files that make a directory a ts project, as `unclaimed` reads its markers. */
 const TS_PROJECT_FILES: ReadonlySet<string> = new Set(PACKS.ts.markers);
@@ -96,22 +91,10 @@ const TS_ROOT_FILES: readonly string[] = [...PACKS.ts.markers, 'pnpm-workspace.y
 /** The ts pack's adapters for the slots a default run fills in a target, whose detection signals say a root runs a ts tool. */
 const ROOT_TS_ADAPTERS = PACKS.ts.adapters.filter((a) => SLOTS.some((s) => s.name === a.slot && s.scope === 'target' && s.optIn !== true));
 
-/** The package names a `package.json` dependency field lists, or none when it isn't an object. */
-function depNames(field: unknown): string[] {
-  return isRecord(field) ? Object.keys(field) : [];
-}
-
 /** The packages `repo`'s root `package.json` depends on, as detection reads them: its dependencies and devDependencies. */
 function rootDeps(repo: string): ReadonlySet<string> {
-  const text = readText(join(repo, 'package.json'));
-  if (text === null) return new Set();
-  try {
-    const pkg: unknown = JSON.parse(text);
-    if (!isRecord(pkg)) return new Set();
-    return new Set([...depNames(pkg['dependencies']), ...depNames(pkg['devDependencies'])]);
-  } catch {
-    return new Set();
-  }
+  const pkg = parseRecord(readText(join(repo, 'package.json')));
+  return new Set([...keysOf(pkg?.['dependencies']), ...keysOf(pkg?.['devDependencies'])]);
 }
 
 /**
@@ -152,11 +135,6 @@ function tsRoots(files: readonly string[], rootRuns: boolean): string[] {
 function dirsOf(files: readonly string[], name: string): string[] {
   const dirs = files.filter((f) => posix.basename(f) === name).map((f) => posix.dirname(f));
   return dirs.toSorted((a, b) => depthOf(a) - depthOf(b));
-}
-
-/** How many segments deep `dir` sits, the root at 0. */
-function depthOf(dir: string): number {
-  return dir === '.' ? 0 : dir.split('/').length;
 }
 
 /**
@@ -207,15 +185,6 @@ function isFuzzHarness(toml: string): boolean {
   return lines.slice(at + 1, end === -1 ? undefined : end).some((line) => /^\s*cargo-fuzz\s*=\s*true\s*(?:#.*)?$/.test(line));
 }
 
-/** The text of the file at `path`, or `null` when it can't be read. */
-function readText(path: string): string | null {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return null;
-  }
-}
-
 /**
  * The rust roots: each top-most `[workspace]` manifest's directory, then each
  * top-most `[package]` one no rust root claims. A cargo-fuzz harness is
@@ -257,7 +226,7 @@ function odinRoots(files: readonly string[]): string[] {
 
 /** The checks a nested target of a pack whose targets nest switches off: those the target above it already runs over its files. */
 function nestedChecks(lang: string): Record<string, false> {
-  const off = Object.values(PACKS).find((p) => p.name === lang)?.nests?.off ?? [];
+  const off = packNamed(lang)?.nests?.off ?? [];
   return Object.fromEntries(off.map((slot) => [slot, false]));
 }
 
@@ -269,9 +238,13 @@ function commonAncestor(dirs: readonly string[]): string {
   return depth === 0 ? '.' : first.slice(0, depth).join('/');
 }
 
-/** The bash root: where the shell files outside every root in `taken` gather, or `null` when there are none. */
+/** The hook scripts `agent-setup` generates, which are checkride's and no part of the project. */
+const OWN_SCRIPT = /^\.(?:claude|cursor)\/hooks\/checkride-/;
+
+/** The bash root: where the repo's shell files outside every root in `taken` gather, or `null` when there are none. */
 function bashRoot(repo: string, files: readonly string[], taken: readonly string[]): string | null {
-  const shell = files.filter((f) => !taken.some((root) => isWithin(posix.dirname(f), root)) && isDefaultShellFile(f, join(repo, f)));
+  const contain = workTree(repo);
+  const shell = files.filter((f) => !OWN_SCRIPT.test(f) && !taken.some((root) => isWithin(posix.dirname(f), root)) && isDefaultShellFile(repo, f, contain));
   return shell.length === 0 ? null : commonAncestor(shell.map((f) => posix.dirname(f)));
 }
 
@@ -282,7 +255,7 @@ function bashRoot(repo: string, files: readonly string[], taken: readonly string
  */
 function named(targets: readonly Omit<ProposedTarget, 'name'>[], config: Record<string, unknown> | null): ProposedTarget[] {
   const nameable = targets.map(({ lang, root }) => ({ lang, root, base: baseName(lang, root) }));
-  const names = nameTargets(nameable, new Set([...TAKEN, ...checkKeys(config)]));
+  const names = nameTargets(nameable, new Set([...RESERVED_NAMES, ...checkKeys(config)]));
   return targets.map((target, i) => ({ name: names[i] ?? target.lang, ...target }));
 }
 
@@ -294,7 +267,7 @@ function baseName(lang: string, root: string): string {
 
 /**
  * The targets the repo at `repo` proposes (R11.4): ts, then go, then rust,
- * then python, then terraform, each in root order, then bash. `config`, the
+ * then python, then terraform, then odin, each in root order, then bash. `config`, the
  * repo's own, says whether its entries give the root a ts tool to run.
  */
 export async function discoverTargets(repo: string, git: GitRunner = realGit(repo), config: Record<string, unknown> | null = null): Promise<ProposedTarget[]> {

@@ -7,3 +7,8 @@ files:
 rule:
   any:
     - pattern: export default $$$
+    # `export { x as default }`, and one re-exported from another file.
+    - kind: export_specifier
+      regex: "(^|\\s)default$"
+    - kind: namespace_export
+      regex: "\\sdefault$"

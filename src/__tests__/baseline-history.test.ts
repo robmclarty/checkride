@@ -145,8 +145,16 @@ describe('collectCandidates', () => {
     await collectCandidates(git, null, 25);
     const show = git.calls.find((c) => c[0] === 'show');
     expect(show?.[1]).toBe(`${'p'.padEnd(40, '0')}:packages/web/checkride.baseline.json`);
+    // git reads the log's path from the directory it runs in, not from its root.
     const log = git.calls.find((c) => c[0] === 'log');
-    expect(log?.at(-1)).toBe('packages/web/checkride.baseline.json');
+    expect(log?.at(-1)).toBe('checkride.baseline.json');
+  });
+
+  test("the walk follows the current line, then every side of a merge, with no signature git would print in its records", async () => {
+    const git = fakeGit({ log: [] });
+    await collectCandidates(git, null, 25);
+    const flags = git.calls.filter((c) => c[0] === 'log').map((c) => c.filter((arg) => /^--(?:full|no)-/.test(arg)));
+    expect(flags).toEqual([['--no-show-signature'], ['--full-history', '--no-merges', '--no-show-signature']]);
   });
 
   test('surfaces a shallow clone as a flag, not an error', async () => {

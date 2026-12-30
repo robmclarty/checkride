@@ -11,9 +11,11 @@
  * real repo.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { parseRecord } from '../json.js';
+import { readText } from '../read.js';
 import { dirsUpTo } from './walk.js';
 
 export type PackageManager = 'pnpm' | 'npm' | 'yarn' | 'bun';
@@ -35,10 +37,23 @@ const LOCKFILES: readonly { file: string; pm: PackageManager }[] = [
 ];
 
 /**
+ * The lockfile npm publishes with a package. A workspace package can hold one
+ * for the people who install it, whichever manager the workspace runs, so it
+ * names the manager only at the repo root and never marks the top of a repo.
+ */
+const SHRINKWRAP = 'npm-shrinkwrap.json';
+
+/**
  * Every lockfile name, without its package manager — a lockfile is also what
  * marks the top of a repository, which is where a tool search has to stop.
  */
 export const LOCKFILE_NAMES: readonly string[] = LOCKFILES.map((l) => l.file);
+
+/** The lockfiles `pm` installs from, in resolution priority. */
+export function lockfilesOf(pm: PackageManager): string[] {
+  const files = LOCKFILES.filter((l) => l.pm === pm).map((l) => l.file);
+  return pm === 'npm' ? [...files, SHRINKWRAP] : files;
+}
 
 /** Parse the `packageManager` field value (`"yarn@3.6.1"` → `'yarn'`), if known. */
 function parseField(value: string | undefined): PackageManager | null {
@@ -49,12 +64,8 @@ function parseField(value: string | undefined): PackageManager | null {
 
 /** Read the `packageManager` field from `cwd`'s package.json, or `undefined`. */
 function readPackageManagerField(cwd: string): string | undefined {
-  try {
-    const pkg: { packageManager?: string } = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'));
-    return pkg.packageManager;
-  } catch {
-    return undefined;
-  }
+  const field = parseRecord(readText(join(cwd, 'package.json')))?.['packageManager'];
+  return typeof field === 'string' ? field : undefined;
 }
 
 /**
@@ -77,8 +88,9 @@ function declaredPackageManager(input: {
 }
 
 /**
- * Resolve the package manager for `cwd`: the declared `packageManager` field,
- * else the first matching lockfile, else `pnpm`. `fileExists` and
+ * Resolve the package manager for `cwd`, a repo's root: the declared
+ * `packageManager` field, else the first matching lockfile, else npm where
+ * only its shrinkwrap is there, else `pnpm`. `fileExists` and
  * `packageManagerField` are injectable for tests.
  */
 export function detectPackageManager(
@@ -88,20 +100,21 @@ export function detectPackageManager(
     packageManagerField?: () => string | undefined;
   } = {},
 ): PackageManager {
-  return declaredPackageManager({ ...input, cwd: input.cwd ?? process.cwd() }) ?? 'pnpm';
+  const cwd = input.cwd ?? process.cwd();
+  const fileExists = input.fileExists ?? ((file) => existsSync(join(cwd, file)));
+  return declaredPackageManager({ ...input, cwd, fileExists }) ?? (fileExists(SHRINKWRAP) ? 'npm' : 'pnpm');
 }
 
 /**
  * The package manager a check in `cwd` runs under: the nearest one declared
- * from `cwd` up to `repo`, else `pnpm`. A target whose root carries its own
- * lockfile or `packageManager` field runs under it, and a workspace package
- * that declares neither runs under the repo root's. At the repo root this is
- * {@link detectPackageManager}.
+ * from `cwd` up to `repo`, so a target whose root carries its own lockfile or
+ * `packageManager` field runs under it, else the repo root's own
+ * ({@link detectPackageManager}).
  */
 export function nearestPackageManager(cwd: string, repo: string): PackageManager {
   for (const dir of dirsUpTo(cwd, repo)) {
     const declared = declaredPackageManager({ cwd: dir });
     if (declared !== null) return declared;
   }
-  return 'pnpm';
+  return detectPackageManager({ cwd: repo });
 }

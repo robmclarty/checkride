@@ -12,7 +12,7 @@ import type { Tool } from './types.js';
  */
 export const GO_TOOLCHAIN: Tool = {
   bin: 'go',
-  mise: ['go', 'core:go'],
+  mise: ['go', 'core:go', 'golang'],
   install: 'install Go 1.24 or later (https://go.dev/dl), or pin it with `mise use go@<version>`',
 };
 
@@ -74,7 +74,7 @@ export const TOOLCHAINS: readonly Tool[] = [
   ODIN_TOOLCHAIN,
   {
     bin: 'gofmt',
-    mise: ['go', 'core:go'],
+    mise: ['go', 'core:go', 'golang'],
     install: 'gofmt ships with Go: install Go 1.24 or later (https://go.dev/dl), or pin it with `mise use go@<version>`',
   },
 ];
@@ -133,7 +133,7 @@ export const TOOLS: readonly Tool[] = [
   {
     bin: 'cargo-nextest',
     run: ['cargo', 'nextest'],
-    mise: ['aqua:nextest-rs/nextest/cargo-nextest', 'cargo:cargo-nextest'],
+    mise: ['aqua:nextest-rs/nextest/cargo-nextest', 'cargo:cargo-nextest', 'cargo-nextest'],
     install: 'pin it with `mise use aqua:nextest-rs/nextest/cargo-nextest@<version>`, or `cargo install cargo-nextest`',
   },
   { bin: 'cspell', npm: 'cspell', install: 'add cspell to devDependencies' },

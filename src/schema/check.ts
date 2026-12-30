@@ -41,9 +41,11 @@ import { readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 
 import type { Located, Root } from '../contain.js';
-import { located, locatedSync, repoRoot } from '../contain.js';
+import { locatedAsync, locatedSync, repoRoot } from '../contain.js';
+import { errorMessage } from '../errors.js';
 import type { GitRunner } from '../git.js';
 import { realGit } from '../git.js';
+import { withoutMark } from '../json.js';
 import type { CheckOutcome } from '../links.js';
 import { globRegExp, listFiles } from '../targets/index.js';
 import type { ExtraCheck, ExtraError } from './bundled.js';
@@ -90,11 +92,6 @@ type Schema = { compiled: Exclude<Compiled, { kind: 'refused' }>; extra?: ExtraC
 
 /** A rule ready to run, with its schema. */
 type Ready = Schema & { rule: SchemaRule };
-
-/** `text` without the byte order mark an editor may have led it with. */
-function withoutMark(text: string): string {
-  return text.startsWith('\uFEFF') ? text.slice(1) : text;
-}
 
 /**
  * A schema file's text, by the containment rule: read only when its real
@@ -164,12 +161,12 @@ function messageOf(error: AjvError): string {
 /**
  * The parameters by which a keyword names the thing at fault, in the order
  * they're read: the property `required` and `dependentRequired` miss, the
- * one `additionalProperties` or `unevaluatedProperties` found, the name
- * `propertyNames` refused, and the property a `discriminator` reads. A
- * parameter that restates the schema, as `pattern`'s or `enum`'s does, isn't
- * one: it would change with the schema while the finding stayed what it was.
+ * one `additionalProperties` or `unevaluatedProperties` found, and the name
+ * `propertyNames` refused. A parameter that restates the schema, as
+ * `pattern`'s or `enum`'s does, isn't one: it would change with the schema
+ * while the finding stayed what it was.
  */
-const NAMING_PARAMS: readonly string[] = ['missingProperty', 'additionalProperty', 'unevaluatedProperty', 'propertyName', 'tag'];
+const NAMING_PARAMS: readonly string[] = ['missingProperty', 'additionalProperty', 'unevaluatedProperty', 'propertyName'];
 
 /** What `error`'s keyword names as at fault, or `undefined` for a keyword that names nothing. */
 function paramOf(error: AjvError): string | undefined {
@@ -191,7 +188,7 @@ function invalidIn(validate: AjvValidate, value: unknown): Reported[] {
   try {
     return validate(value) ? [] : (validate.errors ?? []).map(reported);
   } catch (error) {
-    return [{ instancePath: '', keyword: 'validate', message: `couldn't be validated: ${error instanceof Error ? error.message : String(error)}` }];
+    return [{ instancePath: '', keyword: 'validate', message: `couldn't be validated: ${errorMessage(error)}` }];
   }
 }
 
@@ -237,7 +234,7 @@ function entryLookup(repo: Repo): (file: string) => Promise<Entry> {
   return (file) => {
     const seen = known.get(file);
     if (seen !== undefined) return seen;
-    const found = located(repo.root, join(repo.cwd, file)).then(entryOf);
+    const found = locatedAsync(repo.root, join(repo.cwd, file)).then(entryOf);
     known.set(file, found);
     return found;
   };
@@ -267,7 +264,7 @@ function parsedSafely(format: SchemaFormat, text: string, libraries: SchemaLibra
   try {
     return parseAs(format, text, libraries);
   } catch (error) {
-    return { ok: false, keyword: 'parse', message: error instanceof Error ? error.message : String(error) };
+    return { ok: false, keyword: 'parse', message: errorMessage(error) };
   }
 }
 
@@ -332,7 +329,7 @@ async function listedFiles(cwd: string, git: GitRunner): Promise<string[] | stri
   try {
     return (await listFiles(cwd, '.', git, 'the schema check')).toSorted();
   } catch (error) {
-    return `checkride: ${error instanceof Error ? error.message : String(error)}.\n`;
+    return `checkride: ${errorMessage(error)}.\n`;
   }
 }
 

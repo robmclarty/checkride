@@ -3,20 +3,25 @@
  * `<file>(<line>,<col>): error TS<code>: <message>` line per diagnostic, its
  * line and column 1-based and its path relative to the check's root, and a
  * diagnostic with no file (a missing project) as `error TS<code>: <message>`.
- * A chained message continues on the lines after, each indented. Checked
- * against tsc 7.0.2.
+ * A chained message continues on the lines after, each indented. A content
+ * mapper (tsc 7.1), which hands tsc the TypeScript inside a file of another
+ * kind, prints its own errors the same way, with its own prefix where `TS`
+ * would be. Checked against tsc 7.1.2.
  */
 
 import { findingKey } from '../key.js';
 import { rebasePath } from '../paths.js';
-import { located, oneBased } from '../read.js';
+import { codeSpan, located, oneBased } from '../read.js';
 import type { Argv, CheckOutput, KeyedFinding, ParseContext, Parser, RunContext } from '../types.js';
 
 /**
  * One diagnostic's first line: an optional `<file>(<line>,<col>): ` place,
  * absent for a diagnostic with no file, then its category, code and message.
+ * The code is `TS` and a number, or, after a place, the prefix a content
+ * mapper chose and a number, as in `error vue2304`. A mapper places every
+ * error it prints, so `error …` with no place is another tool's line.
  */
-const DIAGNOSTIC = /^(?:(.+)\((\d+),(\d+)\): )?(error|warning|message) (TS\d+): (.*)$/;
+const DIAGNOSTIC = /^(?:(.+)\((\d+),(\d+)\): )?(error|warning|message) (TS\d+|(?<=\): \w+ ).{1,200}?\d): (.*)$/;
 
 /**
  * A single-quoted span, as tsc quotes the types and names it prints: a quote
@@ -31,7 +36,7 @@ const QUOTED = /(?<![\p{L}\p{N}])'.*?'(?![\p{L}\p{N}])/gu;
  * module's name, an absolute path among them; one in backticks, a type it
  * suggests; the list a "following …:" message ends on, the members a class
  * misses or the properties a type lacks; and every run of digits, a count or
- * a position. Read from the 74 of tsc 7.0.2's error messages that print
+ * a position. Read from the 81 of tsc 7.1.2's error messages that print
  * something outside single quotes.
  */
 const FILLED: readonly (readonly [RegExp, string])[] = [
@@ -43,8 +48,8 @@ const FILLED: readonly (readonly [RegExp, string])[] = [
 
 /**
  * The codes tsc's parser and scanner report: a syntax error, after which tsc
- * type-checks none of the project it's in. Read from typescript-go's
- * `internal/parser` and `internal/scanner` at `typescript/v7.0.2`, less the
+ * type-checks none of the project it's in. Read from TypeScript's
+ * `tsc/internal/parser` and `tsc/internal/scanner` at `v7.1.2`, less the
  * regular-expression errors only the checker reports. The checker reports
  * some of these too, 17 of them and a `checkJs` file's JSDoc syntax among
  * them, and a run with one is taken as stopped short all the same: it masks
@@ -59,6 +64,15 @@ const SYNTAX_ERRORS: ReadonlySet<number> = new Set([
   8010, 8011, 8012, 8013, 8016, 8017, 8033, 8034, 8037, 8038, 8039, 17002, 17006, 17007, 17008, 17014, 17015, 17021, 18009,
   18016, 18026, 18029, 18030,
 ]);
+
+/**
+ * The codes tsc reports on a file whose content mapper failed. It reads the
+ * file as empty and counts the failure as a syntax error, so it type-checks
+ * none of the project. Read from `tsc/internal/compiler/fileloader.go` at
+ * `v7.1.2`, less the three it reports on a tsconfig or with no file: a mapper
+ * it wasn't let run, couldn't start, or gave up on.
+ */
+const MAPPER_FAILURES: ReadonlySet<number> = new Set([18069, 18071, 18072, 18073, 18081, 18082, 18083]);
 
 /** One diagnostic as read so far: its first line's fields, and the message its continuations extend. */
 type Diagnostic = { file: string; line?: number; column?: number; rule: string; severity: string; message: string };
@@ -89,15 +103,15 @@ function keyOf(d: Diagnostic): string {
 
 /**
  * A line a tsc that died part way leaves in its output, from whatever ran it:
- * pnpm 11.28.5's report of a killed command, on stdout, and yarn 1.22.22's, on
- * stderr; Node's dump of the error typescript 7's launcher throws where it
+ * pnpm 11.28.5's report of a killed command, on stdout, and yarn 1.22.22's two,
+ * on stderr; Node's dump of the error typescript 7's launcher throws where it
  * can't hand its process over (Node before 22.15, and Windows), naming the
  * signal; a Go runtime's panic or fatal error (tsc 7); and a Node crash (tsc
  * 6 and before): an uncaught exception, which Node ends with its own
  * version, or a heap, stack or assertion failure.
  */
 const DIED =
-  /killed with SIG[A-Z]+|failed with signal "?SIG[A-Z]+|signal: 'SIG[A-Z]+'|^(?:panic|fatal error|FATAL ERROR): |^Node\.js v\d|Debug Failure\.|Maximum call stack size exceeded/;
+  /killed with SIG[A-Z]+|failed with signal "?SIG[A-Z]+|^Exit signal: SIG[A-Z]+|signal: 'SIG[A-Z]+'|^(?:panic|fatal error|FATAL ERROR): |^Node\.js v\d|Debug Failure\.|Maximum call stack size exceeded/;
 
 /** tsc's build mode, which it takes with one dash or two. */
 const BUILD = /^--?(?:b|build)$/i;
@@ -109,21 +123,19 @@ function printed(f: KeyedFinding): string {
   return `${place}${f.severity ?? 'error'} ${f.rule}: ${first}`;
 }
 
-/** `text` as a Markdown code span: in two backticks, a space inside, where it holds one itself, as a template literal type does. */
-function codeSpan(text: string): string {
-  return text.includes('`') ? `\`\` ${text} \`\`` : `\`${text}\``;
-}
-
 /**
  * Whether a finding says tsc left part of its input unchecked: a diagnostic
  * with no file or on a `.json` file, where tsc reports a config it couldn't
  * read or rejected, and type-checks none of a project whose options it
  * rejects (an unknown option, which it only reports, counts too); a syntax
- * error; or TS6305, a referenced project whose declarations weren't built,
- * whose types every file importing it then lacks.
+ * error; a content mapper's failure or an error of its own, which tsc counts
+ * as a syntax error; or TS6305, a referenced project whose declarations
+ * weren't built, whose types every file importing it then lacks.
  */
 function stopsChecking(f: KeyedFinding): boolean {
-  return f.file === '' || f.file.endsWith('.json') || f.rule === 'TS6305' || SYNTAX_ERRORS.has(Number(f.rule.slice(2)));
+  if (f.file === '' || f.file.endsWith('.json') || f.rule === 'TS6305') return true;
+  const [, code] = /^TS(\d+)$/.exec(f.rule) ?? [];
+  return code === undefined || SYNTAX_ERRORS.has(Number(code)) || MAPPER_FAILURES.has(Number(code));
 }
 
 /**
@@ -203,7 +215,7 @@ function stoppedShortOf(findings: readonly KeyedFinding[], context: RunContext):
 }
 
 /**
- * Every diagnostic, keyed on its `TS` code ({@link keyOf}), a chained message
+ * Every diagnostic, keyed on its code ({@link keyOf}), a chained message
  * kept whole with the indented lines that directly follow it; any other line
  * closes it, so a `--verbose` build's own indented lists join no diagnostic.
  * Every diagnostic fails the build.

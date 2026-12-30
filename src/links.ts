@@ -3,10 +3,11 @@
  *
  * Walks every `*.md` under `cwd` (minus the exclude set), parses inline
  * `[text](target)` links, and verifies that each relative target exists on
- * disk. External URLs and pure `#anchor` targets are skipped; a `#fragment`
- * on a relative target is stripped before the existence check. Links inside
- * fenced code blocks and inline code spans are examples, not links, and are
- * skipped too.
+ * disk. External URLs and pure `#anchor` targets are skipped, and the rest is
+ * read as Markdown and URLs read it: a title after the target, the `<…>`
+ * around it, a `?query` and a `#fragment` are no part of the file's name, and
+ * `%20` is a space. Links inside fenced code blocks and inline code spans are
+ * examples, not links, and are skipped too.
  *
  * Two config knobs (`checks.links.{exclude,allowlist}`) tune the walk: `exclude`
  * adds directory names to skip on top of the built-in set (repos with generated
@@ -27,12 +28,11 @@
  * (`./contain.ts`).
  */
 
-import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 import type { Root } from './contain.js';
-import { locatedSync, repoRoot as rootOf } from './contain.js';
+import { locatedSync, workTree } from './contain.js';
 
 /** The shape every check (spawned or built-in) produces. */
 export type CheckOutcome = {
@@ -55,6 +55,20 @@ export type CheckOutcome = {
    */
   refusal?: string;
 };
+
+/**
+ * The outcome of the built-in `slot` check when it failed with nothing of its
+ * own to report: `error` as JSON on stdout, and on stderr the same, or
+ * `detail`, for a person who needs more.
+ */
+export function builtInError(slot: string, error: string, detail: string = error): CheckOutcome {
+  return {
+    ok: false,
+    exit_code: 1,
+    stdout: `${JSON.stringify({ ok: false, error }, null, 2)}\n`,
+    stderr: `check-${slot}: ${detail}\n`,
+  };
+}
 
 /**
  * A {@link CheckOutcome} as `spawnCheck` makes it, with two details for
@@ -87,22 +101,6 @@ type LinkMiss = {
   /** Set on a link that leads outside the repository, which is reported without being followed. */
   outside?: true;
 };
-
-/**
- * The repository a link may stay inside: the nearest directory from `cwd` up
- * that holds a `.git` entry, so a package checked from its own directory can
- * still link to the `LICENSE` at the top of its repo, or `cwd` itself where
- * there is none.
- */
-function boundary(cwd: string): Root {
-  let dir = resolve(cwd);
-  for (;;) {
-    if (existsSync(join(dir, '.git'))) return rootOf(dir);
-    const up = dirname(dir);
-    if (up === dir) return rootOf(cwd);
-    dir = up;
-  }
-}
 
 /**
  * Config-provided tuning for the links check, carried on the resolved adapter
@@ -144,13 +142,42 @@ const DEFAULT_EXCLUDE_DIRS: readonly string[] = [
   'fixtures',
 ];
 
-// The text may not hold a `[`: without that, a line of unclosed brackets is
-// rescanned to its end from every one of them, which on a long line never
-// finishes. A link whose text holds brackets still matches from its last `[`.
-const LINK_RE = /\[([^[\]\n]*)\]\(([^)\n]+)\)/g;
+/**
+ * A link's target: in angle brackets, or bare, where a parenthesis is escaped
+ * or one of a pair. It may not hold an unpaired `(`: without that, a line of
+ * unclosed links is rescanned to its end from every one of them, which on a
+ * long line never finishes.
+ */
+const TARGET = String.raw`<[^<>\n]*>|(?:\\.|\((?:\\.|[^()\\\n])*\)|[^()\\\n])+?`;
+
+/** The title that can follow a target, in quotes or in parentheses. */
+const TITLE = String.raw`"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\([^()\n]*\)`;
+
+/**
+ * What a line's links are read from: an escaped character, a bracket that opens
+ * a link's text or an image's, or one that closes it, with what a link's
+ * parentheses hold after it, and the target in that.
+ */
+const BRACKET_RE = new RegExp(String.raw`\\.|!?\[|\](?:\((\s*(?!\s)(${TARGET})(?<!\s)(?:\s+(?:${TITLE}))?\s*)\))?`, 'g');
+
+/**
+ * A target that names nothing in the repo: one with a URL's scheme, or a host.
+ * A `file:` URL is neither here nor external, being a path on one machine, and
+ * `config.ts:12` is a file and a line rather than a scheme, so both are checked.
+ */
+const EXTERNAL_RE = /^(?!file:)(?:[a-z][a-z\d+-]+:|\/\/)/i;
 
 /** An opening or closing code fence: up to 3 leading spaces, then 3+ backticks or tildes. */
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
+/** What puts a line in a quote. */
+const QUOTE_RE = /^ {0,3}> ?/;
+
+/** What opens a list item: its marker, and up to 4 spaces before its text, or one before a line of code. */
+const ITEM_RE = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?! )| |$)/;
+
+/** How many quotes and list items, one in another, are told apart, since each line is read past them all. A deeper one is text. */
+const DEEPEST = 100;
 
 async function walkMarkdown(dir: string, acc: string[], exclude: ReadonlySet<string>): Promise<string[]> {
   let entries;
@@ -173,48 +200,49 @@ async function walkMarkdown(dir: string, acc: string[], exclude: ReadonlySet<str
   return acc;
 }
 
-function isExternal(target: string): boolean {
-  return (
-    target.startsWith('http://') ||
-    target.startsWith('https://') ||
-    target.startsWith('mailto:')
-  );
+/** A link with nothing to verify on disk: an external URL, or one the allowlist matches, by its target or as written. */
+function isIgnorable({ link, target }: Link, allowlist: readonly RegExp[]): boolean {
+  return EXTERNAL_RE.test(target) || allowlist.some((re) => re.test(target) || re.test(link));
 }
 
-function stripFragment(target: string): string {
-  const hash = target.indexOf('#');
-  return hash === -1 ? target : target.slice(0, hash);
+/** `text` with its percent escapes decoded, or as it is when one is malformed. */
+function decoded(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
 }
 
-/** A target with nothing to verify on disk: external URL, bare `#anchor`, or allowlisted. */
-function isIgnorableTarget(target: string, allowlist: readonly RegExp[]): boolean {
-  return isExternal(target) || target.startsWith('#') || allowlist.some((re) => re.test(target));
+/**
+ * The files a target may name: as it's written, for a name that holds a `%`,
+ * a `?` or a backslash of its own, then as a URL, its query dropped, its
+ * backslash escapes undone and its percent escapes decoded. None for a target
+ * that names only a place in its own page.
+ */
+function namedFiles(target: string): string[] {
+  const written = target.replace(/#.*$/, '').trim();
+  const asUrl = decoded(written.replace(/\?.*$/, '').replaceAll(/\\([!-/:-@[-`{-~])/g, '$1'));
+  return asUrl === '' ? [] : [written, asUrl];
 }
 
-/** Resolve a relative link target to an on-disk path, or `null` when it has no file half. */
-function resolveTarget(target: string, mdPath: string, repoRoot: string): string | null {
-  const fileHalf = stripFragment(target).trim();
-  if (!fileHalf) return null;
-  return isAbsolute(fileHalf) ? join(repoRoot, fileHalf) : resolve(dirname(mdPath), fileHalf);
+/** The path on disk of a file a link in `mdPath` names. */
+function resolveFile(file: string, mdPath: string, repoRoot: string): string {
+  return isAbsolute(file) ? join(repoRoot, file) : resolve(dirname(mdPath), file);
 }
 
-/** The fence a line opens, or `null` when it opens none. */
-function openingFence(line: string): { char: string; length: number } | null {
-  const m = FENCE_RE.exec(line);
-  if (m === null) return null;
-  const marker = m[1] ?? '';
+/** The run of backticks or tildes that opens a code fence on `line`, or `null` when it opens none. */
+function openingFence(line: string): string | null {
+  const [, marker = '', info = ''] = FENCE_RE.exec(line) ?? [];
   // A backtick fence's info string may not itself contain a backtick, so
   // ``` `a` ``` stays an inline span rather than opening a block.
-  if (marker.startsWith('`') && (m[2] ?? '').includes('`')) return null;
-  return { char: marker[0] ?? '', length: marker.length };
+  return marker === '' || (marker.startsWith('`') && info.includes('`')) ? null : marker;
 }
 
-/** Whether `line` closes `open`: same character, at least as long, nothing trailing. */
-function closesFence(line: string, open: { char: string; length: number }): boolean {
-  const m = FENCE_RE.exec(line);
-  if (m === null) return false;
-  const marker = m[1] ?? '';
-  return marker[0] === open.char && marker.length >= open.length && (m[2] ?? '').trim() === '';
+/** Whether `line` closes the fence `open`: same character, at least as long, nothing trailing. */
+function closesFence(line: string, open: string): boolean {
+  const [, marker = '', info = ''] = FENCE_RE.exec(line) ?? [];
+  return marker.startsWith(open) && info.trim() === '';
 }
 
 /** Index just past the run of backticks starting at `start`. */
@@ -272,31 +300,116 @@ function maskCodeSpans(line: string): string {
   return out;
 }
 
+/** `line` with each tab among its indentation and markers as the spaces it stands for, to the next multiple of 4 columns. */
+function untabbed(line: string): string {
+  let column = 0;
+  return line.replace(/^[ \t>*+\-\d.)]*\t/, (lead) =>
+    lead.replaceAll(/\t|[^\t]+/g, (part) => {
+      const spaced = part === '\t' ? ' '.repeat(4 - (column % 4)) : part;
+      column += spaced.length;
+      return spaced;
+    }),
+  );
+}
+
+/** A quote, among the widths of the list items a line is in. */
+const QUOTE = 0;
+
 /**
- * Collect every inline link target with its 1-based line number, skipping
- * fenced code blocks and inline code spans — links shown as examples in code
- * are not links to verify.
+ * Where a file has been read to: the quotes and list items it's in, each item
+ * by how far its text is indented, the code fence open in them, the brackets
+ * open in the paragraph, and whether the last line was part of one.
  */
-function parseLinks(text: string): { line: number; target: string }[] {
-  const hits: { line: number; target: string }[] = [];
-  const lines = text.split('\n');
-  let fence: { char: string; length: number } | null = null;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i] ?? '';
-    if (fence !== null) {
-      if (closesFence(line, fence)) fence = null;
+type Place = { blocks: number[]; fence: string | null; brackets: string[]; prose: boolean };
+
+/**
+ * How many of `blocks` a line is in, and what it holds past them: a quote
+ * takes a line with its marker, and a list item one indented as far as its
+ * text, or blank.
+ */
+function continuing(line: string, blocks: readonly number[]): { depth: number; rest: string } {
+  let rest = line;
+  for (const [depth, width] of blocks.entries()) {
+    const lead = width === QUOTE ? QUOTE_RE.exec(rest)?.[0] : rest.slice(0, width);
+    if (lead === undefined || (width !== QUOTE && lead.trim() !== '')) return { depth, rest };
+    rest = rest.slice(lead.length);
+  }
+  return { depth: blocks.length, rest };
+}
+
+/** The quotes and list items `line` opens, `room` of them at most, and what it holds past them. */
+function opening(line: string, room: number): { opened: number[]; rest: string } {
+  const opened: number[] = [];
+  let rest = line;
+  while (opened.length < room) {
+    const quote = QUOTE_RE.exec(rest)?.[0];
+    const mark = quote ?? ITEM_RE.exec(rest)?.[0];
+    if (mark === undefined) break;
+    opened.push(quote === undefined ? mark.length : QUOTE);
+    rest = rest.slice(mark.length);
+  }
+  return { opened, rest };
+}
+
+/**
+ * The text `line` holds, or `''` for a line of a code fence, taking `at` past
+ * it. A fence ends on its closing line, or with the quote or list item it's in.
+ */
+function textOf(line: string, at: Place): string {
+  const { depth, rest: held } = continuing(untabbed(line), at.blocks);
+  if (at.fence !== null && depth === at.blocks.length) {
+    if (closesFence(held, at.fence)) at.fence = null;
+    return '';
+  }
+  const { opened, rest } = opening(held, DEEPEST - depth);
+  at.fence = openingFence(rest);
+  const prose = at.fence === null && rest.trim() !== '';
+  // A paragraph's later lines may leave out the markers and the indentation of what it's in.
+  if (!prose || !at.prose || opened.length > 0) {
+    at.blocks = [...at.blocks.slice(0, depth), ...opened];
+    at.brackets = [];
+  }
+  at.prose = prose;
+  return prose ? rest : '';
+}
+
+/** One inline link: its 1-based line, what its parentheses hold, as written, and the target in that. */
+type Link = { line: number; link: string; target: string };
+
+/**
+ * The links that end on line `line`, whose text is `text`. `open` holds each
+ * bracket still open, from the lines above too, since a link's text may wrap.
+ * That text may hold brackets and images, but no other link, so a link leaves
+ * no bracket before it open.
+ */
+function linksIn(text: string, line: number, open: string[]): Link[] {
+  const links: Link[] = [];
+  BRACKET_RE.lastIndex = 0;
+  for (let part = BRACKET_RE.exec(text); part !== null; part = BRACKET_RE.exec(text)) {
+    const [bracket, link, target = ''] = part;
+    if (bracket === '[' || bracket === '![') open.push(bracket);
+    if (!bracket.startsWith(']')) continue;
+    const opener = open.pop();
+    if (opener === undefined || link === undefined) {
+      BRACKET_RE.lastIndex = part.index + 1;
       continue;
     }
-    fence = openingFence(line);
-    if (fence !== null) continue;
-    const scannable = maskCodeSpans(line);
-    let m: RegExpExecArray | null;
-    LINK_RE.lastIndex = 0;
-    while ((m = LINK_RE.exec(scannable)) !== null) {
-      hits.push({ line: i + 1, target: m[2] ?? '' });
-    }
+    links.push({ line, link, target: target.replace(/^<(.*)>$/, '$1') });
+    if (opener === '[') open.length = 0;
   }
-  return hits;
+  return links;
+}
+
+/**
+ * Collect every inline link, skipping fenced code blocks and inline code
+ * spans — links shown as examples in code are not links to verify.
+ */
+function parseLinks(text: string): Link[] {
+  const at: Place = { blocks: [], fence: null, brackets: [], prose: false };
+  return text.split(/\r?\n/).flatMap((line, i) => {
+    const scannable = maskCodeSpans(textOf(line, at));
+    return linksIn(scannable, i + 1, at.brackets);
+  });
 }
 
 async function checkFile(mdPath: string, repoRoot: string, allowlist: readonly RegExp[], within: Root): Promise<LinkMiss[]> {
@@ -307,18 +420,20 @@ async function checkFile(mdPath: string, repoRoot: string, allowlist: readonly R
     return [];
   }
   const misses: LinkMiss[] = [];
-  for (const { line, target } of parseLinks(text)) {
-    if (!target || isIgnorableTarget(target, allowlist)) continue;
-    const base = resolveTarget(target, mdPath, repoRoot);
-    if (base === null) continue;
-    const where = locatedSync(within, base);
-    if (where !== 'outside' && where !== 'missing') continue;
+  for (const found of parseLinks(text)) {
+    if (isIgnorable(found, allowlist)) continue;
+    const places = namedFiles(found.target).map((file) => {
+      const path = resolveFile(file, mdPath, repoRoot);
+      return { path, where: locatedSync(within, path) };
+    });
+    const last = places.at(-1);
+    if (last === undefined || places.some(({ where }) => typeof where === 'object')) continue;
     misses.push({
       file: relative(repoRoot, mdPath),
-      line,
-      link: target,
-      resolved: relative(repoRoot, base),
-      ...(where === 'outside' ? { outside: true as const } : {}),
+      line: found.line,
+      link: found.link,
+      resolved: relative(repoRoot, last.path),
+      ...(last.where === 'outside' ? { outside: true as const } : {}),
     });
   }
   return misses;
@@ -333,9 +448,10 @@ async function checkFile(mdPath: string, repoRoot: string, allowlist: readonly R
 export async function checkLinks(cwd: string, options: LinksOptions = {}): Promise<CheckOutcome> {
   const exclude = new Set([...DEFAULT_EXCLUDE_DIRS, ...(options.exclude ?? [])]);
   const allowlist = (options.allowlist ?? []).map((src) => new RegExp(src));
-  const files = await walkMarkdown(cwd, [], exclude);
+  // The walk collects files as its reads land, so they are put in order here.
+  const files = (await walkMarkdown(cwd, [], exclude)).toSorted();
   // Each file is read and checked independently — run them concurrently.
-  const within = boundary(cwd);
+  const within = workTree(cwd);
   const misses = (await Promise.all(files.map((f) => checkFile(f, cwd, allowlist, within)))).flat();
 
   if (misses.length === 0) {

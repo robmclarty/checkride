@@ -34,6 +34,7 @@ import { isRecord } from '../json.js';
 import type { PackageManager } from '../launch/index.js';
 import { installCommand, installedVersion, isPnPInstall } from '../launch/index.js';
 import type { AjvConstructor, AjvLibrary, JsoncLibrary, LibraryName, SchemaLibraries, YamlLibrary } from './library-types.js';
+import { listed } from './rules.js';
 
 /**
  * The major of each library the slot reads, which is the peer range
@@ -147,11 +148,6 @@ export function bundledSource(): LibrarySource {
     states: (names) => names.map((name) => ({ name, version: bundledVersion(name, bundled().versions), problem: null })),
     load: (specifier) => bundled().modules[specifier],
   };
-}
-
-/** `items` as a sentence lists them: `a`, `a and b`, `a, b and c`. */
-function listed(items: readonly string[]): string {
-  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1) ?? ''}`;
 }
 
 /** What the refusal says the slot needs: the libraries the repo lacks, then the ones it holds at a major the slot doesn't read. */

@@ -15,9 +15,10 @@
  * table's own `name` and `version`. uv owns the rest of the file's meaning.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 
+import { readText } from '../read.js';
 import { dirsUpTo } from './walk.js';
 
 /** The file uv locks a project's dependencies in. */
@@ -82,15 +83,6 @@ export function uvLockVersions(text: string, pypi: string): { listed: boolean; v
  * every entry for the package agrees on one.
  */
 export type UvLockDeclaration = { file: string; dir: string; version?: string };
-
-/** The text of the file at `path`, or `null` when it can't be read. */
-function readText(path: string): string | null {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Where the `uv.lock` nearest `cwd`, up to `repo`, declares the tool whose

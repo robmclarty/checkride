@@ -62,12 +62,23 @@ Once it exists, every normal run is **baseline-aware**:
   a key's several findings lowers its count the same way. A partial run
   (`--only`, `--skip`, `--changed`, or a `--bail` that stops early) never prunes —
   it can't tell an unobserved finding from a fixed one, so it leaves the baseline
-  untouched.
+  untouched. Nor does a check that fails: a syntax error hides every other
+  finding in its file from a linter, so what you fixed is pruned by the next
+  full run the check passes.
 - Never add to the baseline to make a check pass; fix the finding, or re-run
   `checkride baseline` deliberately to re-grandfather.
 
 A crash or empty output is never masked — a slot only goes green when there
-are findings and all of them are grandfathered.
+are findings and all of them are grandfathered. Nor is a run that didn't reach
+every finding, whose `reason` says why: a timeout, a tool a signal killed, or
+one that says itself that it stopped short, as cspell does of a file it
+couldn't read, and clippy of a crate with an error, since cargo checks none
+that depends on it. It prunes nothing either.
+
+A finding is known by its file, its rule and its message, never by its line,
+so moving code doesn't make old debt new. Where the message names a line, as
+ruff's ``Redefinition of unused `os` from line 8`` does, the key says
+`from line …`.
 
 ## When the tool's version moves
 
@@ -92,7 +103,9 @@ check with new keys is left for a human's review and `checkride baseline`.
 *everything* currently failing — including brand-new debt you might rather
 fix — so treat re-running it as a reviewed change: do it deliberately (say,
 after adopting a stricter rule set) and read the `checkride.baseline.json`
-diff in the PR like code. `checkride baseline --only <checks>` (or `--skip`)
+diff in the PR like code. A check it couldn't hear from keeps the entry it
+had, and stderr names it: one that never reached a verdict, one that skipped
+itself, or an opt-in check, which it runs only where `--only` names it. `checkride baseline --only <checks>` (or `--skip`)
 re-records just the checks it selects and leaves every other check's entry as
 it was, so adopting one check per commit touches only that check in the diff.
 
@@ -153,6 +166,12 @@ cargo check, mypy and basedpyright, are never grandfathered, since each can
 stop before it reports every error, and neither are tests, so those slots
 never appear in the baseline.
 
+A clippy run stops short at an error too. The rust pack leaves each lint a
+warning, which cargo goes past, so only a crate that doesn't compile, a build
+script that fails, or a lint set to `deny` or `forbid` stops it. To
+grandfather a denied lint, set it to `warn`, which still fails the check (see
+[the rust pack](./packs.md#the-rust-pack)).
+
 ## Adopting on an existing repo
 
 To adopt on an existing repo, `checkride init --baseline` grandfathers today's
@@ -161,8 +180,8 @@ writing them off as `false`; a failing slot with no extractor still falls back t
 disable. A slot that fails before it reaches a verdict, a declared tool nothing
 installed, a setup step not yet run, a crash or a timeout, is neither: `init`
 leaves it on, names what stopped it, and a `checkride baseline` once it runs
-grandfathers what it finds. A tsc run that stopped short is left on too, on a
-line of its own naming what stopped it: once that's fixed, `checkride
-baseline` grandfathers the rest.
+grandfathers what it finds. A run that stopped short, as tsc's and clippy's
+can, is left on too, on a line of its own naming what stopped it: once that's
+fixed, `checkride baseline` grandfathers the rest.
 [`examples/existing-repo-baseline`](../examples/existing-repo-baseline/) walks
 it end to end.

@@ -33,7 +33,7 @@ async function readJson<T>(path: string): Promise<T> {
 /** Run the built CLI, under `env` when given, returning its exit code, stdout and stderr instead of throwing on failure. */
 async function runCli(cwd: string, args: readonly string[], env?: NodeJS.ProcessEnv): Promise<{ code: number; stdout: string; stderr: string }> {
   try {
-    const { stdout, stderr } = await execFileP('node', [CLI, ...args], { cwd, ...BIG, ...(env !== undefined ? { env } : {}) });
+    const { stdout, stderr } = await execFileP(process.execPath, [CLI, ...args], { cwd, ...BIG, ...(env !== undefined ? { env } : {}) });
     return { code: 0, stdout, stderr };
   } catch (error) {
     const { code, stdout, stderr } = error as { code?: unknown; stdout?: string; stderr?: string };
@@ -104,7 +104,7 @@ describe('existing-project adoption', () => {
     // every check in checkride.config.json, and existing mode keeps a config it
     // finds, so take it away: the project stands in for a repo with tools and
     // no checkride config yet.
-    await execFileP('node', [CLI, 'init', '--shape', 'flat', '--name', 't'], { cwd: dir, ...BIG });
+    await execFileP(process.execPath, [CLI, 'init', '--shape', 'flat', '--name', 't'], { cwd: dir, ...BIG });
     await rm(join(dir, 'checkride.config.json'));
     const pkgPath = join(dir, 'package.json');
     const pkg = JSON.parse(await readFile(pkgPath, 'utf8')) as { devDependencies?: Record<string, string> };
@@ -117,12 +117,12 @@ describe('existing-project adoption', () => {
 
     // Existing-mode init runs the adopted checks once; the links slot fails and
     // is recorded as disabled.
-    await execFileP('node', [CLI, 'init'], { cwd: dir, ...BIG });
+    await execFileP(process.execPath, [CLI, 'init'], { cwd: dir, ...BIG });
     const cfg = JSON.parse(await readFile(join(dir, 'checkride.config.json'), 'utf8')) as Config;
     expect(cfg.checks['links']).toBe(false);
 
     // With the failing slot disabled, the pipeline is green.
-    await execFileP('node', [CLI], { cwd: dir, ...BIG });
+    await execFileP(process.execPath, [CLI], { cwd: dir, ...BIG });
   });
 });
 

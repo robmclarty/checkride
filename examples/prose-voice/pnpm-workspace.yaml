@@ -9,3 +9,14 @@
 # and leaves no runnable `vale` behind.
 allowBuilds:
   '@vvago/vale': true
+
+# vale unpacks that download with tar and asks for tar 7, whose high advisories
+# are fixed only in tar 8. The one call it makes works on both.
+overrides:
+  'tar@<8.0.2': '^8.0.2'
+
+# vale also downloads through GitHub's API, which allows 60 anonymous requests
+# an hour per IP, so an install on a shared CI runner can fail with a 403. The
+# patch fetches the same files from the release's download links.
+patchedDependencies:
+  '@vvago/vale@3.25.1': patches/@vvago__vale@3.25.1.patch

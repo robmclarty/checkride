@@ -7,6 +7,18 @@
  * this repo's git state; the e2e suite is excluded there too, so Stryker does
  * not run it). Incremental mode keeps re-runs cheap.
  */
+import { delimiter } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SANDBOXES = '.stryker-tmp';
+
+// mise refuses a `mise.toml` it wasn't told to trust, and each sandbox holds a
+// copy of this repo's. Where the `node` on PATH is a mise shim, every test that
+// spawns a package manager there would fail the first run, before any mutant.
+process.env.MISE_TRUSTED_CONFIG_PATHS = [fileURLToPath(new URL(SANDBOXES, import.meta.url)), process.env.MISE_TRUSTED_CONFIG_PATHS]
+  .filter(Boolean)
+  .join(delimiter);
+
 export default {
   packageManager: 'pnpm',
   testRunner: 'vitest',
@@ -41,12 +53,6 @@ export default {
   // that content are expected survivors, so they are excluded from the metric.
   mutator: { excludedMutations: ['StringLiteral'] },
   coverageAnalysis: 'perTest',
-  // No such file, on purpose. Stryker rewrites the tsconfig chain in its sandbox
-  // through TypeScript's JavaScript API, which TypeScript 7 no longer ships, so
-  // the rewrite crashes the run (`ts.parseConfigFileTextToJson is not a
-  // function`). The vitest runner never reads those tsconfigs, and Stryker skips
-  // the rewrite when it can't find the file.
-  tsconfigFile: 'tsconfig.stryker-skip.json',
   // Only the mutated sources. Stryker 10's default scan also reaches
   // site/index.html, fails to parse it, and warns on every run.
   disableTypeChecks: 'src/**/*.ts',
@@ -60,6 +66,6 @@ export default {
   // it up as the score climbs, deliberately, since a quality floor pins it at
   // 68 — never down to make a run pass.
   thresholds: { high: 85, low: 70, break: 68 },
-  tempDirName: '.stryker-tmp',
+  tempDirName: SANDBOXES,
   cleanTempDir: true,
 };

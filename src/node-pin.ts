@@ -35,11 +35,12 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
 import { runtime } from './channel.js';
+import { readText } from './read.js';
 
 /** The environment variable that overrides, or disables, alignment. */
 export const NODE_BIN_VAR = 'CHECKRIDE_NODE_BIN';
@@ -68,6 +69,7 @@ const LAYOUTS: readonly { root: readonly string[]; bin: readonly string[] }[] = 
   { root: ['.asdf', 'installs', 'nodejs'], bin: ['bin'] },
   { root: ['.volta', 'tools', 'image', 'node'], bin: ['bin'] },
   { root: ['n', 'versions', 'node'], bin: ['bin'] },
+  { root: ['n', 'n', 'versions', 'node'], bin: ['bin'] },
 ];
 
 /** A version-manager pin: the file that carries it, and the version it names. */
@@ -113,14 +115,6 @@ export type PinEnv = {
   variable: (name: string) => string | undefined;
 };
 
-function readReal(path: string): string | null {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return null;
-  }
-}
-
 function listReal(dir: string): string[] {
   try {
     return readdirSync(dir, { withFileTypes: true })
@@ -129,6 +123,11 @@ function listReal(dir: string): string[] {
   } catch {
     return [];
   }
+}
+
+/** The one line of a pin file that names a version, as nvm reads it: past `#` comments, blank lines and `key=value` lines. */
+function pinLine(text: string): string {
+  return text.split('\n').map((line) => line.replace(/#.*/, '').trim()).find((line) => line !== '' && !line.includes('=')) ?? '';
 }
 
 /** `v22.22.3` / `22.22.3 ` → `22.22.3`; anything not starting with a digit → `null`. */
@@ -161,7 +160,7 @@ function realRunning(): () => string | null {
 
 export const realPinEnv: PinEnv = {
   exists: existsSync,
-  read: readReal,
+  read: readText,
   list: listReal,
   home: homedir,
   running: realRunning(),
@@ -181,7 +180,7 @@ export function readNodePin(cwd: string, env: PinEnv = realPinEnv): NodePin | nu
   for (const file of PIN_FILES) {
     const raw = env.read(join(cwd, file));
     if (raw === null) continue;
-    const version = normalize(raw);
+    const version = normalize(pinLine(raw));
     if (version !== null) return { file, version };
   }
   return null;

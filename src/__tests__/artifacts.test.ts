@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -293,6 +293,14 @@ describe('formatting', () => {
     expect(excerpt.omittedLines).toBe(2);
   });
 
+  test('one line past the byte budget keeps its end, marked, and never splits a character', () => {
+    const line = `${'é'.repeat(5000)}the end`;
+    const excerpt = tail(`first\n${line}`, 10, 100);
+    expect(Buffer.byteLength(excerpt.text, 'utf8')).toBeLessThanOrEqual(100);
+    expect(excerpt.text).toMatch(/^…é+the end$/);
+    expect(excerpt.omittedLines).toBe(1);
+  });
+
   test('tail of nothing is nothing', () => {
     expect(tail('   \n\n', 10, 100).text).toBe('');
   });
@@ -433,6 +441,40 @@ describe('pruneDroppedTargets (R9, D57)', () => {
     await pruneDroppedTargets(out, repo, []);
     for (const file of ['escape.stdout.txt', 'escape.json', 'other/lint.json']) expect(existsSync(join(out, file)), file).toBe(true);
     expect(existsSync(join(out, 'old'))).toBe(false);
+  });
+
+  test("takes a file in a folder with it, a check's own or its outputFile, and the folders that leaves empty", async () => {
+    const { repo, out } = await outWith(listed('old'), []);
+    await writeSummary(out, listed('old'), [lintCheck('old', { slot: 'db/lint', output_file: 'old/reports/deep/lint.json' })]);
+    await mkdir(join(out, 'old', 'db'), { recursive: true });
+    await mkdir(join(out, 'old', 'reports', 'deep'), { recursive: true });
+    for (const file of ['db/lint.stderr.txt', 'reports/deep/lint.json', 'reports/mine.md']) await writeFile(join(out, 'old', file), '{}');
+    await pruneDroppedTargets(out, repo, []);
+    expect(existsSync(join(out, 'old', 'db'))).toBe(false);
+    expect(await readdir(join(out, 'old', 'reports'))).toEqual(['mine.md']);
+    await rm(join(out, 'old', 'reports', 'mine.md'));
+    await mkdir(join(out, 'old', 'reports', 'deep'));
+    await writeFile(join(out, 'old', 'reports', 'deep', 'lint.json'), '{}');
+    await pruneDroppedTargets(out, repo, []);
+    expect(existsSync(join(out, 'old'))).toBe(false);
+  });
+
+  test('deletes nothing behind a folder that is a link, out of the directory or within it', async () => {
+    const { repo, out } = await outWith(listed('old'), []);
+    const checks = [lintCheck('old', { slot: 'a/lint', output_file: 'old/b/deep/lint.json' }), lintCheck('old', { slot: 'c/lint' })];
+    await writeSummary(out, listed('old'), checks);
+    await mkdir(join(repo, 'src', 'deep'), { recursive: true });
+    await mkdir(join(out, 'old', 'kept'), { recursive: true });
+    const beyond = [join(repo, 'src', 'lint.json'), join(repo, 'src', 'deep', 'lint.json'), join(out, 'old', 'kept', 'lint.json')];
+    for (const file of beyond) await writeFile(file, 'mine\n');
+    await symlink(join(repo, 'src'), join(out, 'old', 'a'));
+    await symlink(join(repo, 'src'), join(out, 'old', 'b'));
+    await symlink('kept', join(out, 'old', 'c'));
+    await pruneDroppedTargets(out, repo, []);
+    for (const file of beyond) expect(existsSync(file), file).toBe(true);
+    await rm(join(repo, 'src', 'deep', 'lint.json'));
+    await pruneDroppedTargets(out, repo, []);
+    expect(existsSync(join(repo, 'src', 'deep')), 'an empty folder behind a link').toBe(true);
   });
 
   test('deletes nothing when no summary checkride wrote is there to list targets', async () => {

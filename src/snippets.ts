@@ -32,8 +32,9 @@
  * Execution, consuming the primitives above:
  *
  *   - {@link deriveSrcPaths} resolves **src mode**'s `paths` mapping: the repo's
- *     own tsconfig `paths` when present, else the `src/index.ts` convention,
- *     else null (the caller fails, recommending `snippets-dist`);
+ *     own tsconfig `paths` where one maps the package's name, else the
+ *     `src/index.ts` convention beside them, else null (the caller fails,
+ *     recommending `snippets-dist`);
  *   - {@link checkSnippets} discovers the doc set, plans it, derives the mode's
  *     `paths`, emits the scratch files + generated tsconfig under
  *     `.check/doc-snippets/`, and typechecks them via a spawned
@@ -43,13 +44,16 @@
  */
 
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { join, sep } from 'node:path';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { join, resolve, sep } from 'node:path';
 
 import { prepareScratch, scratchDir } from './artifacts/index.js';
+import { isRecord, isStringArray, parseRecord } from './json.js';
 import type { CheckOutcome } from './links.js';
+import { builtInError } from './links.js';
 import type { PackageManager } from './launch/index.js';
-import { translateExec } from './launch/index.js';
+import { toolSpawn } from './launch/index.js';
+import { readTextAsync } from './read.js';
 
 /**
  * The opt-in marker: an HTML comment `<!-- snippet: check -->` that must sit on
@@ -107,7 +111,7 @@ export type SnippetMode = 'src' | 'dist';
 export type SnippetTsconfig = {
   extends: string;
   compilerOptions: {
-    paths: Record<string, string[]>;
+    paths?: Record<string, string[]>;
     noEmit: true;
     verbatimModuleSyntax: false;
     isolatedModules: false;
@@ -168,9 +172,8 @@ export function extractSnippets(text: string): Snippet[] {
 /**
  * The scratch-file slug for a doc's repo-relative path: every non-alphanumeric
  * run collapses to a single `_`, with leading/trailing `_` trimmed
- * (`README.md` → `README_md`, `docs/guide.md` → `docs_guide_md`).
- * Distinct docs in the discovered namespace (`README.md` plus the
- * flat `docs/*.md`) map to distinct slugs, so their emitted files never collide.
+ * (`README.md` → `README_md`, `docs/guide.md` → `docs_guide_md`). Two docs
+ * can share one, as `docs/a-b.md` and `docs/a_b.md` do.
  */
 export function slugForDoc(relPath: string): string {
   return relPath.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
@@ -189,11 +192,13 @@ export function snippetFileName(relPath: string, blockIndex: number): string {
  * Fold a set of docs into the emission plan: every checked block becomes a
  * {@link SnippetPlanEntry} (named, mapped back to `<doc>:<line>`), untagged
  * blocks bump `skipped`. The block index for naming counts all fences in a doc,
- * so a checked block keeps its position even after skipped ones. Pure — the
- * caller reads the docs and writes the files.
+ * so a checked block keeps its position even after skipped ones. A name that a
+ * doc with the same slug took already gets a `_` in front, which no slug starts
+ * with. Pure — the caller reads the docs and writes the files.
  */
 export function planSnippets(docs: readonly DocInput[]): SnippetsPlan {
   const entries: SnippetPlanEntry[] = [];
+  const taken = new Set<string>();
   let checked = 0;
   let skipped = 0;
   for (const doc of docs) {
@@ -202,8 +207,11 @@ export function planSnippets(docs: readonly DocInput[]): SnippetsPlan {
         skipped += 1;
         return;
       }
+      let name = snippetFileName(doc.relPath, index + 1);
+      while (taken.has(name)) name = `_${name}`;
+      taken.add(name);
       entries.push({
-        name: snippetFileName(doc.relPath, index + 1),
+        name,
         file: doc.relPath,
         line: block.startLine,
         code: block.code,
@@ -232,7 +240,8 @@ export function vacuousOptInError(plan: SnippetsPlan): string | null {
  * `isolatedModules`, `noPropertyAccessFromIndexSignature`) while keeping the
  * type-correctness flags that catch real API drift. `include` clears the parent's
  * `.check` exclusion so the emitted `./*.ts` are seen; `paths` is the caller's
- * mode-specific module resolution (src vs dist).
+ * mode-specific module resolution (src vs dist), and without it the repo's own
+ * `paths` apply.
  *
  * A `tsc --build` project (composite, `rootDir`/`outDir` pinned to `src`/`dist`
  * for project-reference emit) fails TS6059 on any *source* file outside its
@@ -247,14 +256,14 @@ export function vacuousOptInError(plan: SnippetsPlan): string | null {
  */
 export function generateSnippetTsconfig(opts: {
   extendsPath: string;
-  paths: Record<string, string[]>;
+  paths?: Record<string, string[]>;
   /** The way from the generated tsconfig's directory up to `cwd`: `../..` from `.check/doc-snippets/`. */
   up: string;
 }): SnippetTsconfig {
   return {
     extends: opts.extendsPath,
     compilerOptions: {
-      paths: opts.paths,
+      ...(opts.paths === undefined ? {} : { paths: opts.paths }),
       noEmit: true,
       verbatimModuleSyntax: false,
       isolatedModules: false,
@@ -292,114 +301,81 @@ function upFrom(scratch: string): string {
   return Array.from({ length: depth }, () => '..').join('/');
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /**
  * Read the doc set: `README.md` plus non-recursive `docs/*.md`, skipping
  * any that don't exist — a repo with no `docs/` directory (or no `README.md`)
  * still runs on what it has; an empty result is caught by
  * {@link vacuousOptInError}.
  */
-async function discoverDocs(cwd: string): Promise<DocInput[]> {
+export async function discoverDocs(cwd: string): Promise<DocInput[]> {
   let docsEntries: string[] = [];
   try {
     docsEntries = await readdir(join(cwd, 'docs'));
   } catch {
     // No docs/ directory — README.md alone still gets checked.
   }
-  const found = await Promise.all(
-    selectDocFiles(docsEntries).map(async (relPath): Promise<DocInput | null> => {
-      try {
-        return { relPath, text: await readFile(join(cwd, relPath), 'utf8') };
-      } catch {
-        return null;
-      }
-    }),
-  );
-  return found.filter((d): d is DocInput => d !== null);
+  const found = await Promise.all(selectDocFiles(docsEntries).map(async (relPath) => ({ relPath, text: await readTextAsync(join(cwd, relPath)) })));
+  return found.filter((d): d is DocInput => d.text !== null);
 }
 
 /** The package name from `package.json`, or null on any read/parse failure or a missing `name`. */
 async function readManifestName(cwd: string): Promise<string | null> {
-  try {
-    const parsed: unknown = JSON.parse(await readFile(join(cwd, 'package.json'), 'utf8'));
-    const name = isRecord(parsed) ? parsed['name'] : undefined;
-    return typeof name === 'string' && name ? name : null;
-  } catch {
-    return null;
-  }
+  const name = parseRecord(await readTextAsync(join(cwd, 'package.json')))?.['name'];
+  return typeof name === 'string' && name ? name : null;
+}
+
+/** `text` as strict JSON: a tsconfig may hold comments, and a comma after the last entry of a list or an object. */
+function strictJson(text: string): string {
+  const bare = text.replaceAll(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '$1');
+  return bare.replaceAll(/("(?:[^"\\]|\\.)*")|,(?=\s*[}\]])/g, '$1');
 }
 
 /**
- * The repo's own `tsconfig.json`'s **own** `compilerOptions.paths` (not resolved
+ * The `compilerOptions.paths` of the repo's **own** `tsconfig.json` (not one
  * through its `extends` chain — self-referencing paths are expected directly on
- * the root file), or null when absent, unreadable, or empty.
+ * the root file), each target as an absolute path, which means the same in the
+ * generated tsconfig, whatever `baseUrl` it inherits.
  */
-async function readOwnTsconfigPaths(cwd: string): Promise<Record<string, string[]> | null> {
-  try {
-    const parsed: unknown = JSON.parse(await readFile(join(cwd, 'tsconfig.json'), 'utf8'));
-    const compilerOptions = isRecord(parsed) ? parsed['compilerOptions'] : undefined;
-    const paths = isRecord(compilerOptions) ? compilerOptions['paths'] : undefined;
-    if (!isRecord(paths)) return null;
-    const out: Record<string, string[]> = {};
-    for (const [key, value] of Object.entries(paths)) {
-      if (Array.isArray(value) && value.every((v) => typeof v === 'string')) out[key] = value;
-    }
-    return Object.keys(out).length > 0 ? out : null;
-  } catch {
-    return null;
-  }
+async function readOwnPaths(cwd: string): Promise<Record<string, string[]>> {
+  const tsconfig = parseRecord(strictJson((await readTextAsync(join(cwd, 'tsconfig.json'))) ?? ''));
+  const options = tsconfig?.['compilerOptions'];
+  if (!isRecord(options) || !isRecord(options['paths'])) return {};
+  const base = resolve(cwd, typeof options['baseUrl'] === 'string' ? options['baseUrl'] : '.');
+  return Object.fromEntries(
+    Object.entries(options['paths']).flatMap(([key, targets]) => (isStringArray(targets) ? [[key, targets.map((target) => resolve(base, target))]] : [])),
+  );
 }
 
-/** Rewrite a tsconfig-root-relative target (`./src/x.ts` or `src/x.ts`) to resolve from the generated tsconfig's directory, `up` below `cwd`. */
-function remapRootRelative(target: string, up: string): string {
-  const stripped = target.startsWith('./') ? target.slice(2) : target;
-  return `${up}/${stripped}`;
+/** Whether the `paths` key `key` maps the package `name`: by that name, or by a pattern that says part of it, which a bare `*` doesn't. */
+function mapsName(key: string, name: string): boolean {
+  const [head = '', tail] = key.split('*');
+  if (tail === undefined) return key === name;
+  return key !== '*' && name.length >= head.length + tail.length && name.startsWith(head) && name.endsWith(tail);
 }
+
+/** The `paths` a mode gives the generated tsconfig, or none, for the ones it inherits. */
+type SnippetPaths = Pick<SnippetTsconfig['compilerOptions'], 'paths'>;
 
 /**
  * Derive the `paths` mapping **src mode** needs so `import { x } from
- * '<pkg-name>'` resolves against source: the repo's own tsconfig `paths`
- * when present (remapped two directories deeper, to where the generated
- * tsconfig lives), else the `src/index.ts` convention (`<pkg-name>` maps to its
- * root `src/index.ts`) when the manifest names the package and that file
- * exists, else null — the caller turns a null into a failing outcome that
- * recommends `snippets-dist` (whose dist-mode compilation needs no mapping at
- * all: package self-reference through `exports` resolves the built types).
+ * '<pkg-name>'` resolves against source: none when the repo's own tsconfig maps
+ * that name, since the generated one inherits its `paths`, else the
+ * `src/index.ts` convention (`<pkg-name>` maps to `srcIndex`, that file's
+ * absolute path) beside `ownPaths`, the aliases that source may use, when the
+ * manifest names the package and that file exists. Where they don't, a repo
+ * with `paths` of its own still inherits them, and one with none gets null —
+ * the caller turns a null into a failing outcome that recommends
+ * `snippets-dist` (whose dist-mode compilation needs no mapping at all: package
+ * self-reference through `exports` resolves the built types).
  */
-export function deriveSrcPaths(opts: {
-  manifestName: string | null;
-  tsconfigPaths: Record<string, readonly string[]> | null;
-  hasSrcIndex: boolean;
-  /** The way from the generated tsconfig's directory up to `cwd`. */
-  up: string;
-}): Record<string, string[]> | null {
-  const { up } = opts;
-  if (opts.tsconfigPaths && Object.keys(opts.tsconfigPaths).length > 0) {
-    const remapped: Record<string, string[]> = {};
-    for (const [key, targets] of Object.entries(opts.tsconfigPaths)) {
-      remapped[key] = targets.map((target) => remapRootRelative(target, up));
-    }
-    return remapped;
-  }
-  if (opts.manifestName !== null && opts.hasSrcIndex) {
-    return { [opts.manifestName]: [`${up}/src/index.ts`] };
-  }
-  return null;
+export function deriveSrcPaths(opts: { manifestName: string | null; ownPaths: Record<string, string[]>; srcIndex: string | null }): SnippetPaths | null {
+  const { manifestName, ownPaths, srcIndex } = opts;
+  const keys = Object.keys(ownPaths);
+  if (manifestName === null || srcIndex === null || keys.some((key) => mapsName(key, manifestName))) return keys.length > 0 ? {} : null;
+  return { paths: { ...ownPaths, [manifestName]: [srcIndex] } };
 }
 
-function failOutcome(message: string): CheckOutcome {
-  return {
-    ok: false,
-    exit_code: 1,
-    stdout: `${JSON.stringify({ ok: false, error: message }, null, 2)}\n`,
-    stderr: `check-snippets: ${message}\n`,
-  };
-}
-
-/** Compile the generated tsconfig via `<pm> exec tsc --noEmit -p <path>`, translated per PM. */
+/** Compile the generated tsconfig with the package's own `tsc`, run as its package manager runs a tool. */
 function runTsc(
   cwd: string,
   tsconfigRelPath: string,
@@ -407,7 +383,7 @@ function runTsc(
   spawn: SnippetSpawn,
   timeoutSec: number | undefined,
 ): Promise<CheckOutcome> {
-  const { command, args } = translateExec('pnpm', ['exec', 'tsc', '--noEmit', '-p', tsconfigRelPath], pm);
+  const { command, args } = toolSpawn('tsc', ['--noEmit', '-p', tsconfigRelPath], { cwd, repo: cwd, pm });
   return spawn(command, args, cwd, timeoutSec);
 }
 
@@ -437,25 +413,22 @@ export async function checkSnippets(opts: {
 
   const plan = planSnippets(await discoverDocs(cwd));
   const vacuous = vacuousOptInError(plan);
-  if (vacuous) return failOutcome(vacuous);
+  if (vacuous) return builtInError('snippets', vacuous);
 
-  let paths: Record<string, string[]> = {};
+  // Dist mode maps nothing, and clears the repo's own `paths`.
+  let mapping: SnippetPaths | null = { paths: {} };
   if (mode === 'src') {
-    const [manifestName, tsconfigPaths] = await Promise.all([readManifestName(cwd), readOwnTsconfigPaths(cwd)]);
-    const derived = deriveSrcPaths({
-      manifestName,
-      tsconfigPaths,
-      hasSrcIndex: existsSync(join(cwd, 'src', 'index.ts')),
-      up,
-    });
-    if (derived === null) {
-      return failOutcome(
-        "cannot map snippet imports to source: tsconfig.json has no self-referencing 'paths' and there is no " +
-          "src/index.ts — add a 'paths' entry for the package name, or opt into the 'snippets-dist' adapter " +
-          'instead (dist mode needs no mapping)',
-      );
-    }
-    paths = derived;
+    const [manifestName, ownPaths] = await Promise.all([readManifestName(cwd), readOwnPaths(cwd)]);
+    const srcIndex = resolve(cwd, 'src', 'index.ts');
+    mapping = deriveSrcPaths({ manifestName, ownPaths, srcIndex: existsSync(srcIndex) ? srcIndex : null });
+  }
+  if (mapping === null) {
+    return builtInError(
+      'snippets',
+      "cannot map snippet imports to source: tsconfig.json has no self-referencing 'paths' and there is no " +
+        "src/index.ts — add a 'paths' entry for the package name, or opt into the 'snippets-dist' adapter " +
+        'instead (dist mode needs no mapping)',
+    );
   }
 
   // Scratch stays under the repo whatever `--out` says, so a read-only
@@ -470,10 +443,11 @@ export async function checkSnippets(opts: {
   await mkdir(outDir, { recursive: true });
   await Promise.all(plan.entries.map((e) => writeFile(join(outDir, e.name), `${e.code}\n`, 'utf8')));
 
-  const tsconfig = generateSnippetTsconfig({ extendsPath: `${up}/tsconfig.json`, paths, up });
+  const tsconfig = generateSnippetTsconfig({ extendsPath: `${up}/tsconfig.json`, up, ...mapping });
   await writeFile(join(outDir, 'tsconfig.json'), `${JSON.stringify(tsconfig, null, 2)}\n`, 'utf8');
 
   const outcome = await runTsc(cwd, join(scratch, SNIPPETS_DIR, 'tsconfig.json'), pm, spawn, timeoutSec);
+  if (outcome.exit_code === -1) return outcome;
   const status = { checked: plan.checked, skipped: plan.skipped, mode };
 
   if (outcome.ok) {

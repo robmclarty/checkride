@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import type { CheckRunner, Out } from '../orchestrator/index.js';
 import { runChecks } from '../orchestrator/index.js';
-import { qaExtract, renderQa } from '../qa/index.js';
+import { QA_MAX_BYTES, qaExtract, renderQa } from '../qa/index.js';
 import type { SpawnOutcome, TriageEnv } from '../triage/index.js';
 import { renderTriage, triage } from '../triage/index.js';
 
@@ -124,6 +124,19 @@ describe('the readers in a multi-target run', () => {
     expect(text).toContain('| `.check/web/dead.json` |');
     expect(text).toContain('## web:dead');
     expect(text).toContain('## api:dead');
+  });
+
+  test('qa says once what is true of several targets, naming each', async () => {
+    const names = Array.from({ length: 16 }, (_, i) => `app${i}`);
+    const satOut = { adapter: null, skipped: true, exit_code: null, reason: 'no tool detected for slot' };
+    await lay({ 'summary.json': JSON.stringify(summaryOf([...names.map((name) => targetCheck(name, 'dead', satOut)), targetCheck('web', 'dead', { ...satOut, reason: 'no changes under apps/web' })])) });
+    const text = renderQa(await qaExtract(dir, () => Date.parse(RUN_END_ISO) + 60_000));
+    const notes = text.split('\n').filter((line) => line.includes(':dead** — '));
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toContain('**app0:dead**, **app1:dead**, ');
+    expect(notes[0]).toContain('— each sat out the run the summary is of (no tool detected for slot)');
+    expect(notes[1]).toContain('**web:dead** — `web:dead` sat out the run the summary is of (no changes under apps/web)');
+    expect(Buffer.byteLength(text, 'utf8')).toBeLessThan(QA_MAX_BYTES);
   });
 
   test("a go target's dead check points at its raw output, since qa reads only fallow's report, and names deadcode when it sat out", async () => {

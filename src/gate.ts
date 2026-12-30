@@ -38,23 +38,24 @@
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { readFileSync, rmSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { ADAPTERS, SLOTS } from './adapters.js';
-import { formatDuration, OUT_ENV, readSummary, type SummaryRead } from './artifacts/index.js';
+import { formatDuration, OUT_ENV, readSummary, type SummaryRead, writtenFrom } from './artifacts/index.js';
 import { runtime } from './channel.js';
 import type { CheckrideConfig, GateProfile } from './config.js';
 import { CONFIG_ENV, DEFAULTS_ENV, loadConfig, resolveChecks } from './config.js';
 import { DIGEST_FILE, withinBudget } from './digest/index.js';
+import { errorMessage } from './errors.js';
 import { BASE_ENV } from './git.js';
 import { PINS_ENV } from './launch/index.js';
-import { trackGroup } from './proc.js';
+import { trackGroup, whenDone } from './proc.js';
 import type { NodeAlignment, PinEnv } from './node-pin.js';
 import { alignNode, NODE_BIN_VAR, realPinEnv, withNodeBin } from './node-pin.js';
 import type { Out, SummaryCheck } from './orchestrator/index.js';
-import { ANNOTATE_ENV, SUMMARY_ENV } from './orchestrator/index.js';
+import { ANNOTATE_ENV, PROGRESS_ENV, SUMMARY_ENV } from './orchestrator/index.js';
 import {
   detectPackageManager,
   type EntryCommand,
@@ -146,9 +147,6 @@ const GATE_SCRIPT_SENTINEL = 'checkride-gate.sh';
 export const HARNESS_NAMES = ['claude', 'cursor'] as const;
 export type HarnessName = (typeof HARNESS_NAMES)[number];
 
-/** Script name every checkride repo exposes; `checkride init` writes it. */
-const CHECK_SCRIPT = 'check';
-
 /** When the edit marker was last touched, in milliseconds, or `null` when there is none. */
 function markerTime(marker: string): number | null {
   try {
@@ -156,6 +154,20 @@ function markerTime(marker: string): number | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The edit marker in each of `dirs`, by path, with when it was last touched. A
+ * gate answers for two when its hooks are installed in a local target: the
+ * target's own, which those hooks touch, and the one at the root it runs from.
+ */
+function editMarkers(dirs: readonly string[]): ReadonlyMap<string, number | null> {
+  return new Map(dirs.map((dir) => join(dir, DIRTY_MARKER)).map((marker) => [marker, markerTime(marker)]));
+}
+
+/** Clear each marker that no edit has touched since `markers` were read. */
+function clearMarkers(markers: ReadonlyMap<string, number | null>): void {
+  for (const [marker, readAt] of markers) if (markerTime(marker) === readAt) rmSync(marker, { force: true });
 }
 
 /**
@@ -186,7 +198,11 @@ const spawnForward: GateSpawn = (command, args, opts) =>
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...opts.env, FORCE_COLOR: '0', NO_COLOR: '1' },
     });
-    const untrack = trackGroup(proc.pid);
+    const untrack = trackGroup(proc.pid, 'run');
+    const settle = (code: number | null): void => {
+      untrack();
+      resolve(code);
+    };
     proc.stdout.setEncoding('utf8');
     proc.stderr.setEncoding('utf8');
     proc.stdout.on('data', (chunk: string) => opts.stderr.write(chunk));
@@ -197,13 +213,10 @@ const spawnForward: GateSpawn = (command, args, opts) =>
     // that printed nothing at all was reported as a red with no explanation.
     proc.on('error', (err) => {
       opts.stderr.write(`${SPAWN_FAILED_MARKER} \`${command}\`: ${err.message}\n`);
-      untrack();
-      resolve(null);
+      settle(null);
     });
-    proc.on('close', (code) => {
-      untrack();
-      resolve(code);
-    });
+    // Not its `close`: a dev server the check script left running would hold the turn until the harness's own timeout.
+    whenDone(proc, settle);
   });
 
 /**
@@ -229,8 +242,16 @@ function recording(out: Out): Out & { text: () => string } {
 }
 
 export type GateOptions = {
+  /** Where the check runs. */
   cwd?: string;
-  /** Skip the run entirely when the edit marker is absent (`--if-dirty`). */
+  /**
+   * Where the hooks that called this are installed, which is where they leave
+   * their edit marker and where a `.cursor/hooks.json` would sit beside them. A
+   * local target's own directory, when `cwd` is the root the check runs from.
+   * Defaults to `cwd`.
+   */
+  hookCwd?: string;
+  /** Skip the run entirely when no edit marker is there (`--if-dirty`). */
   ifDirty?: boolean;
   /** Which harness's stop-hook protocol to answer in. Defaults to `claude`. */
   harness?: HarnessName;
@@ -259,6 +280,12 @@ export type GateOptions = {
    * the default suite's.
    */
   suite?: string;
+  /**
+   * Why the config above `cwd`, which decides where the check runs, can't be
+   * read. It blocks with that reason in the harness's protocol, as a config in
+   * `cwd` that the gate can't read does.
+   */
+  problem?: string;
 };
 
 export type GateResult = {
@@ -302,25 +329,6 @@ function deferredToCursor(cwd: string, env: Record<string, string | undefined>):
   } catch {
     return false;
   }
-}
-
-/**
- * The gate's `check`-script invocation for `pm` (the alias `agent-setup`
- * ensures exists). The hook IS a gate, so it runs `--strict` (zero checks
- * running is exit 2, not a pass — docs/contract.md) and `--digest` (the
- * token-bounded failure excerpt is a far better landing spot for an agent than
- * raw summary.json). npm alone needs `--` to reach the script with flags;
- * pnpm/yarn/bun forward them directly.
- */
-export function checkArgs(pm: PackageManager, profile: GateProfile | null = null): string[] {
-  return [
-    'run',
-    CHECK_SCRIPT,
-    ...(pm === 'npm' ? ['--'] : []),
-    '--strict',
-    '--digest',
-    ...profileArgs(profile),
-  ];
 }
 
 /**
@@ -383,6 +391,9 @@ function configRefusal(suite: Suite): string {
   return `${suite.configFile} can't be read`;
 }
 
+/** The cause a gate reports when the config above its directory, which says where it runs, can't be read. */
+const ABOVE_REFUSAL = "the config above this directory can't be read";
+
 /** The cause a gate reports when `--suite` names no suite it can gate. */
 const SUITE_REFUSAL = "the suite --suite names can't be gated";
 
@@ -421,7 +432,7 @@ function readProfile(cwd: string, given: GateProfile | null | undefined, suite: 
     const problem = profileProblem(cwd, profile, config, suite);
     return { profile, block: problem === null ? null : { refusal: PROFILE_REFUSAL, problem, fix: `Fix \`gate\` in ${suite.configFile}.` } };
   } catch (error) {
-    const problem = error instanceof Error ? error.message : String(error);
+    const problem = errorMessage(error);
     return { profile: null, block: { refusal: configRefusal(suite), problem: `${problem}.`, fix: `Fix ${suite.configFile}.` } };
   }
 }
@@ -436,12 +447,15 @@ type GatePlan = { suite: Suite; profile: GateProfile | null; block: ProfileBlock
  * exit 2 and bare stderr are a broken hook to Cursor and no verdict to
  * anyone.
  */
-function readPlan(cwd: string, options: Pick<GateOptions, 'suite' | 'profile'>): GatePlan {
+function readPlan(cwd: string, options: Pick<GateOptions, 'suite' | 'profile' | 'problem'>): GatePlan {
+  if (options.problem !== undefined) {
+    return { suite: DEFAULT_SUITE, profile: null, block: { refusal: ABOVE_REFUSAL, problem: `${options.problem}.`, fix: 'Fix that file.' } };
+  }
   let suite: Suite;
   try {
     suite = namedSuite(cwd, options.suite, { env: {} });
   } catch (error) {
-    const problem = error instanceof Error ? error.message : String(error);
+    const problem = errorMessage(error);
     const fix = 'Name a suite this repo holds, one with a checkride.<name>.config.json at its root.';
     return { suite: DEFAULT_SUITE, profile: null, block: { refusal: SUITE_REFUSAL, problem: `${problem}.`, fix } };
   }
@@ -542,19 +556,6 @@ function redDetail(ran: readonly SummaryCheck[], narrowing: string | null): stri
 }
 
 /**
- * Tolerance for a summary written moments before the gate's own clock reading —
- * mirrors `MTIME_TOLERANCE_MS` in `./triage/triage.ts`, where the same
- * comparison decides whether the summary belongs to this run.
- *
- * Without it this comparison is unsound on Linux: file mtimes come from the
- * kernel's coarse (timer-tick) clock while `Date.now()` does not, so a summary
- * written *after* `startedAt` routinely lands a few milliseconds behind it —
- * measured at ~47% of writes on overlayfs, and never once on APFS. That is why
- * the gate went red only on the Linux CI legs.
- */
-const MTIME_TOLERANCE_MS = 1000;
-
-/**
  * Is the summary on disk the one *this* run wrote?
  *
  * A gate that could not run wrote none, and a report that invents "0 checks
@@ -563,11 +564,11 @@ const MTIME_TOLERANCE_MS = 1000;
  * is dropped for the same reason — not hypothetical: a check script of the shape
  * `tsc --build && checkride` leaves the summary untouched when the build fails,
  * so trusting whatever is on disk would report the last run's failing slots as
- * this one's, confidently and wrongly. The tolerance is far smaller than any
- * real gate run, so it cannot launder a genuinely stale summary into a fresh one.
+ * this one's, confidently and wrongly. The mtime's tolerance ({@link writtenFrom})
+ * lets through only one written in the second before the gate started.
  */
 function isFresh(read: SummaryRead, startedAt: number): boolean {
-  return read.state === 'ok' && read.mtimeMs >= startedAt - MTIME_TOLERANCE_MS;
+  return read.state === 'ok' && read.mtimeMs >= writtenFrom(startedAt);
 }
 
 /**
@@ -585,7 +586,7 @@ async function freshDigest(dir: string, startedAt: number): Promise<string | nul
   const path = join(dir, DIGEST_FILE);
   try {
     const { mtimeMs } = await stat(path);
-    if (mtimeMs < startedAt - MTIME_TOLERANCE_MS) return null;
+    if (mtimeMs < writtenFrom(startedAt)) return null;
     const text = await readFile(path, 'utf8');
     return text.trim() === '' ? null : withinBudget(text);
   } catch {
@@ -622,19 +623,17 @@ function triageCommand(entry: EntryCommand, suite: Suite): string {
 }
 
 /**
- * The argv the gate runs: the repo's entry command (R6.6) as a hard gate,
- * `--strict` and `--digest`, then the profile's flags. A package-manager repo
- * runs its `check` script as {@link checkArgs} spells it. A named suite's
- * gate adds `--suite <name>`, the one way the suite reaches the check, since
- * the gate strips `CHECKRIDE_SUITE` from its environment. Where the entry is
- * the `checkride` on `PATH`, the standalone binary runs itself
- * ({@link entrySpawn}).
+ * The argv the gate runs: the repo's entry command (R6.6), as a hard gate. The
+ * hook IS a gate, so it runs `--strict` (zero checks running is exit 2, not a
+ * pass — docs/contract.md) and `--digest` (the token-bounded failure excerpt is
+ * a far better landing spot for an agent than raw summary.json), then the
+ * profile's flags. A named suite's gate adds `--suite <name>`, the one way the
+ * suite reaches the check, since the gate strips `CHECKRIDE_SUITE` from its
+ * environment: last, so it holds however the repo's script spells its own
+ * flags.
  */
 function gateArgv(entry: EntryCommand, profile: GateProfile | null, suite: Suite): [string, ...string[]] {
-  // Last, so it reaches the check however the repo's script spells its own flags.
-  const named = suiteFlags(suite);
-  if (entry.kind === 'script') return [entry.pm, ...checkArgs(entry.pm, profile), ...named];
-  return entrySpawn(entry, ['--strict', '--digest', ...profileArgs(profile), ...named]);
+  return entrySpawn(entry, ['--strict', '--digest', ...profileArgs(profile), ...suiteFlags(suite)]);
 }
 
 /**
@@ -820,9 +819,11 @@ function announceAlignment(
  * `CHECKRIDE_ANNOTATE` is stripped too: the gate hands a red run's output back
  * to an agent, where a block of `::error` lines made for a CI log is noise.
  * `CHECKRIDE_SUMMARY` is stripped for the same reason: a gate's run in a CI
- * job would append a stray table to the job's step summary.
+ * job would append a stray table to the job's step summary. `CHECKRIDE_PROGRESS`
+ * says how to draw on a terminal, which the check doesn't have here, and a
+ * value it doesn't know would turn a green repo red.
  */
-const CONSUMER_VARS: ReadonlySet<string> = new Set([CONFIG_ENV, BASE_ENV, OUT_ENV, DEFAULTS_ENV, PINS_ENV, SUITE_ENV, ANNOTATE_ENV, SUMMARY_ENV]);
+const CONSUMER_VARS: ReadonlySet<string> = new Set([CONFIG_ENV, BASE_ENV, OUT_ENV, DEFAULTS_ENV, PINS_ENV, SUITE_ENV, ANNOTATE_ENV, SUMMARY_ENV, PROGRESS_ENV]);
 
 /** `env` without {@link CONSUMER_VARS}: the environment the gate's check run inherits. */
 function withoutConsumerVars(env: Record<string, string | undefined>): Record<string, string | undefined> {
@@ -1053,27 +1054,21 @@ function reportRed(
  * has, resolved in one place so {@link runGate} reads as the decision it makes
  * rather than as a list of fallbacks.
  */
-type GateContext = {
-  cwd: string;
-  harness: HarnessName;
-  stdout: Out;
-  stderr: Out;
-  run: GateSpawn;
-  env: Record<string, string | undefined>;
-  pinEnv: PinEnv;
-  now: () => number;
-};
+type GateContext = Required<Pick<GateOptions, 'cwd' | 'hookCwd' | 'harness' | 'stdout' | 'stderr' | 'spawn' | 'env' | 'pinEnv' | 'now'>>;
 
 function gateContext(options: GateOptions): GateContext {
+  const cwd = options.cwd ?? process.cwd();
   return {
-    cwd: options.cwd ?? process.cwd(),
-    harness: options.harness ?? 'claude',
-    stdout: options.stdout ?? process.stdout,
-    stderr: options.stderr ?? process.stderr,
-    run: options.spawn ?? spawnForward,
-    env: options.env ?? process.env,
-    pinEnv: options.pinEnv ?? realPinEnv,
-    now: options.now ?? Date.now,
+    cwd,
+    hookCwd: cwd,
+    harness: 'claude',
+    stdout: process.stdout,
+    stderr: process.stderr,
+    spawn: spawnForward,
+    env: process.env,
+    pinEnv: realPinEnv,
+    now: Date.now,
+    ...options,
   };
 }
 
@@ -1087,27 +1082,27 @@ function gateContext(options: GateOptions): GateContext {
  * either harness renders for a human.
  */
 export async function runGate(options: GateOptions = {}): Promise<GateResult> {
-  const { cwd, harness, stdout, stderr, run, env, pinEnv, now } = gateContext(options);
-  const marker = join(cwd, DIRTY_MARKER);
+  const { cwd, hookCwd, harness, stdout, stderr, spawn: run, env, pinEnv, now } = gateContext(options);
 
   // Cursor running this repo's Claude hooks alongside its own. Stand down before
-  // touching the marker: the native Cursor gate owns both the verdict and the
+  // reading a marker: the native Cursor gate owns both the verdict and the
   // marker for this turn.
-  if (harness === 'claude' && deferredToCursor(cwd, env)) {
+  if (harness === 'claude' && deferredToCursor(hookCwd, env)) {
     return { exitCode: 0, ran: false, green: true, refusal: null };
   }
+
+  // Read before the run starts. An edit that lands while the pipeline runs
+  // touches a marker again, and that edit wasn't checked, so a green may clear
+  // only the markers it started from.
+  const markers = editMarkers([cwd, hookCwd]);
 
   // No edit marker → this turn touched no files → nothing to gate. Stop hooks
   // fire on every turn, including pure-conversation ones; without this the gate
   // taxes every reply with a full pipeline run.
-  if (options.ifDirty === true && !existsSync(marker)) {
+  if (options.ifDirty === true && [...markers.values()].every((touchedAt) => touchedAt === null)) {
     return { exitCode: 0, ran: false, green: true, refusal: null };
   }
 
-  // When the marker was last touched, read before the run starts. An edit
-  // that lands while the pipeline runs touches it again, and that edit wasn't
-  // checked, so a green may clear only the marker it started from.
-  const markedAt = markerTime(marker);
   const pm = options.pm ?? detectPackageManager({ cwd });
   // The gate runs the check the way the repo runs it (R6.6).
   const entry = resolveEntry(cwd, pm);
@@ -1129,8 +1124,8 @@ export async function runGate(options: GateOptions = {}): Promise<GateResult> {
   const fresh = isFresh(summary, startedAt);
 
   if (green) {
-    // The marker is the default suite's: a named suite's green says nothing about the check the hook owes.
-    if (suite.name === undefined && markerTime(marker) === markedAt) rmSync(marker, { force: true });
+    // A marker is the default suite's: a named suite's green says nothing about the check the hook owes.
+    if (suite.name === undefined) clearMarkers(markers);
     reportGreen(harness, stdout, headline('green', '✔', now() - startedAt, gateDetail(summary, fresh, true, profile)), env);
     return { exitCode: 0, ran: true, green: true, refusal: null };
   }

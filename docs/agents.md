@@ -46,9 +46,9 @@ edited since checkride wrote it.
 ```
 
 `--force` accepts the loss and refreshes. A stanza written before checkride
-started stamping them (v0.10.0 and earlier) is indistinguishable from an edited
-one, so the first run after upgrading refuses too; `--force` once stamps it, and
-detection is automatic from then on.
+started stamping them (v0.10.0 and earlier) is compared with the wordings those
+releases wrote: an untouched one refreshes, and is stamped from then on, and one
+that matches none of them counts as edited.
 
 ## Make it a hard gate
 
@@ -127,7 +127,7 @@ Under Claude Code, one generated file:
 In a repo without a `package.json`, that script runs `mise exec --
 checkride` through the `mise.toml` that pins checkride, which
 `init --lang go` or `--lang rust` writes, so mise has to be on the `PATH`
-your harness gives its hooks; nothing else lands. `protect` is a pair of
+your harness gives its hooks; nothing else lands. `protect` is three
 `permissions.deny` rules and `dirty` is an inline command, so neither needs a
 script. That is not only tidier — Claude Code
 evaluates a deny rule regardless of what a `PreToolUse` hook returns, so
@@ -355,8 +355,9 @@ A gate that *could not run at all* answers one question before deciding what to
 do: **can this turn fix it?**
 
 If it can — the repo's `package.json` has no `check` script — the gate blocks in
-both harnesses, exactly as a red does. The agent has the edit tools, so blocking
-is what gets it fixed.
+both harnesses, exactly as a red does, and on every turn until it is fixed: an
+agent could delete the script to get past a red gate, so that must not be a way
+out. The agent has the edit tools, so blocking is what gets it fixed.
 
 If it cannot — checkride was never installed, mise hasn't installed the copy
 `mise.toml` pins or hasn't trusted that file, the hook's Node does not satisfy
@@ -364,7 +365,7 @@ the repo's `engines` pin, corepack will not verify the package manager — the g
 **says so and lets the turn end**. Nothing here is silent: Claude Code gets a
 `systemMessage` naming the fix (`pnpm install`, or the `CHECKRIDE_NODE_BIN`
 lever) and stating that nothing was verified, and Cursor gets the same text on
-stderr. This is the one place checkride declines to gate, and it is not a
+stderr, and once in the chat. This is the one place checkride declines to gate, and it is not a
 softening of the vacuous-green rule — it is that rule reaching its limit.
 Blocking is how you make an agent fix what it broke; when the cause is a Node the
 harness never put on `PATH`, the agent has no lever to pull, and the block just
@@ -377,11 +378,11 @@ the fact that checkride is a devDependency, because that is the whole fix. In a
 repo whose `mise.toml` pins checkride, it names `mise install`, or `mise trust`
 for a `mise.toml` mise hasn't trusted yet.
 
-The generated scripts bound this in one more place. Claude Code's Stop payload
-carries `stop_hook_active` and Cursor's a `loop_count`; on the **second**
-consecutive could-not-run the script stands down rather than blocking again,
-whatever the cause. A red pipeline is never bounded that way — that loop is the
-gate working. (`protect` goes the other way and fails open too: a broken protect
+The generated scripts bound this in one more place: a checkride that is there
+and doesn't answer, whatever the cause. Claude Code's Stop payload carries
+`stop_hook_active` and Cursor's a `loop_count`; on the **second** consecutive
+time the script stands down rather than blocking again. A red pipeline is never
+bounded that way — that loop is the gate working. (`protect` goes the other way and fails open too: a broken protect
 hook must not become a repo where nothing can be written.)
 
 Cursor's defaults would undo that in two more places, so the gate entry

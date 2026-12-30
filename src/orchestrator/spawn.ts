@@ -18,15 +18,16 @@ import type { Adapter } from '../adapters.js';
 import { SCHEMA_SLOT } from '../adapters.js';
 import { CHECK_DIR } from '../artifacts/index.js';
 import type { Root } from '../contain.js';
-import { locatedSync, repoRoot } from '../contain.js';
+import { locatedSync, realPath, repoRoot } from '../contain.js';
 import type { ResolvedCheck } from '../config.js';
+import { errorMessage } from '../errors.js';
 import { DEFAULT_BASE } from '../git.js';
 import type { LaunchContext, Spawn } from '../launch/index.js';
-import { commandBin, launchCheck, launchOnToolchain, packToolchain } from '../launch/index.js';
+import { commandBin, launchCheck, launchOnToolchain, packToolchain, withoutEmptyEntries } from '../launch/index.js';
 import type { CheckOutcome, SpawnedOutcome } from '../links.js';
 import { checkLinks } from '../links.js';
 import { checkPack } from '../pack.js';
-import { KILL_GRACE_SECONDS, killGroupEscalating, killLiveGroups, timerDelay, trackGroup } from '../proc.js';
+import { killGroupEscalating, killLiveGroups, timerDelay, trackGroup, whenDone } from '../proc.js';
 import { probeSchemaLibraries, runSchemaCheck, schemaLibrarySource, staticLibrariesSkip } from '../schema/index.js';
 import { checkSecurity } from '../security.js';
 import { checkSmoke } from '../smoke.js';
@@ -89,15 +90,6 @@ export function defaultConcurrency(env: NodeJS.ProcessEnv = process.env, cores: 
 }
 
 /**
- * How long a check's output streams may stay open after the check itself has
- * exited. A tool can leave a process behind that holds them, a build daemon
- * in a session of its own, say, which no group signal reaches; without a
- * limit the check would wait on it and then be recorded as timed out, though
- * it exited cleanly long before.
- */
-const DRAIN_GRACE_MS = 2000;
-
-/**
  * The most output one check may write, both streams together, in UTF-16 code
  * units. A string holds about four times this, and a stream's bytes, kept as a
  * string too, are at most three to a unit, so a runaway tool is stopped and its
@@ -118,8 +110,8 @@ let interrupted = false;
 /**
  * Reap every in-flight check before the process dies: SIGTERM each live
  * process group (grandchildren included — see `killGroup`), escalate to
- * SIGKILL after `KILL_GRACE_SECONDS` for a group that won't die politely, and
- * resolve once every group has closed or been SIGKILLed. The CLI's
+ * SIGKILL after a grace for a group that won't die politely, and
+ * resolve once every group is empty or has been SIGKILLed. The CLI's
  * SIGINT/SIGTERM handlers await this and then re-raise — cleanup first, the
  * signal's default exit semantics after.
  */
@@ -150,7 +142,7 @@ export function resetInterrupt(): void {
  * {@link OUTPUT_CAP_CHARS} is stopped the same way, with a note saying so.
  * One that something else killed names the signal in its outcome.
  * The check is done when its process exits: its streams get a short grace to
- * close (`DRAIN_GRACE_MS`), so a process it left behind can't hold the run.
+ * close (`whenDone`), so a process it left behind can't hold the run.
  * Output is captured with an explicit UTF-8 decoder so a multibyte character
  * split across two read chunks survives intact rather than decoding to U+FFFD
  * ({@link readStream}), and output that isn't UTF-8 keeps its own bytes beside
@@ -179,7 +171,8 @@ export function spawnCheck(
       cwd,
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1', ...env },
+      // A Go tool names files from `PWD` when it reaches `cwd`, even through a symlink. The real path is what every other tool names them from.
+      env: withoutEmptyEntries({ ...process.env, PWD: realPath(cwd), FORCE_COLOR: '0', NO_COLOR: '1', ...env }),
     });
     const untrack = trackGroup(proc.pid);
     let stdout = '';
@@ -189,7 +182,6 @@ export function spawnCheck(
     let killedFor: string | null = null;
     let settled = false;
     let killTimer: ReturnType<typeof setTimeout> | null = null;
-    let drainTimer: ReturnType<typeof setTimeout> | null = null;
     const kill = (reason: string): void => {
       if (killedFor !== null) return;
       killedFor = reason;
@@ -203,7 +195,6 @@ export function spawnCheck(
       settled = true;
       if (timer) clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
-      if (drainTimer) clearTimeout(drainTimer);
       untrack();
       resolveOutcome(withBytes(outcome, bytes, stderr.length));
     };
@@ -237,20 +228,9 @@ export function spawnCheck(
       settle({ ok: false, exit_code: -1, stdout: '', stderr: `Failed to spawn: ${err.message}` });
     });
     // The check itself is done. Its timeout no longer applies, and what is left
-    // is reading the output it wrote. `close` normally follows at once; when
-    // something the check left behind holds the streams, the grace ends the
-    // wait. A group already being killed keeps its SIGKILL, since a child that
-    // ignored SIGTERM is still in it, and gets that grace on top.
-    proc.on('exit', (code, signal) => {
-      if (timer) clearTimeout(timer);
-      const wait = killedFor === null ? DRAIN_GRACE_MS : KILL_GRACE_SECONDS * 1000 + DRAIN_GRACE_MS;
-      drainTimer = setTimeout(() => {
-        proc.stdout.destroy();
-        proc.stderr.destroy();
-        finish(code, signal);
-      }, wait);
-    });
-    proc.on('close', (code, signal) => { finish(code, signal); });
+    // is reading the output it wrote.
+    proc.on('exit', () => { if (timer) clearTimeout(timer); });
+    whenDone(proc, finish);
   });
 }
 
@@ -491,7 +471,7 @@ function unlisted(error: unknown): string {
   // A file sitting at the path is named for what it is — "does not exist"
   // would send the reader hunting a typo that isn't there.
   if (code === 'ENOTDIR') return 'is a file, not a directory';
-  return `can't be read (${code ?? (error instanceof Error ? error.message : String(error))})`;
+  return `can't be read (${code ?? errorMessage(error)})`;
 }
 
 /**

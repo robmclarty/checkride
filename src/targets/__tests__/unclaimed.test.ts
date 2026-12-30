@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import type { GitRunner } from '../../git.js';
+import { configProblem } from '../resolve.js';
 import type { Claimant } from '../unclaimed.js';
 import { checkUnclaimed, findUnclaimed } from '../unclaimed.js';
 
@@ -159,6 +160,14 @@ describe('findUnclaimed', () => {
     await put('f/My_Tool.v2/package.json', 'g/42go/package.json', 'h/___/package.json', 'i/codegen/package.json');
     const names = (await findUnclaimed(repo, { targets: [{ ...web, root: 'apps/web' }], taken: ['codegen'] })).map((u) => u.suggest.name);
     expect(names).toEqual(['a-lint', 'b-web', 'c-gen', 'd-gen', 'e-gen', 'my-tool-v2', 'go', 'ts', 'i-codegen']);
+  });
+
+  test('nor one checkride reserves for a directory of its own, which the config would refuse', async () => {
+    await put('suites/go.mod', 'doc_snippets/go.mod');
+    const suggested = (await findUnclaimed(repo, { targets: [] })).map((u) => u.suggest);
+    const targets = Object.fromEntries(suggested.map(({ name, ...entry }) => [name, entry]));
+    expect(suggested).toHaveLength(2);
+    expect(configProblem({ targets }, { cwd: repo, layer: 'repo' })).toBeNull();
   });
 
   test('in a git repo, an ignored marker is never reported, and an untracked one is', async () => {

@@ -11,7 +11,7 @@ without org-wide bureaucracy"* — into an operating procedure. For the field-le
 mechanics of the two features it leans on, see
 [Sharing presets with `extends`](./configuration.md#sharing-presets-with-extends) and
 [Gating a custom check with `detect`](./configuration.md#gating-a-custom-check-with-detect)
-in the root README; this doc assumes them and focuses on the workflow.
+in Configuration; this doc assumes them and focuses on the workflow.
 
 ## The shape of it
 
@@ -87,8 +87,8 @@ that pack, so the Go block never touches a TypeScript repo and needs no gate:
 }
 ```
 
-Naming an opt-in slot in a block, as `format` is here, opts it in for every
-repo the block reaches. A tool pick in the preset's top-level `checks` lands
+Naming a tool for an opt-in slot in a block, as `format` has here, opts the
+slot in for every repo the block reaches. A tool pick in the preset's top-level `checks` lands
 safely too: where it can't apply at the top level, because the repo declares
 [targets](./targets.md) or the pack its root marks has no such adapter,
 checkride moves it into the `packs.<pack>.checks` block of the pack that has

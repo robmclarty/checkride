@@ -15,7 +15,7 @@
 
 export { formatBytes, formatDuration, tail } from './format.js';
 
-export { classifyFreshness, runWindowStart } from './freshness.js';
+export { classifyFreshness, runWindowStart, writtenFrom } from './freshness.js';
 export type { Freshness } from './freshness.js';
 
 export { asNumberOrNull, asRecord, asRecordArray, asStringOrNull, isRecord, parseJson } from './json.js';

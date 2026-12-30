@@ -12,8 +12,20 @@ import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
+import { workTree } from '../../contain.js';
 import type { GitRunner } from '../../git.js';
-import { argvBytes, expandFiles, filesOnDisk, globRegExp, goSourceFiles, isFileListPack, MAX_FILES_ARGV_BYTES, takesFiles, targetFiles } from '../files.js';
+import {
+  argvBytes,
+  expandFiles,
+  filesOnDisk,
+  globRegExp,
+  goSourceFiles,
+  isDefaultShellFile,
+  isFileListPack,
+  MAX_FILES_ARGV_BYTES,
+  takesFiles,
+  targetFiles,
+} from '../files.js';
 
 /** A git that fails the way an unsafe repo does. */
 const failing: GitRunner = () => Promise.resolve({ ok: false, error: 'failed', detail: 'detected dubious ownership' });
@@ -47,6 +59,10 @@ describe('globRegExp', () => {
     ['[a].sh', '[a].sh', true],
     ['{a.sh', '{a.sh', true],
     ['a+(b).sh', 'a+(b).sh', true],
+    ['vendor/', 'vendor', true],
+    ['./a.sh', 'a.sh', true],
+    ['./bin//', 'bin', true],
+    ['../a.sh', 'a.sh', false],
   ])('%s against %s is %s', (glob, path, matches) => {
     expect(globRegExp(glob).test(path)).toBe(matches);
   });
@@ -72,6 +88,10 @@ describe('the {files} argument', () => {
     ]);
     expect(expandFiles(['-d', '{files}', '--'], [])).toEqual(['-d', '--']);
     expect(expandFiles(['--files={files}'], ['a.sh'])).toEqual(['--files={files}']);
+  });
+
+  test('hands over a name that opens with a dash as a path, so no tool reads it as an option', () => {
+    expect(expandFiles(['shfmt', '-d', '{files}'], ['-w', '--version', 'bin/-x'])).toEqual(['shfmt', '-d', './-w', './--version', 'bin/-x']);
   });
 
   test('marks the args that take it, and the packs whose adapters do', () => {
@@ -138,6 +158,7 @@ describe('targetFiles', () => {
     expect(await targetFiles(repo, { name: 't', root: '.', exclude: ['third_party', 'gen/*.sh', 'bin/run.sh'] })).toEqual([
       'a.sh', 'bin/run',
     ]);
+    expect(await targetFiles(repo, { name: 't', root: '.', include: ['./a.sh', 'gen/*'], exclude: ['gen/'] })).toEqual(['a.sh']);
   });
 
   test('keeps only files: a directory named like a script, a dangling link and a link to a directory are dropped', async () => {
@@ -147,6 +168,31 @@ describe('targetFiles', () => {
     await symlink(join(repo, 'dir.sh'), join(repo, 'linked.sh'));
     await symlink(join(repo, 'ok.sh'), join(repo, 'alias.sh'));
     expect(await targetFiles(repo, { name: 't', root: '.' })).toEqual(['alias.sh', 'ok.sh']);
+  });
+
+  test('drops a link that leads out of the repo, whose file is not the repo’s to check', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'checkride-files-outside-'));
+    try {
+      await writeFile(join(outside, 'secret'), '#!/bin/sh\necho secret\n');
+      await put('ok.sh');
+      await symlink(join(outside, 'secret'), join(repo, 'stolen.sh'));
+      await symlink(join(outside, 'secret'), join(repo, 'stolen'));
+      expect(await targetFiles(repo, { name: 't', root: '.' })).toEqual(['ok.sh']);
+      expect(await targetFiles(repo, { name: 't', root: '.', include: ['**'] })).toEqual(['ok.sh']);
+      expect(['ok.sh', 'stolen.sh', 'stolen'].map((path) => isDefaultShellFile(repo, path, workTree(repo)))).toEqual([true, false, false]);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  test('keeps a link to a script elsewhere in the same work tree, from a package checked in its own directory', async () => {
+    git('init', '-q');
+    await put('tools/deploy.sh');
+    await put('packages/app/scripts/own.sh');
+    await symlink('../../../tools/deploy.sh', join(repo, 'packages/app/scripts/deploy.sh'));
+    const app = join(repo, 'packages/app');
+    expect(await targetFiles(app, { name: 'sh', root: 'scripts' })).toEqual(['deploy.sh', 'own.sh']);
+    expect(isDefaultShellFile(app, 'scripts/deploy.sh', workTree(app))).toBe(true);
   });
 
   test('in a git repo, lists tracked and untracked files but never ignored or deleted ones', async () => {

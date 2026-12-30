@@ -64,11 +64,12 @@ very nearly the *whole* report.
 - **`summary`** — what the artifacts beside it belong to, and how long ago. If it
   reads `` `schema_version` is 2, not 1; STOP ``, then **stop**: the reader is
   pinned to schema 1, and guessing across a version is how you invent a finding.
-- **`covered`** — the slots that run actually touched. Three of twenty-one means
+- **`covered`** — the slots that run actually touched. Three of twenty-two means
   the artifacts on disk mostly belong to *some other* run, and the ledger's
   staleness column is the only thing standing between you and reporting them as
   current. `covered: nothing` means there is no readable summary at all, so no
-  artifact here can be dated and none of them is evidence.
+  artifact here can be dated, or that every check of that run sat out. Either
+  way none of them is evidence.
 
 **Open your report with that covered count and the run's age**, the same way
 the triage skill does. A quality claim without its coverage is an assertion

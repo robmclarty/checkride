@@ -10,12 +10,15 @@ severity: error
 language: typescript
 files:
   - src/**/*.ts
+# Any path an import or a re-export names that leaves the current directory
+# must land on a module's index, at any depth. `../catalog/index.js` and
+# `../../shared/index.js` both pass; `../../shared/money.js` does not.
 rule:
-  all:
-    - kind: import_statement
-    # Any relative import that leaves the current directory...
-    - regex: "from\\s+['\"](\\.\\./)+[^'\"]+['\"]"
-    # ...must land on a module's index, at any depth. `../catalog/index.js` and
-    # `../../shared/index.js` both pass; `../../shared/money.js` does not.
-    - not:
-        regex: "from\\s+['\"](\\.\\./)+[^'\"]*/index\\.js['\"]"
+  kind: string
+  regex: "^['\"]\\.\\./"
+  not:
+    regex: "/index\\.js['\"]$"
+  inside:
+    any:
+      - kind: import_statement
+      - kind: export_statement

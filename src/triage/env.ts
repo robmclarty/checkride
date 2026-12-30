@@ -13,7 +13,7 @@
 
 import { spawn } from 'node:child_process';
 
-import { KILL_GRACE_SECONDS, killGroupEscalating, trackGroup } from '../proc.js';
+import { killGroupEscalating, trackGroup, whenDone } from '../proc.js';
 
 /**
  * A finished (or failed) child process. `code` is `null` when the process died
@@ -26,6 +26,8 @@ export type SpawnOutcome = {
   stderr: string;
   /** The spawn error message when the process could not start at all. */
   error: string | null;
+  /** Set when the run outlasted `timeoutMs` and was killed for it, however it then ended. */
+  timedOut?: true;
 };
 
 /**
@@ -50,7 +52,8 @@ export type TriageEnv = {
 /**
  * A full gate can legitimately take minutes (mutation testing, a cold build),
  * so the ceiling is generous: it exists to break a hang, not to police a slow
- * repo. checkride's own per-check timeouts fire long before this does.
+ * repo. checkride's own per-check timeouts fire long before this does, on every
+ * check that has one; `mutation` ships with none.
  */
 const DEFAULT_GATE_TIMEOUT_MS = 20 * 60 * 1000;
 
@@ -59,9 +62,6 @@ const DEFAULT_GATE_TIMEOUT_MS = 20 * 60 * 1000;
  * runaway tool must not be able to exhaust memory before the run even ends.
  */
 const MAX_CAPTURE_CHARS = 256 * 1024;
-
-/** How long the streams may stay open after the command itself has exited. */
-const DRAIN_GRACE_MS = 2000;
 
 function appendCapped(buffer: string, chunk: string): string {
   const next = buffer + chunk;
@@ -77,7 +77,8 @@ function appendCapped(buffer: string, chunk: string): string {
  * package-manager wrapper and leaves the checks themselves running, which both
  * defeats the budget and can hold this promise open forever, since `close`
  * waits on every inherited pipe. `killGroupEscalating` signals the group and
- * insists with SIGKILL after the grace (see `../proc.ts`).
+ * insists with SIGKILL after the grace, and `whenDone` ends the wait on a pipe
+ * that something left behind still holds (see `../proc.ts`).
  */
 export function spawnCapture(
   command: string,
@@ -92,12 +93,11 @@ export function spawnCapture(
       env: { ...process.env, ...opts.env, FORCE_COLOR: '0', NO_COLOR: '1' },
     });
     // Tracked, so a signal to the reader reaps the run it started (`../proc.ts`).
-    const untrack = trackGroup(proc.pid);
+    const untrack = trackGroup(proc.pid, 'run');
     let stdout = '';
     let stderr = '';
     let settled = false;
     let escalation: ReturnType<typeof setTimeout> | null = null;
-    let drain: ReturnType<typeof setTimeout> | null = null;
     const timer = setTimeout(() => { escalation = killGroupEscalating(proc.pid); }, opts.timeoutMs);
     const settle = (outcome: SpawnOutcome): void => {
       if (settled) return;
@@ -105,7 +105,6 @@ export function spawnCapture(
       clearTimeout(timer);
       // A pending SIGKILL timer would hold the event loop open past the run.
       if (escalation !== null) clearTimeout(escalation);
-      if (drain !== null) clearTimeout(drain);
       untrack();
       resolve(outcome);
     };
@@ -117,19 +116,11 @@ export function spawnCapture(
     proc.stdout.on('data', (chunk: string) => { stdout = appendCapped(stdout, chunk); });
     proc.stderr.on('data', (chunk: string) => { stderr = appendCapped(stderr, chunk); });
     proc.on('error', (err) => { settle({ code: null, signal: null, stdout, stderr, error: err.message }); });
-    // The command is done when it exits. `close` normally follows at once; a
-    // process it left behind that holds the streams gets a grace and no more.
-    // A group already being killed keeps its SIGKILL and waits that out too.
-    proc.on('exit', (code, signal) => {
-      const killing = escalation !== null;
-      if (!killing) clearTimeout(timer);
-      drain = setTimeout(() => {
-        proc.stdout.destroy();
-        proc.stderr.destroy();
-        settle({ code, signal, stdout, stderr, error: null });
-      }, killing ? KILL_GRACE_SECONDS * 1000 + DRAIN_GRACE_MS : DRAIN_GRACE_MS);
+    // The command is done when it exits, and so is its budget.
+    proc.on('exit', () => { clearTimeout(timer); });
+    whenDone(proc, (code, signal) => {
+      settle({ code, signal, stdout, stderr, error: null, ...(escalation === null ? {} : { timedOut: true }) });
     });
-    proc.on('close', (code, signal) => { settle({ code, signal, stdout, stderr, error: null }); });
   });
 }
 

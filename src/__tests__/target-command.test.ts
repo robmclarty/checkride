@@ -76,6 +76,27 @@ describe('runTargetAdd', () => {
     expect(JSON.parse(await read('checkride.baseline.json')).slots['app:lint']).toHaveLength(2);
   });
 
+  test('a repo whose included files declare its targets gains the one asked for, and no app target', async () => {
+    await put('package.json', '{"name":"x"}');
+    await put('tools/run.sh', '#!/bin/sh\n');
+    await put('services/api/go.mod', 'module x\n');
+    await put('services/checkride.config.json', JSON.stringify({ targets: { api: { lang: 'go', root: 'api' } } }));
+    await put('checkride.config.json', JSON.stringify({ include: ['services'] }));
+    expect((await add({ name: 'tools', root: 'tools' })).exitCode).toBe(0);
+    expect(JSON.parse(await read('checkride.config.json'))).toEqual({ include: ['services'], targets: { tools: { lang: 'bash', root: 'tools' } } });
+  });
+
+  test('the config keeps the layout it had', async () => {
+    await put('scripts/run.sh', '#!/bin/sh\n');
+    await put('checkride.config.json', '{\r\n\t"targets": {\r\n\t\t"api": { "lang": "go", "root": "api" }\r\n\t}\r\n}');
+    await put('api/go.mod', 'module x\n');
+    expect((await add()).exitCode).toBe(0);
+    const text = await read('checkride.config.json');
+    expect(text.split('\r\n').slice(0, 3)).toEqual(['{', '\t"targets": {', '\t\t"api": {']);
+    expect(text.replaceAll('\r\n', '')).not.toContain('\n');
+    expect(text.endsWith('}')).toBe(true);
+  });
+
   test('--dry-run prints every change and writes nothing', async () => {
     await put('package.json', '{"name":"x"}');
     await put('scripts/.shellcheckrc');
@@ -148,6 +169,19 @@ describe('runTargetAdd', () => {
     });
     expect(existsSync(join(dir, 'apps/web/.oxlintrc.json'))).toBe(true);
     expect(out.text()).toContain('apps/web/.oxlintrc.json written (--add)');
+  });
+
+  test('a ts target’s --add writes no config beside one its tool reads already, and writes one beside another tool’s, since the target names the blessed tool', async () => {
+    await put('checkride.config.json', JSON.stringify({ targets: { scripts: { lang: 'bash', root: 'scripts' } } }));
+    await put('scripts/a.sh');
+    await put('web/vitest.config.mts');
+    await put('web/biome.json', '{}');
+    const out = sink();
+    await add({ name: 'web', lang: 'ts', root: 'web', add: ['test', 'lint'] }, out);
+    expect(existsSync(join(dir, 'web/vitest.config.ts'))).toBe(false);
+    expect(out.text()).toContain('--add test (vitest.config.mts configures it already)');
+    expect(existsSync(join(dir, 'web/.oxlintrc.json'))).toBe(true);
+    expect(JSON.parse(await read('checkride.config.json')).targets.web.checks).toMatchObject({ test: 'vitest', lint: 'oxlint' });
   });
 
   test('a bash target’s --add names its tool and scaffolds nothing', async () => {

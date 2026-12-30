@@ -413,8 +413,8 @@ describe('the pin policy reads the same wherever it is written', () => {
     expect(flat(DISTRIBUTION)).toContain('To install a 0.x release, where a minor could break, add `-E`');
   });
 
-  test('SECURITY.md names the latest 1.x as the release that gets fixes', () => {
-    expect(read('SECURITY.md')).toContain('The latest 1.x release gets fixes.');
+  test('SECURITY.md names the latest release as the one that gets fixes, whichever major it is', () => {
+    expect(read('SECURITY.md')).toContain('The latest release gets fixes.');
   });
 });
 

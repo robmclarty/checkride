@@ -136,7 +136,7 @@ Three tools, covering different scopes. Everything runs as part of `pnpm check`.
 | Symbol    | `tsc`    | Only what a module exports is reachable at all          |
 | Module    | ast-grep | Siblings are reachable only through their `index.js`    |
 | Barrel    | ast-grep | `index.ts` re-exports and defines nothing               |
-| Extension | ast-grep | Relative imports carry an explicit `.js` / `.mjs`       |
+| Extension | ast-grep | Relative imports carry an explicit extension            |
 | Tests     | ast-grep | Each test file sits where the layout above puts it      |
 | Package   | `fallow` | In a monorepo, `libs/*` may not import from `apps/*`    |
 | Layer     | `fallow` | A module imports its own layer and the ones beneath it  |
@@ -144,13 +144,15 @@ Three tools, covering different scopes. Everything runs as part of `pnpm check`.
 The ast-grep rules live in your repo under `rules/` and run through the `struct`
 slot. A new project gets ten. Module boundaries:
 
-- `rules/no-deep-sibling-import.yml` — flags any import of the form
-  `'../<sibling>/<not-index>.js'`, at any depth. Climbing first is fine: from a
-  nested `__tests__/`, `'../../config.js'` and `'../../auth/index.js'` are the
-  parent level's interface and pass. `test/` isn't a sibling module, so the
-  rule leaves an import into it to `src-never-imports-test`.
+- `rules/no-deep-sibling-import.yml` — flags any import, re-export or
+  `import()` of the form `'../<sibling>/<not-index>.js'`, at any depth, but not
+  a stylesheet's. Climbing first is fine: from a nested `__tests__/`,
+  `'../../config.js'` and `'../../auth/index.js'` are the parent level's
+  interface and pass. `test/` isn't a sibling module, so the rule leaves an
+  import into it to `src-never-imports-test`.
 - `rules/no-logic-in-barrel.yml` — keeps `index.ts` a pure re-export surface:
-  no function, no class, and no top-level `const`, exported or not.
+  no function, class, enum or top-level variable, exported or not, and no
+  statement that runs.
 - `rules/require-js-extension.yml` — enforces the NodeNext extension, in `src/`
   and `test/` alike.
 

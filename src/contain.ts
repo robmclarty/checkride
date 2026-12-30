@@ -2,8 +2,11 @@
  * The one containment rule for a file a config names: checkride reads it only
  * when its real path is inside the repository. The `schema` slot keeps it for
  * its schemas, their references and the data files, the `prose` slot for
- * its `exemplars`, and a config load for a local target's file and each
- * preset path that file's `extends` chain names.
+ * its `exemplars`, `links` for each file a repo's Markdown names, `pack` for
+ * the directory a `publishConfig` names, a bash target for the scripts it
+ * checks, the baseline for the file at each target's root, and a config load
+ * for that root, an included config, a local target's file and each preset path
+ * such a file's `extends` chain names.
  *
  * A config is not trusted. `--static-only` exists to check a repo whose
  * author is a stranger, and there a rule's `schema`, a `$ref` in a schema, an
@@ -31,9 +34,9 @@
  * given is resolved as text too, before the walk.
  */
 
-import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { lstat, readlink } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 /**
  * Where a path really is: `inside` the repository, with its real path, which
@@ -50,13 +53,38 @@ export type Located = { inside: string } | 'outside' | 'missing';
  */
 export type Root = { given: string; real: string };
 
-/** The root of the repository at `repo`. Its real path is the one as given when that can't be resolved. */
-export function repoRoot(repo: string): Root {
-  const given = resolve(repo);
+/**
+ * `dir` as an absolute path with every symlink in it resolved, or as given
+ * when that can't be. For a directory a run already works in, never for a path
+ * a config names, since it follows a link wherever it leads.
+ */
+export function realPath(dir: string): string {
+  const given = resolve(dir);
   try {
-    return { given, real: realpathSync(given) };
+    return realpathSync(given);
   } catch {
-    return { given, real: given };
+    return given;
+  }
+}
+
+/** The root of the repository at `repo`. */
+export function repoRoot(repo: string): Root {
+  return { given: resolve(repo), real: realPath(repo) };
+}
+
+/**
+ * The repository a package at `cwd` is part of: the nearest directory from
+ * `cwd` up that holds a `.git` entry, so a package checked from its own
+ * directory can still name a file at the top of its repo, or `cwd` itself
+ * where there is none.
+ */
+export function workTree(cwd: string): Root {
+  let dir = resolve(cwd);
+  for (;;) {
+    if (existsSync(join(dir, '.git'))) return repoRoot(dir);
+    const up = dirname(dir);
+    if (up === dir) return repoRoot(cwd);
+    dir = up;
   }
 }
 
@@ -142,7 +170,7 @@ export function locatedSync(root: Root, path: string): Located {
 }
 
 /** Where `path` really is, against `root`, as {@link locatedSync} finds it. For the data files, which a run resolves one at a time between other checks' work. */
-export async function located(root: Root, path: string): Promise<Located> {
+export async function locatedAsync(root: Root, path: string): Promise<Located> {
   const walk = walking(root, path);
   let step = walk.next();
   // oxlint-disable-next-line no-await-in-loop -- sequential by nature: each probe says where the next entry is.

@@ -22,7 +22,8 @@ rule:
   all:
     - has:
         field: function
-        regex: "^(execFile|execFileSync|spawn|spawnSync|fork)$"
+        # `execFileP` is what the suites name a promisified `execFile`.
+        regex: "^(execFile|spawn|fork)(Sync|P)?$"
     - has:
         field: arguments
         has:

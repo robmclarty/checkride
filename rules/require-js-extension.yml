@@ -1,6 +1,6 @@
 id: require-js-extension
 message: |
-  NodeNext resolution requires an explicit `.js` (or `.mjs` / `.json`) extension
+  NodeNext resolution requires an explicit `.js` (or `.mjs` / `.cjs` / `.json`) extension
   on relative imports. Use `'./foo.js'`, not `'./foo'` or `'./foo.ts'`.
   See AGENTS.md (Conventions) and docs/deep-modules.md.
 severity: error
@@ -9,14 +9,22 @@ files:
   - src/**/*.ts
   - test/**/*.ts
 rule:
+  kind: string
+  regex: "^['\"]\\.{1,2}(/|['\"]$)"
+  not:
+    regex: "\\.(js|mjs|cjs|json|css|scss|sass|less)['\"]$"
+  # The path an import names, in a statement or an `import()`, never the same
+  # text in a comment or a string of the code an `export` holds.
   any:
-    - all:
-        - kind: import_statement
-        - regex: "from\\s+['\"]\\.{1,2}/"
-        - not:
-            regex: "from\\s+['\"]\\.{1,2}/[^'\"]*\\.(js|mjs|json)['\"]"
-    - all:
-        - kind: export_statement
-        - regex: "from\\s+['\"]\\.{1,2}/"
-        - not:
-            regex: "from\\s+['\"]\\.{1,2}/[^'\"]*\\.(js|mjs|json)['\"]"
+    - inside:
+        field: source
+        any:
+          - kind: import_statement
+          - kind: export_statement
+    - inside:
+        kind: arguments
+        inside:
+          kind: call_expression
+          has:
+            field: function
+            kind: import

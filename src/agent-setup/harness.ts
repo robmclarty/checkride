@@ -132,17 +132,29 @@ export type WriteOptions = {
 };
 
 /**
- * The hooks to write when the caller named none: {@link DEFAULT_HOOKS}, plus
- * whatever this harness's config already carries.
+ * The hooks whose config `entries` this run writes, those whose `scripts` it
+ * does, and the ones the config carries `after`.
  *
- * The second half is what makes the default a decision about new repos only.
- * Without it, re-running `agent-setup` in a repo that opted into the gate would
- * stop refreshing it — not remove it, just leave its script at whatever version
- * wrote it, still firing, while every other file moved on.
+ * With none named it writes {@link DEFAULT_HOOKS}, plus whatever the config
+ * already carries (`present`). The second half is what makes the default a
+ * decision about new repos only. Without it, re-running `agent-setup` in a repo
+ * that opted into the gate would stop refreshing it — not remove it, just leave
+ * its script at whatever version wrote it, still firing, while every other file
+ * moved on.
+ *
+ * The gate's script skips a turn that left no edit marker, but only where
+ * `dirty` is installed to set one: alone, that guard would disarm the gate. So
+ * a run that adds or removes `dirty` also rewrites an installed gate's script,
+ * whether or not it was asked to, and leaves the gate's entry, with any timeout
+ * or environment the repo gave it, alone.
  */
-async function defaultHooks<T extends object>(cwd: string, spec: HarnessSpec<T>): Promise<HookName[]> {
-  const present = new Set(spec.installed(await readJson<T>(cwd, spec.configFile)));
-  return HOOK_NAMES.filter((name) => DEFAULT_HOOKS.has(name) || present.has(name));
+function plannedHooks(present: readonly HookName[], opts: WriteOptions): { entries: HookName[]; scripts: HookName[]; after: HookName[] } {
+  const gone = opts.remove ?? [];
+  const asked = opts.hooks ?? [...DEFAULT_HOOKS, ...present];
+  const after = HOOK_NAMES.filter((name) => (asked.includes(name) || present.includes(name)) && !gone.includes(name));
+  const guardMoves = asked.includes('dirty') || gone.includes('dirty');
+  const entries = after.filter((name) => asked.includes(name));
+  return { entries, scripts: after.filter((name) => entries.includes(name) || (name === 'gate' && guardMoves)), after };
 }
 
 /**
@@ -164,21 +176,17 @@ export async function writeHarnessHooks<T extends object>(
   const entry = resolveEntry(cwd, pm);
   const dryRun = opts.dryRun ?? false;
   const gone = opts.remove ?? [];
-  const names = (opts.hooks ?? (await defaultHooks(cwd, spec))).filter((name) => !gone.includes(name));
+  const { entries, scripts, after } = plannedHooks(spec.installed(await readJson<T>(cwd, spec.configFile)), opts);
   // Read on every write, which is what makes the preflight the one seam that
   // survives a refresh: `hooks add` rewrites the script and re-points the
   // harness config, and re-derives this from the repo's own config each time.
   const preflight = gatePreflight(cwd);
 
   const bodies: Record<HookName, () => string> = {
-    // The gate guards on the edit marker only when the hook that sets it is
-    // written too; alone, the guard would disarm the gate entirely. Removing
-    // `dirty` therefore rewrites a surviving gate unguarded, which is why the
-    // config merge and the script bodies both read the post-removal selection.
     gate: () =>
       gateScript(entry, {
         harness: spec.name,
-        dirtyGuard: names.includes('dirty'),
+        dirtyGuard: after.includes('dirty'),
         ...(preflight === null ? {} : { preflight }),
       }),
     dirty: dirtyScript,
@@ -188,13 +196,13 @@ export async function writeHarnessHooks<T extends object>(
   const config = await putJson<T>(
     cwd,
     spec.configFile,
-    (c) => spec.apply(spec.remove(c, gone), names, entry),
-    { dryRun, skipIfMissing: names.length === 0 },
+    (c) => spec.apply(spec.remove(c, gone), entries, entry),
+    { dryRun, skipIfMissing: entries.length === 0 },
   );
   // A hook this harness expresses as config has no script to write, and may have
   // a retired one to clear away. `touched` is both directions at once, because a
   // dead file is worth deleting whether the hook is arriving or leaving.
-  const touched = HOOK_NAMES.filter((name) => names.includes(name) || gone.includes(name));
+  const touched = HOOK_NAMES.filter((name) => entries.includes(name) || gone.includes(name));
   const inConfig = spec.inConfig?.(entry) ?? [];
   /** The script `name` runs under this entry command, `undefined` for a hook that is configuration here. */
   const scriptOf = (name: HookName): string | undefined => (inConfig.includes(name) ? undefined : spec.scripts[name]);
@@ -202,7 +210,7 @@ export async function writeHarnessHooks<T extends object>(
   const unused = (name: HookName): (string | undefined)[] => [spec.retired?.[name], inConfig.includes(name) ? spec.scripts[name] : undefined];
   const [written, removed, swept] = await Promise.all([
     Promise.all(
-      HOOK_NAMES.filter((name) => names.includes(name) && scriptOf(name) !== undefined).map((name) =>
+      scripts.filter((name) => scriptOf(name) !== undefined).map((name) =>
         putFile(cwd, scriptOf(name) ?? '', bodies[name](), { dryRun, executable: true }),
       ),
     ),

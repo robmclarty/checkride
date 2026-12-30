@@ -12,7 +12,7 @@ A config that uses most of what it can hold:
 
 ```jsonc
 {
-  "$schema": "https://raw.githubusercontent.com/robmclarty/checkride/v0.25.0/schema/checkride.config.schema.json",
+  "$schema": "https://raw.githubusercontent.com/robmclarty/checkride/v0.28.0/schema/checkride.config.schema.json",
   "extends": "@acme/checkride-preset", // inherit a shared preset, then override below
   "timeout": 1200,          // global per-check timeout in seconds (default: 600)
   "changedBase": "origin/develop", // what --changed measures from (default: origin/main, else HEAD)
@@ -26,7 +26,7 @@ A config that uses most of what it can hold:
       "args": ["exec", "some-formatter", "--write"],
       "order": "first"
     },
-    "licenses": {           // a custom check (runs last by default)
+    "licenses": {           // a custom check (runs beside the built-ins by default)
       "command": "node",
       "args": ["scripts/check-licenses.mjs"],
       "description": "License audit",     // rendered beside the check in the output
@@ -167,12 +167,13 @@ covers the formats, the bundled schemas and the report.
 
 ## Custom checks
 
-A custom check (one keyed by a name that isn't a built-in slot) runs *after* the
-built-in catalogue by default. Set `"order": "first"` to run it ahead of every
-built-in check instead — handy for a **bespoke** formatter that should normalize
-the tree before the linters and tests look at it. `"order": "last"` is the explicit
-form of the default. Within each group, custom checks run in the order they appear
-in the config.
+A custom check (one keyed by a name that isn't a built-in slot) runs beside the
+built-in ones by default, in no promised order, and is listed after them. Set
+`"order": "first"` to run it ahead of every built-in check instead — handy for a
+**bespoke** formatter that should normalize the tree before the linters and tests
+look at it — or `"order": "last"` to run it after them all. Within each group,
+custom checks are listed in the order they appear in the config. A check with no `command`, under a name that is no slot's, never
+runs, and a run, `fix` and `doctor` each print a warning that names it.
 
 A custom check that can't run everywhere can say so. Give it a `skipExitCode`
 (an integer from 1 to 255; 77 is the usual one) and exit with that code, and
@@ -229,7 +230,8 @@ day. The default cap is a generous **600 seconds per check**; a check that hits
 it gets SIGTERM (then SIGKILL after a short grace) and is recorded as failed
 with a `timed out after 600s` note — red, never vacuous. Tune it with a global
 `timeout` (seconds), override it per check (`"timeout": <n>`), or set
-`"timeout": 0` (globally or per check) to disable the cap. Give `dead` and
+`"timeout": 0` (globally or per check) to disable the cap. A value that isn't
+a number, such as `"30s"`, is a config error. Give `dead` and
 `test` a higher cap — or `0` — on a large repo where they legitimately run
 long. The `mutation` adapters, stryker and cargo-mutants, ship uncapped.
 

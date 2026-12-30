@@ -34,11 +34,19 @@ function rejection(err: unknown): { code?: string; killed?: boolean; stderr?: st
   return out;
 }
 
-/** The real runner: `git` under `cwd`, with a timeout so no caller can hang on it. */
+/** What a git command that failed without a word is said to have done. */
+function unsaid(command: string | undefined): string {
+  return `git ${command} failed`;
+}
+
+/**
+ * The real runner: `git` under `cwd`, with a timeout so no caller can hang on
+ * it, and with its messages untranslated, since one of them is matched below.
+ */
 export function realGit(cwd: string, timeoutMs = GIT_TIMEOUT_MS): GitRunner {
   return async (args) => {
     try {
-      const { stdout } = await execFileP('git', [...args], { cwd, timeout: timeoutMs, maxBuffer: GIT_MAX_BUFFER });
+      const { stdout } = await execFileP('git', [...args], { cwd, env: { ...process.env, LC_ALL: 'C' }, timeout: timeoutMs, maxBuffer: GIT_MAX_BUFFER });
       return { ok: true, stdout };
     } catch (err) {
       const e = rejection(err);
@@ -48,7 +56,7 @@ export function realGit(cwd: string, timeoutMs = GIT_TIMEOUT_MS): GitRunner {
       if (e.killed === true) return { ok: false, error: 'timeout', detail: `git ${args[0]} timed out (>${timeoutMs / 1000}s)` };
       const stderr = (e.stderr ?? '').trim();
       if (stderr.includes('not a git repository')) return { ok: false, error: 'not-a-repo', detail: stderr };
-      return { ok: false, error: 'failed', detail: stderr.length > 0 ? stderr : `git ${args[0]} failed` };
+      return { ok: false, error: 'failed', detail: stderr.length > 0 ? stderr : unsaid(args[0]) };
     }
   };
 }
@@ -86,6 +94,11 @@ function commitOf(git: GitRunner, ref: string): Promise<GitResult> {
   return git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
 }
 
+/** Whether {@link commitOf} failed since its ref names no commit, which `--quiet` keeps to itself, rather than for something git said, as it does of a repository it won't read. */
+function namesNothing(result: { error: GitFailure; detail: string }): boolean {
+  return result.error === 'failed' && result.detail === unsaid('rev-parse');
+}
+
 /**
  * Resolve the base a `--changed` run measures from. A named base must resolve:
  * one that names no commit, or that git can't read at all, throws, which the
@@ -101,7 +114,7 @@ export async function resolveChangedBase(git: GitRunner, named: NamedBase | null
     if (named.ref.startsWith('-')) throw new Error(`${named.from} '${named.ref}' is not a ref`);
     const result = await commitOf(git, named.ref);
     if (result.ok) return { base: { ref: named.ref, sha: result.stdout.trim() }, warning: null };
-    if (result.error !== 'failed') throw gitFailureError(result, `--changed with ${named.from} '${named.ref}'`);
+    if (!namesNothing(result)) throw gitFailureError(result, `--changed with ${named.from} '${named.ref}'`);
     throw new Error(`${named.from} '${named.ref}' doesn't name a commit`);
   }
   const fallback = await commitOf(git, DEFAULT_BASE);
@@ -144,7 +157,9 @@ export async function changedPaths(git: GitRunner, base: ChangedBase): Promise<C
   ]);
   if (!diff.ok) return { ok: false, why: diff.detail };
   if (!untracked.ok) return { ok: false, why: untracked.detail };
-  return { ok: true, paths: [...new Set([...entries(diff.stdout), ...entries(untracked.stdout)])].toSorted() };
+  // git lists a repository nested in this one by its directory alone, with a slash.
+  const added = entries(untracked.stdout).map((path) => path.replace(/\/$/, ''));
+  return { ok: true, paths: [...new Set([...entries(diff.stdout), ...added])].toSorted() };
 }
 
 /**
@@ -161,8 +176,8 @@ export async function repoTopLevel(git: GitRunner): Promise<string | null> {
 function headFailure(result: { error: GitFailure; detail: string }): string {
   if (result.error === 'missing') return 'git is not on PATH';
   if (result.error === 'not-a-repo') return 'this is not a git repository';
-  if (result.error === 'failed') return 'the repository has no commits yet';
-  return result.detail;
+  if (namesNothing(result)) return 'the repository has no commits yet';
+  return result.detail.split('\n')[0] ?? '';
 }
 
 /** How long a run waits on git for the summary's `git` record before leaving it out. */

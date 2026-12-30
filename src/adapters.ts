@@ -32,8 +32,8 @@ export type Slot = {
   name: string;
   /**
    * Opt-in slots are excluded from the default run. Enable one with
-   * `--all`/`--include <slot>`, or by naming it in `checks` (an explicit config
-   * entry opts you in — see `resolveChecks`/`selectChecks`).
+   * `--all`/`--include <slot>`, or by naming its tool in `checks` (an entry that
+   * only tunes the slot leaves it opt-in — see `resolveChecks`/`selectChecks`).
    */
   optIn?: boolean;
   /**
@@ -261,6 +261,15 @@ export type Adapter = {
    */
   flagDeps?: Readonly<Record<string, readonly string[]>>;
   /**
+   * The arguments the tool takes in place of the row's `args` from a later
+   * major on, for one that renamed its commands, as fallow 4 did. Resolution
+   * reads the copy a check would run: the one the lockfile installed, or, with
+   * nothing installed, the lowest release its package.json admits. Where
+   * neither says, the row runs as written, and a config entry's own `args`
+   * stand on either major.
+   */
+  fromMajor?: { major: number; args: string[] };
+  /**
    * How the row reads where its check runs without one of its `flagDeps`
    * arguments, whether resolution dropped it or a config entry's own `args`
    * leave it out: the `description` the check reports, unless the entry
@@ -317,9 +326,11 @@ export type Adapter = {
  * file that won't parse. A file without the property loads nothing, so a
  * dependency named `prettier` doesn't count. `shared` marks a file whose
  * whole value may instead be such a string, as a `.prettierrc` can be, which
- * counts too.
+ * counts too. `table` names the TOML table that holds the tool's config in a
+ * file other tools share, as `tool.rumdl` does in `pyproject.toml`: a file
+ * that never spells it is none of the tool's.
  */
-export type CodeKey = { file: string; keys: string[]; value?: string; under?: string; shared?: true };
+export type CodeKey = { file: string; keys: string[]; value?: string; under?: string; shared?: true; table?: string };
 
 /** A TOML table whose header in `file` detects an adapter: `table` is its dotted name, `tool.ruff` for `[tool.ruff]`. */
 export type TableSignal = { file: string; table: string };
@@ -355,6 +366,9 @@ export const SLOTS: readonly Slot[] = [
   { name: 'unclaimed', scope: 'repo', activeWith: 'targets' },
   { name: SCHEMA_SLOT, scope: 'repo', activeWith: 'schemas' },
 ];
+
+/** The slots a target's pack fills, by name: every slot but the repo-scope ones, which check the repo as a whole. */
+export const TARGET_SLOTS: ReadonlySet<string> = new Set(SLOTS.filter((s) => s.scope !== 'repo').map((s) => s.name));
 
 /**
  * Adapter registry: the ts and repo packs' rows, laid out in catalogue order.

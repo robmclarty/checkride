@@ -9,8 +9,8 @@
  *
  * It ships in the package's existing `dist/`, so both the published tarball and
  * an installed plugin cache already carry it and no consumer build step exists.
- * `dist/cli.js` knows nothing about this file; `checkride qa` is the same
- * reader behind the CLI. `--out` (else `CHECKRIDE_OUT`) points it at another
+ * It runs `checkride qa` itself, so flags, variables and output are that
+ * command's. `--out` (else `CHECKRIDE_OUT`) points it at another
  * output directory, resolved against the working directory.
  *
  * Exit code 0 means *a report was rendered* — including one whose every
@@ -18,13 +18,11 @@
  * reader failure. Unlike the triage reader, this one spawns nothing at all.
  */
 
-import { parseArgs } from 'node:util';
+import { runCli } from '../cli.js';
+import { dieCleanOnSignals, exitWhenFlushed, survivePipeClose } from '../proc.js';
 
-import { namedOut } from '../artifacts/index.js';
-import { qaExtract } from './qa.js';
-import { renderQa } from './render.js';
-
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' } } });
-const out = namedOut(process.cwd(), values.out, process.env);
-const report = await qaExtract(positionals[0] ?? process.cwd(), Date.now, out);
-process.stdout.write(`${renderQa(report)}\n`);
+dieCleanOnSignals();
+survivePipeClose([process.stdout, process.stderr]);
+const { stdout, stderr, env } = process;
+const code = await runCli(['qa', ...process.argv.slice(2)], { cwd: process.cwd(), stdout, stderr, env });
+await exitWhenFlushed(code, [stdout, stderr]);

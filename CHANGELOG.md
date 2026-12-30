@@ -4,6 +4,379 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.28.0] - 2026-12-30
+
+This release carries changes that are not additive: read "Not additive" under
+Contract before moving the pin.
+
+### Added
+
+- **fallow 4 works.** Its reports are read, and each check runs the commands
+  it renamed: `fallow duplication` for `dupes`, and for `dead` the dead-code
+  and architecture analyses together, since cycles and boundary violations
+  moved into the second. checkride goes by the release a repo installed, so
+  one on fallow 3 runs what it always has, and `checkride.baseline.json` holds
+  under either. To move, run `pnpm add -D fallow@4`, then
+  `pnpm exec fallow migrate v4 --write`. An entry whose own `args` name
+  `fallow dead-code` needs `--only-analyses dead-code,architecture` in its
+  place, or it no longer sees a cycle.
+
+### Changed
+
+- **The scaffold's tool pins move to current releases.** `checkride init` now
+  writes typescript 7.1.2, @types/node 22.20.8, oxlint 1.100.0,
+  oxlint-tsgolint 7.1.2000, fallow 4.1.0, markdownlint-cli2 0.25.0 and
+  ast-grep 0.51.4, in a `mise.toml` too. Its `fallow.toml` takes fallow 4's
+  rule names, which fallow 3.59 and later read as well. An existing repo keeps
+  its own pins. After a bump `lint` can turn red: `prefer-optional-chain`,
+  which the scaffold turns on, now reports `x === null || !x.ok()`.
+- The `qa` reader says how many findings `health` has, where it called each
+  one a function: a stylesheet's or an untested file's is counted beside them.
+
+### Fixed
+
+#### A run that was green and shouldn't have been
+
+- **A word that belongs to no flag is refused.** `checkride --only lint types`,
+  its list cut short by a space, ran `lint` alone and was green. It is now exit
+  2, as is a stray word after `fix`, `doctor`, `init` or `agent-setup`. A flag
+  after a bare `--` is read, so `pnpm check -- --only lint` narrows the run.
+- **A check that fails keeps its baseline keys.** A syntax error hides every
+  other finding in its file from a linter. The ratchet took those for fixed,
+  so they came back as new debt once the error was gone. A check now prunes
+  only on a run it passes, and fallow keeps the keys of a file it couldn't
+  read whole.
+- **A tool that a signal killed is never masked.** pnpm, yarn 1 and a shell
+  turn a killed tool into an ordinary failure. When what it had printed was
+  all grandfathered, the check passed and the rest of its keys were pruned.
+- **One crate's clippy lint no longer hides another's.** cargo checks no crate
+  that depends on one with an error, which `-D warnings` makes of every lint.
+  A baseline that held a library's lints passed new ones in the crates that use
+  it. clippy now runs under `-W warnings`, so cargo reaches every crate, and
+  its report fails the check.
+- **A cspell run that skipped a file isn't masked.** cspell names a file, a
+  config or a dictionary it couldn't read on stderr alone, and under
+  `failFast` it stops at the first file with a finding.
+- **A warning that oxlint's config makes fail is a finding.** With
+  `denyWarnings` or `maxWarnings` set there, a new warning failed oxlint and
+  the baseline still passed the check.
+- **A project whose content mapper failed isn't masked.** tsc 7.1 can check the
+  TypeScript inside a `.vue` file, say, through a package its tsconfig names
+  (`contentMappers`, under `--runExternalCode`). Where that package fails on a
+  file, or reports an error in one, tsc type-checks nothing in the project, and
+  a baseline passed the run without a word.
+- **fallow's own gates fail the check.** A file it couldn't parse under
+  `failOnParseError`, a coverage gap at `error`, a CSS rule at `error` under
+  `health --css` and a score below its floor each failed fallow and passed
+  here.
+- **A fallow run that timed out is red,** whatever report it had printed.
+- **Three findings the baseline missed.** A match of an ast-grep rule with no
+  `message`, a script shellcheck couldn't open, and any finding of a tool run
+  through a package script of the tool's own name, which hides its flags.
+- **A Go, Rust, Python, Terraform or Odin root runs every check it lists.** A
+  top-level entry for a slot the language's pack doesn't fill was dropped
+  without a word.
+- **The repo's own config beats a preset once targets are declared.** `false`
+  or a `timeout` for a slot whose tool a preset picks had no effect, and a
+  base preset beat the one that extends it.
+- **yarn runs the tool, not a script of its name.** `yarn cspell` prefers a
+  package script called `cspell`, whatever that checks.
+- **`--static-only` runs the tools of a package under a Yarn PnP root,** or its
+  pnpm linker. It took them for not installed and skipped their checks.
+- **npm passes a script its flags.** `npm run api --strict` keeps them for
+  itself without a `--` first.
+- **A pin in `mise.toml` is read past any TOML string.** An escaped quote in
+  a task could hide every later pin, and a script held in `'''` could declare
+  one. `golang` and `cargo-nextest` count as the pins mise takes them for.
+- **Version files are read as their tools read them.** A comment in
+  `.nvmrc` or `.terraform-version` hid the pin, and
+  `rust-toolchain` wins over `rust-toolchain.toml`, as it does in rustup.
+- **A check turns on under more of the names its tool reads:** ESLint's and
+  Jest's config as `.mts` or `.cts`; `.oxlintrc.jsonc`, `oxlint.config.ts` and
+  `oxlint.config.mts`; `.fallowrc.json`, `.fallowrc.jsonc` and `.fallow.toml`;
+  `.knip.jsonc`, `knip.ts` and `knip.js`; prettier's in every TypeScript form;
+  `vitest.config.cts` and `.cjs`; `vale.ini`; `stryker.config.js` and `.cjs`,
+  and `stryker.conf.mjs` and `.cjs`; and cspell's as JSONC, YAML, TOML,
+  JavaScript or TypeScript, with a leading dot or without.
+- **`links` reads Markdown as Markdown.** It missed a link whose text wraps a
+  line or holds brackets or an image, and everything after a fence that opens
+  a list item.
+- **`pack` checks the manifest pnpm publishes,** `publishConfig` and its
+  `directory` included.
+- **`snippets` keeps two documents apart** whose names differ only in
+  punctuation, or aren't Latin. One's snippets overwrote the other's.
+- **A target's `exclude` takes a folder as `vendor/`,** and its globs take a
+  path as `./a.sh`. Each matched nothing. A script whose name opens with `-`
+  reached its tool as a flag.
+- **`--changed` sees into a submodule.** git names one by its path alone, so a
+  target or a Go module inside it read as unchanged.
+- **A `timeout` that isn't a number is refused.** `"30s"` ran the check with no
+  limit. A check that gives no command is now a warning, by name.
+
+#### A run that was red and shouldn't have been
+
+- **A baseline key leaves out a line its message names.** ruff's `from line 8`
+  and the like made old debt new whenever something above it moved. A red run
+  shows each such finding whole, on stderr and in the digest.
+- **Six kinds of fallow finding key on what they name,** a duplicate export
+  alias, a dependency override and a low-signal test among them, where they
+  keyed on a position.
+- **`smoke` passes sound packages.** It failed one that prints as it loads,
+  exports a stylesheet or types beside its module, passes on a type as tsc
+  writes it, or gives a `main` without an extension. One that leaves a timer
+  running no longer holds it to the timeout. It stops looking for a name passed
+  on from another package or a `#` import, which may be a type.
+- **`links` ignores what a fence holds** in a CRLF file, a nested list or a
+  quote.
+- **`pack` finds a `main` or `types` with no extension,** or one that names a
+  directory.
+- **`schema` finds the files beside a schema whose `$id` is relative,** and
+  takes two files that refer to each other, which it refused or crashed on.
+- **`snippets` compiles where the tsconfig sets `baseUrl` with `paths`,** or
+  maps aliases there and not the package.
+- **An Odin warning is one wherever it sits,** so a deprecated call no longer
+  gates as an error.
+- **staticcheck's keys hold when the repo is entered through a symlink.**
+- **A folder outside git is known as one whatever language git speaks.** Where
+  git's messages are translated, `schema` and `unclaimed` failed there, and a
+  bash target stopped the run.
+- **A local target's root may be spelled `web/`.** Run from inside it,
+  checkride took its file for a repo's own config.
+- **A file that opens with a byte order mark is read:** `package.json`, a
+  config and a baseline, as npm reads one.
+- **`security` reads `--audit-level high` in two words.**
+- **A lone `.markdownlint-cli2.json` no longer turns `docs` on,** since
+  markdownlint-cli2 never reads it.
+- **An opt-in custom check with no `detect` file stays out of the default
+  run,** where it showed as skipped.
+
+#### The baseline
+
+- **`checkride baseline` keeps what it didn't look at.** A capture dropped the
+  entry of a check that skipped itself and of an opt-in check. Both keep it,
+  and stderr says so.
+- **Two narrowed captures at once keep both results.** The second to finish
+  wrote back the file it had read before its checks ran.
+- **`recover` and the red-run hint find more history:** a checkride root below
+  the git root, both sides of a merge, and a repo with `log.showSignature` set.
+  `recover` also takes a sha of digits alone, says when no committed copy can
+  be read, and refuses `--exact` over a file git doesn't track whatever
+  `status.showUntrackedFiles` says.
+- **A lone baseline that can't be parsed can be recaptured where targets are
+  declared,** as it can where none are.
+- **`baseline diff` and `recover` print control characters escaped.**
+- **`--changed` says why git refused a repository,** where it blamed the ref.
+
+#### The gate, `triage` and `qa`
+
+- **`triage` and `qa` find the repo from inside a local target,** as the other
+  commands do. `triage` said there that the repo had no `check` script, and to
+  run `checkride init`.
+- **`triage` and `qa` refuse a second word.** `triage . lint` read the whole
+  repo, as if `lint` had narrowed it.
+- **Removing the `dirty` hook puts the gate back on every turn.** The gate
+  script kept waiting for an edit marker that nothing made any more. Adding
+  `dirty` later now guards a gate that was already there.
+- **Hooks installed in a local target work.** The gate looked for the edit
+  marker and for Cursor's hooks at the repo's root, and a broken config there
+  answered outside the harness's protocol.
+- **The edit guard reads a shell line better.** It denied reads such as
+  `tee copy.json < .check/summary.json`, and allowed writes such as
+  `cp x checkride.baseline.json 2>/dev/null`.
+- **The gate doesn't wait on what the check script leaves behind,** a dev
+  server, say, past two seconds.
+- **The gate says what is missing.** A launcher that isn't on the hook's `PATH`
+  is named, and a misspelled script inside `check` no longer reads as a repo
+  with no `check` script.
+- **`hooks` leaves a settings file alone when it has nothing to change,** and
+  `hooks add protect` knows a hook that pins checkride's version.
+- **`triage` explains this run, not an earlier one.** It listed an old red's
+  failures for a check script that failed before checkride ran, called a green
+  exit over failed checks a pass, and had narrow and full runs the wrong way
+  round.
+- **`triage` says when it stopped the gate itself,** at its 20-minute limit,
+  and one long line no longer breaks the size it holds its report to.
+- **`qa` places every finding it lists,** cycles and boundaries included, counts
+  functions over the unit size, and says why a check sat out.
+- **The skills' own readers read `CHECKRIDE_SUITE`** and refuse an unknown flag,
+  as `checkride triage` and `checkride qa` do.
+
+#### `init` and `doctor`
+
+- **A second `init` leaves its own hook scripts alone.** It took them for the
+  repo's shell scripts and declared a bash target for them.
+- **`init` stops before it writes anything** when `package.json` can't be
+  parsed or isn't an object.
+- **`init --add` leaves a slot that another tool fills,** and a name that
+  scaffolds nothing is exit 2.
+- **`init` and `target add` keep a JSON file's indentation and line endings.**
+- **`init` says which failing checks it left on,** and when the repo's own
+  `check` script doesn't run checkride.
+- **A new project's name works in its language.** `2048-game` and
+  `@scope/app` scaffold green, and a name Go or Rust can't take is exit 2.
+- **`doctor` reads the whole of `engines`,** upper bounds too, needs no `which`
+  program, finds a workspace's install above the package and one Yarn's pnpm
+  linker wrote, looks for a target's command where it runs, gives the reason a
+  check is off, and leaves no `.check/` behind. `runDoctor` given a `cwd` asks
+  each tool its version from there, where a `packageManager` pin decides which
+  copy answers.
+- **`target add` declares only the target asked for** where an included file
+  already declares the repo's, and leaves off the terraform checks an outer
+  root already runs.
+
+#### Stopping a run
+
+- **An interrupted `gate` or `triage` leaves no check running.** It could kill
+  the run just before that run had stopped a check that ignores SIGTERM.
+- **A stopped check's child meets its SIGKILL** though the check has exited.
+- **A run a signal ended leaves no temp file in `.check/`.**
+
+#### Reports
+
+- **A fallow too new to read gets advice that helps.** checkride told that
+  repo to upgrade fallow. It now says to pin `fallow@4`.
+- **A `--bail` run lists what it never reached,** each as skipped with
+  `not reached: --bail stopped at <check>`.
+- **A built-in that timed out says so,** as any check does.
+- **A JSON report is read with pnpm's or yarn's closing line after it.**
+- **The digest counts findings, not keys,** shows the error of a Go dependency
+  that didn't build, and lists each hanging Go test.
+- **A check writes the files of its own slot.** `"format": "biome"` wrote
+  `lint.json`, over the lint check's.
+- **`links.json` lists its findings in one order** from run to run.
+- **Dropping a target removes its files in folders too.**
+- **A step summary keeps a check's name in its cell** when the name holds a `|`.
+- **`runChecks` given one config object for two repos** reads each one's own
+  local files, where the second took the first's.
+- **go build's `too many errors` is no finding** in `checkride/findings`.
+
+### Security
+
+- **The standalone binary embeds Node 26.15.1,** up from 26.13.0, with the fixes
+  of the two security releases between them. A new Go project's `mise.toml`
+  pins Go 1.27.5, past three.
+- **A target can't lead out of the repo through a symlink.** A root that did,
+  or a script linked from elsewhere, was checked and, under `fix`, rewritten.
+- **A check's name can't lead out of the output directory.** `../notes` wrote
+  its raw files beside it.
+- **`--static-only` skips more that runs the repo's code:** an entry whose args
+  drop `exec`, so that a package script stands in for the tool, a rumdl
+  code-block tool, oxlint's plugins in an `.oxlintrc.jsonc` or above the target
+  and its `typeAware`, and a cspell reporter that is a script.
+- **An empty `PATH` entry never runs a file from the checkout.**
+
+### Contract
+
+#### Not additive
+
+- Refused with exit 2, where each ran before: a word no flag takes, after a run,
+  `fix`, `doctor`, `init` or `agent-setup`, which a tool that appends file
+  names, such as lint-staged, passes; a second word after `triage` or `qa`,
+  which take the repo's path alone; a `timeout` that isn't a number of
+  seconds, 0 or more; a check name with a `..` segment; a target root that
+  links out of the repo; a top-level custom check with the name of a target's
+  own; `use`, `command`, `args`, `changedArgs`, `fixArgs`, `detect`, `checks`,
+  `requirePins` or `note` of the wrong type, and an empty `command`; `--hook`
+  beside `--no-hook`; a flag of `init`'s given to `agent-setup`; a name in
+  `init --add` that scaffolds nothing; a project name its language can't take;
+  and, under `init` and `agent-setup`, a `package.json` that holds no object.
+- A repo that was green can turn red, since each check under "A run that was
+  green and shouldn't have been" now says what it found. The likeliest are
+  `links`, a check a `go.mod` or `Cargo.toml` root lists, an oxlint warning
+  under `denyWarnings`, and a slot whose config file wasn't detected.
+- The rust pack runs clippy under `-W warnings`, not `-D warnings`. A lint
+  fails the check with `exit_code: 0` and a `reason`, and is a `warning` in the
+  report. A Rust repo with a clippy baseline can find lints in crates no run had
+  reached.
+- No baseline masks a clippy run that stopped at an error. For a lint the code
+  or `Cargo.toml` sets to `deny` or `forbid`, set it to `warn`, which still
+  fails the check. For a custom check named `clippy` under `-D warnings`, use
+  `-W warnings`, under which its report decides, as the pack's does.
+- `doctor` can exit 1 where it exited 0: on a Node or pnpm outside `engines`,
+  and on a `package.json` that doesn't parse.
+- Baseline keys change form. A place a message names is written `…`, and six
+  fallow categories key on a name. An older baseline still masks what it did.
+  The file takes `…` at the next ratchet or full capture, and fallow's six at
+  the next full capture alone. `baseline diff` reads those six as added and
+  removed, so its `--fail-on-added` exits 1 on the change that captures them.
+- In an npm repo, a flag after the script's name in a `pnpm run` entry goes to
+  the script, as it does under pnpm. One of npm's own, such as `--if-present`,
+  goes before the name.
+- A check that failed prunes none of its keys. A fix made while it's red is
+  pruned by the next full run it passes.
+- `baseline` keeps an opt-in check's entry, and a self-skipped one's, where a
+  full capture dropped both.
+- `--static-only` skips the checks named under Security.
+- `gate` on a config above its target that can't be read answers in the
+  harness's protocol, where it was exit 2.
+- `triage` and `qa` typed inside a local target, or given one as their path,
+  report on the whole repo, where they read that directory alone. A config
+  above it that can't be loaded is exit 2.
+- The structural rules `init` scaffolds catch forms they missed: a re-export,
+  `import()`, a class expression, a barrel's top-level call. A repo that has
+  them keeps its copies.
+- Hooks written by an earlier release keep their old scripts until
+  `checkride hooks add` or `agent-setup` runs again.
+
+#### Additive
+
+- A fallow 4 report keys as fallow 3's does. A finding's `rule` in
+  `checkride/findings` is the name fallow 4's config takes, `unused-export`,
+  where fallow 3's is its report's category, `unused_exports`.
+- The exported `Adapter` type has an optional `fromMajor`, the arguments a row
+  runs from a later major of its tool on.
+- `summary.json` holds an entry for each check a `--bail` run never reached.
+- A check no baseline could mask, since its tool stopped short, lists the
+  findings the baseline doesn't hold in `new` and `new_count`. tsc's doesn't.
+- A `--config`, `package.json` or baseline may open with a byte order mark.
+- `checkride/findings` gives a fallow finding its `severity`, and a place for
+  an unlisted dependency and a duplicate export, and reads oxlint's config
+  where `repoRoot` is given. It reads a content mapper's own error in tsc's
+  output as a finding, under the mapper's code, such as `vue2304`.
+
+### Internal
+
+- `pnpm check --suite security` asks for advisories on the npm packages, the
+  tools `mise.toml` pins and the Actions the workflows use, and reads the
+  workflows with zizmor. CI runs it weekly. `docs/suites.md` describes it, for
+  a repo that wants the same.
+- The publish workflow installs its tools from no cache, since another run can
+  write one. The release workflow's `contents: write` goes to the one job that
+  needs it.
+- The dependency audit has no critical or high advisory left. cross-spawn and
+  semver cleared with a re-resolve, and tar with an override to 8, since
+  `@vvago/vale` still asks for 7. None of them ships: the package has no
+  runtime dependencies.
+- The toolchains the end-to-end tests run on move past 16 advisories, three of
+  them critical: Python 3.14.11, uv 0.13.17 and OpenTofu 1.13.13. So do the
+  examples that pinned a release with one, to fallow 3.44.0 and to vale 3.25.1
+  on tar 8.
+- The `dal-boundaries` example's policy passes on the fallow it now pins. Since
+  3.31 fallow judges an import through a barrel by the file behind it, so the
+  app's use of each domain's `index.ts` failed. `publicFiles` now names those
+  files as the way in.
+- The dev tools move to their current releases, the scaffold's among them, and
+  so do the pins of the tools it doesn't write: prettier 3.10.3, biome 2.6.12,
+  jest 30.5.2, eslint 10.17.0, knip 6.59.0, stryker 10.3.0 and
+  `@arethetypeswrong/cli` 0.18.6. The examples stay on fallow 3. stryker runs on
+  TypeScript 7 as it is since 10.2.0, so its config drops the way round that.
+- Helpers that were written out several times now live once: a file read as
+  text, an error's message, a parsed JSON object, a semver range, the directory
+  a check runs in, and whether one path holds another. `semver.ts` reads
+  `engines` as npm does.
+- The conformance suite has no promise left that is expected to fail.
+- CI uploads the `.check/` report again: `upload-artifact` leaves out a
+  dot-directory unless told, here and in the workflows the docs give. The step
+  that prints a failing check's output reads its JSON report too, and a release
+  can't publish a short `SHA256SUMS`.
+- The end-to-end tests spawn the Node they run on, and the rule that holds that
+  covers the helper they use.
+- `SECURITY.md` says the latest release gets fixes. It named a 1.x release, and
+  there is none.
+- `pnpm mutation` starts where the `node` on `PATH` is a mise shim. mise refused
+  the sandbox's copy of `mise.toml`, so each test that spawned a package manager
+  there failed, and no mutant ran.
+
 ## [0.27.6] - 2026-12-26
 
 ### Fixed
@@ -5582,6 +5955,7 @@ The first real release. (`0.0.0` was a name-claim placeholder.)
 - Flags: `--only`, `--skip`, `--bail`, `--json`, `--changed`, `--all`,
   `--include`.
 
+[0.28.0]: https://www.npmjs.com/package/checkride/v/0.28.0
 [0.27.6]: https://www.npmjs.com/package/checkride/v/0.27.6
 [0.27.5]: https://www.npmjs.com/package/checkride/v/0.27.5
 [0.27.4]: https://www.npmjs.com/package/checkride/v/0.27.4

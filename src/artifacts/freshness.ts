@@ -38,6 +38,20 @@ export function runWindowStart(summary: Summary): number | null {
   return stamped - summary.total_duration_ms;
 }
 
+/**
+ * Tolerance for a file written moments after a clock reading. File mtimes come
+ * from the kernel's coarse (timer-tick) clock on Linux while `Date.now()` does
+ * not, so a summary written *after* the reading routinely lands a few
+ * milliseconds behind it: measured at ~47% of writes on overlayfs, and never
+ * once on APFS.
+ */
+const MTIME_TOLERANCE_MS = 1000;
+
+/** The earliest mtime a file written by a run started at `startedMs` can carry. */
+export function writtenFrom(startedMs: number): number {
+  return startedMs - MTIME_TOLERANCE_MS;
+}
+
 /** Classify one artifact's mtime against the window from {@link runWindowStart}. */
 export function classifyFreshness(mtimeMs: number, windowStart: number | null): Freshness {
   if (windowStart === null) return UNKNOWN;

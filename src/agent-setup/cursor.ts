@@ -65,7 +65,7 @@ const HARNESS: HarnessName = 'cursor';
  * or respelled as `--harness=cursor` is still found, refreshed in place and
  * removed, and never joined by a second one.
  */
-const PROTECT_COMMAND = /(?:^|[\s/"'=;&|(])checkride\s+(?:-\S+\s+)*protect(?=$|[\s"';&|)])/;
+const PROTECT_COMMAND = /(?:^|[\s/"'=;&|(])checkride(?:@[^\s"']+)?\s+(?:-\S+\s+)*protect(?=$|[\s"';&|)])/;
 
 /**
  * Whether `entry` gets the command form of `protect`: every entry that isn't

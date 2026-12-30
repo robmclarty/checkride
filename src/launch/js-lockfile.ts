@@ -14,13 +14,16 @@
  * property that lets a green run mean the same thing locally and in CI.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { isRecord } from '../json.js';
+import { isRecord, parseRecord } from '../json.js';
 import { TOOLS } from '../packs/index.js';
+import { readText } from '../read.js';
+import { lowestMajor } from '../semver.js';
 import type { PackageManager } from './package-manager.js';
 import { LOCKFILE_NAMES } from './package-manager.js';
+import { translateExec } from './translate.js';
 import { dirsUpTo } from './walk.js';
 
 /**
@@ -66,18 +69,58 @@ function npmPackage(tool: string): string {
   return TOOLS.find((t) => t.bin === tool)?.npm ?? tool;
 }
 
-/** Read and parse a JSON object, or `null` when the file is missing or isn't one. */
-function readJsonObject(file: string): Record<string, unknown> | null {
-  try {
-    const value: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    return isRecord(value) ? value : null;
-  } catch {
-    return null;
-  }
+/** The `package.json` nearest `cwd`, up to `repo`, parsed, or `null` when there is none or it isn't an object. */
+function nearestManifest(cwd: string, repo: string): Record<string, unknown> | null {
+  const file = dirsUpTo(cwd, repo).map((dir) => join(dir, 'package.json')).find((f) => existsSync(f));
+  return file === undefined ? null : parseRecord(readText(file));
+}
+
+/** Where a tool runs: its directory, the repo root a search from it stops at, and the package manager that launches it. */
+type ToolSite = { cwd: string; repo: string; pm: PackageManager };
+
+/**
+ * Whether `script` only runs `tool`: its name and nothing else, or yarn 4's
+ * `run -T <tool>`, the one way a workspace package reaches a copy only its
+ * root depends on, which `yarn exec` can't find.
+ */
+function handsOver(script: string, tool: string): boolean {
+  const words = script.trim().split(/\s+/);
+  const [run, top, name] = words[0] === 'yarn' ? words.slice(1) : words;
+  return script.trim() === tool || (run === 'run' && (top === '-T' || top === '--top-level') && name === tool);
+}
+
+/**
+ * Whether a script would run in `tool`'s place: `yarn <tool>` runs the
+ * script of that name first, where the nearest `package.json` has one that
+ * does more than hand over to the tool ({@link handsOver}). No other launcher
+ * runs a script.
+ */
+export function scriptShadows(tool: string, site: ToolSite): boolean {
+  if (site.pm !== 'yarn') return false;
+  const scripts = nearestManifest(site.cwd, site.repo)?.['scripts'];
+  const script = isRecord(scripts) ? scripts[tool] : undefined;
+  return typeof script === 'string' && !handsOver(script, tool);
+}
+
+/**
+ * The spawn that runs `tool` with `args` through the project's package
+ * manager, `pnpm exec <tool>` for one ({@link translateExec}). A tool a script
+ * would take the place of runs through `yarn exec`, which never runs a script.
+ */
+export function toolSpawn(tool: string, args: readonly string[], site: ToolSite): { command: string; args: string[] } {
+  const spawn = translateExec('pnpm', ['exec', tool, ...args], site.pm);
+  return scriptShadows(tool, site) ? { ...spawn, args: ['exec', '--', ...spawn.args] } : spawn;
 }
 
 /** The `package.json` dependency blocks a lockfile installs from. */
 const DEPENDENCY_KEYS = ['dependencies', 'devDependencies', 'optionalDependencies'] as const;
+
+/** The range `pkg`, a parsed `package.json`, asks for of `tool`'s package, or `undefined` when it doesn't depend on it. */
+function declaredRange(pkg: Record<string, unknown> | null, tool: string): unknown {
+  const name = npmPackage(tool);
+  const deps = DEPENDENCY_KEYS.map((key) => pkg?.[key]).filter(isRecord).find((block) => Object.hasOwn(block, name));
+  return deps?.[name];
+}
 
 /**
  * Whether the `js-lockfile` source declares `tool` for a check in `cwd`: its
@@ -86,19 +129,12 @@ const DEPENDENCY_KEYS = ['dependencies', 'devDependencies', 'optionalDependencie
  * installs that directory from.
  */
 export function jsLockfileDeclares(cwd: string, repo: string, tool: string): boolean {
-  const manifest = dirsUpTo(cwd, repo).map((dir) => join(dir, 'package.json')).find((file) => existsSync(file));
-  if (manifest === undefined) return false;
-  const pkg = readJsonObject(manifest);
-  const name = npmPackage(tool);
-  return DEPENDENCY_KEYS.some((key) => {
-    const deps = pkg?.[key];
-    return typeof deps === 'object' && deps !== null && Object.hasOwn(deps, name);
-  });
+  return declaredRange(nearestManifest(cwd, repo), tool) !== undefined;
 }
 
 /** The version of the package `pkg` installed under `dir/node_modules`, from its `package.json`, or `undefined` when none is there. */
 export function installedVersion(dir: string, pkg: string): string | undefined {
-  const version = readJsonObject(join(dir, 'node_modules', pkg, 'package.json'))?.['version'];
+  const version = parseRecord(readText(join(dir, 'node_modules', pkg, 'package.json')))?.['version'];
   return typeof version === 'string' && version !== '' ? version : undefined;
 }
 
@@ -120,6 +156,18 @@ export function jsLockfileVersion(cwd: string, repo: string, tool: string): stri
 }
 
 /**
+ * The major of the `tool` a check in `cwd` runs: the installed copy's, or,
+ * with nothing installed to ask, as under Plug'n'Play, the lowest that the
+ * nearest `package.json` to name it admits. `undefined` where neither says,
+ * as a `catalog:` range doesn't.
+ */
+export function jsLockfileMajor(cwd: string, repo: string, tool: string): number | undefined {
+  const declared = (): unknown => dirsUpTo(cwd, repo).map((dir) => declaredRange(parseRecord(readText(join(dir, 'package.json'))), tool)).find((range) => range !== undefined);
+  const release = jsLockfileVersion(cwd, repo, tool) ?? declared();
+  return typeof release === 'string' ? lowestMajor(release, '*') : undefined;
+}
+
+/**
  * Why a check whose tool this repo never installed may not spawn under `pm`, or
  * `null` when it may.
  *
@@ -132,22 +180,20 @@ export function jsLockfileVersion(cwd: string, repo: string, tool: string): stri
  *
  * Scoped to the launchers that *have* such a cache ({@link
  * execUsesGlobalCache}): `pnpm exec` and `yarn` resolve from the project tree
- * already, and pre-flighting Yarn PnP — which has no `node_modules/.bin` — would
- * report every tool missing. `everyManager` widens it to every manager but a
- * PnP install, for a `--static-only` run, where a tool missing from the tree
- * means the repo isn't installed, so its check skips rather than spawn a
- * launcher that fails (R13.4).
+ * already, and pre-flighting an install that writes no `node_modules/.bin`
+ * ({@link writesNoBins}) would report every tool missing. `everyManager` widens
+ * it to every manager but such an install, for a `--static-only` run, where a
+ * tool missing from the tree means the repo isn't installed, so its check skips
+ * rather than spawn a launcher that fails (R13.4), and for `yarn exec`, which
+ * also runs a copy from `PATH`.
  */
 export function missingToolRefusal(
   slot: string,
-  command: string,
-  args: readonly string[],
-  ctx: { cwd: string; pm: PackageManager; everyManager?: boolean },
+  tool: string,
+  ctx: { cwd: string; pm: PackageManager; everyManager: boolean },
 ): string | null {
-  const preflights = execUsesGlobalCache(ctx.pm) || (ctx.everyManager === true && !isPnPInstall(ctx.cwd));
-  if (!preflights) return null;
-  const tool = execTool(command, args);
-  if (!tool || resolveSlotTool(ctx.cwd, tool)) return null;
+  const preflights = execUsesGlobalCache(ctx.pm) || (ctx.everyManager && !writesNoBins(ctx.cwd));
+  if (!preflights || tool === '' || resolveSlotTool(ctx.cwd, tool)) return null;
   return [
     `checkride: the \`${slot}\` slot needs \`${tool}\`, which is not installed in this project.`,
     '',
@@ -215,6 +261,17 @@ export function resolveSlotTool(cwd: string, tool: string, exists: (p: string) =
  */
 const PNP_FILES = ['.pnp.cjs', '.pnp.js', '.pnp.data.json'] as const;
 
+/** Where Yarn's pnpm linker keeps the packages it links, in an install that has a `node_modules/` but no `.bin` in it. */
+const LINKER_STORE = join('node_modules', '.store');
+
+/** Whether `cwd`, or a directory above it up to the top of the repo, holds one of `paths`. */
+function holdsAny(cwd: string, paths: readonly string[], exists: (p: string) => boolean): boolean {
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    if (paths.some((p) => exists(join(dir, p)))) return true;
+    if (isRepoRoot(dir, exists) || dirname(dir) === dir) return false;
+  }
+}
+
 /**
  * Whether this project is installed under Yarn PnP, where there is no
  * `node_modules/` tree at all.
@@ -226,7 +283,12 @@ const PNP_FILES = ['.pnp.cjs', '.pnp.js', '.pnp.data.json'] as const;
  * package manager's own resolution rather than a path — instead of guessing.
  */
 export function isPnPInstall(cwd: string, exists: (p: string) => boolean = existsSync): boolean {
-  return PNP_FILES.some((f) => exists(join(cwd, f)));
+  return holdsAny(cwd, PNP_FILES, exists);
+}
+
+/** Whether a yarn install here writes no `node_modules/.bin`, so only yarn can say where a tool is: Plug'n'Play's, or its pnpm linker's. */
+export function writesNoBins(cwd: string, exists: (p: string) => boolean = existsSync): boolean {
+  return holdsAny(cwd, [...PNP_FILES, LINKER_STORE], exists);
 }
 
 /**

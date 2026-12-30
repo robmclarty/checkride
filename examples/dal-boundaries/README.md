@@ -212,7 +212,7 @@ is red.
    `domains/<name>/`. The zone patterns are globs over these names; the
    convention is what makes new domains free.
 3. **Copy [`fallow.toml`](./fallow.toml)'s boundaries block** and rename zones to
-   match your tree.
+   match your tree. It needs fallow 3.44 or later, the first with `publicFiles`.
 4. **Copy the ownership check** and adjust the two regexes to your import style.
 5. Turn on `requireAllFiles` last — it will find the files nobody has thought
    about in a while, which is the point, but you want the rest passing first.

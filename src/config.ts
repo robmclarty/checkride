@@ -23,7 +23,7 @@
  * checks join only where the repo declares none of that name.
  */
 
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 
@@ -31,21 +31,26 @@ import type { Adapter, AdapterOptions, Order, SchemaRule as SchemaRuleFields, Sl
 import { SCHEMA_SLOT, SLOTS } from './adapters.js';
 import { runtime } from './channel.js';
 import type { Root } from './contain.js';
-import { locatedSync, repoRoot } from './contain.js';
-import { isRecord } from './json.js';
+import { locatedSync, realPath, repoRoot } from './contain.js';
+import { errorMessage } from './errors.js';
+import { isRecord, isStringArray, keysOf, parseRecord, withoutMark } from './json.js';
 import { schemaRulesProblem } from './schema/index.js';
 import type { Suite } from './suite.js';
 import { declaresItsChecks, DEFAULT_SUITE } from './suite.js';
-import { chainCanRun, dirsUpTo, pinChain, pinDeclaration } from './launch/index.js';
+import { chainCanRun, dirsUpTo, execTool, jsLockfileMajor, pinChain, pinDeclaration } from './launch/index.js';
 import type { Pack } from './packs/index.js';
-import { PACKS } from './packs/index.js';
+import { packNamed, PACKS } from './packs/index.js';
+import { readText } from './read.js';
 import type { DeclaringFile, Target, TsTarget } from './targets/index.js';
 import {
+  checkEntries,
   checkKeys,
+  checkName,
   composedEntry,
   configProblem,
   configuredTargets,
   declaresLocal,
+  declaresTargets,
   heldByLocal,
   implicitPack,
   includedDir,
@@ -58,6 +63,7 @@ import {
   localFileProblem,
   localTargetsProblem,
   markerAt,
+  normalizeRoot,
   presetProblem,
   show,
   outputFileProblem,
@@ -169,8 +175,8 @@ export type UseConfig = Noted & {
   exemplars?: string;
   /**
    * Override the slot's opt-in status. `true` configures the slot *without*
-   * opting it into the default run — the escape hatch from "naming a slot opts
-   * it in": run it only with `--all`/`--include <slot>`. Handy for a slot you
+   * opting it into the default run — the escape hatch from "naming a slot's
+   * tool opts it in": run it only with `--all`/`--include <slot>`. Handy for a slot you
    * want configured (for example `attw` with a profile) but reserved for the full
    * sweep. `false` forces the slot into the default run. Absent → the slot's
    * catalogue default (see {@link ResolvedCheck.explicit}).
@@ -371,11 +377,12 @@ export type ResolvedCheck = {
    */
   order?: Order;
   /**
-   * True when `checks` names this slot explicitly (a non-`false` config entry).
-   * An explicit entry opts an otherwise opt-in slot into the default run — so
-   * `"format": "prettier"` runs without `--include` (see `selectChecks`). A
-   * config `optIn: true` clears this (configure-without-opting-in): the slot is
-   * marked opt-in and left out of the default run despite being named.
+   * True when `checks` names this slot's tool, which opts an otherwise opt-in
+   * slot into the default run — so `"format": "prettier"` runs without
+   * `--include` (see `selectChecks`). An entry that only tunes the slot doesn't,
+   * unless detection finds it no tool, when the run lists it as skipped and says
+   * so. A config `optIn: true` clears this (configure-without-opting-in): the
+   * slot is marked opt-in and left out of the default run despite being named.
    */
   explicit?: boolean;
   /**
@@ -385,15 +392,12 @@ export type ResolvedCheck = {
   origin?: CheckOrigin;
   /**
    * With `origin: 'detected'`, the signal that matched, in the form the summary
-   * records as `detected_by`: the `detect` file, `package.json: scripts.<name>`
-   * (`detectScript`) or `package.json: <pkg>` (`detectDeps`).
+   * records as `detected_by`: the `detect` file, a file and the table it
+   * opens (`detectTable`), `package.json: scripts.<name>` (`detectScript`),
+   * `package.json: <pkg>` (`detectDeps`), or a file and the key that pins
+   * the tool (`detectPin`).
    */
   detectedBy?: string;
-  /**
-   * The same signal as {@link detectedBy}, in its older form: a `detect` file,
-   * `scripts.<name>` or `dependency '<pkg>'`. Kept for callers that read it.
-   */
-  detectedVia?: string;
   /**
    * A custom check's declared {@link CustomCheck.skipExitCode}, validated.
    * Absent on every adapter-backed check and on custom checks that declare none.
@@ -485,6 +489,23 @@ function unknownKeyWarnings(own: Record<string, unknown>, file: string): string[
   return Object.keys(own)
     .filter((key) => !CONFIG_KEYS.has(key))
     .map((key) => `checkride: ${file} has an unknown top-level key ${JSON.stringify(key)}, which nothing reads (the keys are ${known})`);
+}
+
+/** Every slot of the catalogue, by name: a check under any other name is the repo's own. */
+const SLOT_NAMES: ReadonlySet<string> = new Set(SLOTS.map((s) => s.name));
+
+/**
+ * One warning for each check of the repo's own that no entry of `config` gives
+ * a command: a misspelled `command`, or a slot's name misspelled, leaves the
+ * check out of every run, and nothing else would say so. A name's entries
+ * count together, over every block, since one block can tune the command
+ * another gives, and a name they only switch off means what it says.
+ */
+function idleCheckWarnings(config: CheckrideConfig, file: string): string[] {
+  const named = Map.groupBy(checkEntries(config).filter(([, entry]) => entry !== false && entry !== null), ([name]) => name);
+  return [...named]
+    .filter(([name, entries]) => !SLOT_NAMES.has(name) && !entries.some(([, entry]) => isCustomCheck(entry)))
+    .map(([name]) => `checkride: ${file} has a check ${JSON.stringify(name)} that gives no command, so it never runs (a check whose name isn't a slot's needs a "command"; the slots are ${[...SLOT_NAMES].join(', ')})`);
 }
 
 /**
@@ -621,11 +642,6 @@ function checkNote(entry: { note?: unknown }, context: string): void {
   }
 }
 
-/** True for an array whose every element is a string. */
-function isStringArray(v: unknown): v is string[] {
-  return Array.isArray(v) && v.every((e) => typeof e === 'string');
-}
-
 /** True when `src` compiles as a regular expression. */
 function isRegexSource(src: string): boolean {
   try {
@@ -746,13 +762,52 @@ const PACK_SLOTS: ReadonlySet<string> = new Set(SLOTS.filter((s) => s.scope === 
 /** The repo-scope slots, which run once for the whole repo and no target's checks configure. */
 const REPO_SLOTS: ReadonlySet<string> = new Set(SLOTS.filter((s) => s.scope === 'repo').map((s) => s.name));
 
-/** The packs with an adapter named `adapter` for `slot`. Adapter names are unique per slot, so it's at most one. */
-function packsWith(adapter: string, slot: string): string[] {
-  return Object.values(PACKS).filter((p) => p.adapters.some((a) => a.name === adapter && a.slot === slot)).map((p) => p.name);
+/** The adapter a raw entry picks, by its name or `{ use }`, or `null` for one that picks none. */
+function pickedAdapter(entry: unknown): string | null {
+  if (typeof entry === 'string') return entry;
+  return isRecord(entry) && typeof entry['use'] === 'string' ? entry['use'] : null;
 }
 
 /**
- * `base`, a preset an `extends` names, with each top-level tool pick for a
+ * The pack whose adapter a raw `entry` for `slot` picks, or `null` for one
+ * that picks no target-scope tool, or a tool no pack has. Adapter names are
+ * unique per slot, so no two packs have it.
+ */
+function pickedPack(slot: string, entry: unknown): string | null {
+  const adapter = pickedAdapter(entry);
+  if (adapter === null || !PACK_SLOTS.has(slot)) return null;
+  return Object.values(PACKS).find((p) => p.adapters.some((a) => a.name === adapter && a.slot === slot))?.name ?? null;
+}
+
+/** A slot's place in a pack's block, `packs.<pack>.checks.<slot>`. */
+type PackSlot = { slot: string; pack: string };
+
+/**
+ * What an `extends` chain's files give, merged so far: their `keys`, and
+ * where each top-level tool pick among them `moved` ({@link placedPicks}), so
+ * that a later file's top level still says what becomes of one
+ * ({@link laidOver}).
+ */
+type Merged = { keys: Record<string, unknown>; moved: readonly PackSlot[] };
+
+/** `keys` with none of their picks moved. */
+function unmoved(keys: Record<string, unknown>): Merged {
+  return { keys, moved: [] };
+}
+
+/** What `packs.<pack>.checks` holds in `keys`, empty when there is no such block. */
+function packChecks(keys: Record<string, unknown>, pack: string): Record<string, unknown> {
+  const block = isRecord(keys['packs']) ? keys['packs'][pack] : undefined;
+  return isRecord(block) && isRecord(block['checks']) ? block['checks'] : {};
+}
+
+/** `keys` with each of `entries` merged into its place. */
+function intoPacks(keys: Record<string, unknown>, entries: readonly (PackSlot & { entry: unknown })[]): Record<string, unknown> {
+  return entries.reduce((merged, { slot, pack, entry }) => deepMerge(merged, { packs: { [pack]: { checks: { [slot]: entry } } } }), keys);
+}
+
+/**
+ * `own`, the keys of a preset's file, with each top-level tool pick for a
  * target-scope slot that can't apply at the top level moved into the
  * `packs.<pack>.checks` block of the pack whose adapter it names, so it
  * reaches only the checks that can run it, as a defaults file's does. A pick
@@ -764,60 +819,74 @@ function packsWith(adapter: string, slot: string): string[] {
  * pack can run stays where it is, and deep-merges with the repo's own entry
  * as it always has; so does one that names no pack's adapter, a custom
  * command, and an entry that only switches a slot off or tunes it. The
- * preset's own pack block wins over a pick moved into it.
+ * file's own pack block wins over a pick moved into it.
  */
-function placedPicks(base: Record<string, unknown>, repo: RepoShape): Record<string, unknown> {
-  const checks = base['checks'];
-  if (!isRecord(checks)) return base;
-  const top: Record<string, unknown> = {};
-  const moved = new Map<string, Record<string, unknown>>();
-  for (const [slot, entry] of Object.entries(checks)) {
-    const owners = movesTo(slot, entry, repo);
-    if (owners.length === 0) top[slot] = entry;
-    for (const pack of owners) moved.set(pack, { ...moved.get(pack), [slot]: entry });
-  }
-  if (moved.size === 0) return base;
-  return { ...base, checks: top, packs: withPicks(isRecord(base['packs']) ? base['packs'] : {}, moved) };
-}
-
-/** The adapter a raw entry picks, by its name or `{ use }`, or `null` for one that picks none. */
-function pickedAdapter(entry: unknown): string | null {
-  if (typeof entry === 'string') return entry;
-  return isRecord(entry) && typeof entry['use'] === 'string' ? entry['use'] : null;
+function placedPicks(own: Record<string, unknown>, repo: RepoShape): Merged {
+  const checks = own['checks'];
+  if (!isRecord(checks)) return unmoved(own);
+  const moves = Object.entries(checks).flatMap(([slot, entry]) => {
+    const pack = pickedPack(slot, entry);
+    return pack === null || (pack === repo.pack && !repo.targets) ? [] : [{ slot, pack, entry }];
+  });
+  const landed = moves.filter(({ slot, pack }) => !Object.hasOwn(packChecks(own, pack), slot));
+  const top = Object.fromEntries(Object.entries(checks).filter(([slot]) => !moves.some((m) => m.slot === slot)));
+  return { keys: intoPacks({ ...own, checks: top }, landed), moved: landed.map(({ slot, pack }) => ({ slot, pack })) };
 }
 
 /**
- * The packs a preset's top-level `entry` for `slot` moves to: the one whose
- * adapter it picks, unless the pick can apply at the top level, which a repo
- * without targets whose root's pack has that adapter lets it. None for an
- * entry that picks no target-scope tool, or one no pack has.
+ * `above`, a later file of a chain, merged over `below`, the ones before it.
+ * What `above` says at its top level of a slot whose pick moved reaches the
+ * pick too, so a `false` there drops the check and tuning tunes it, wherever
+ * the pick went.
  */
-function movesTo(slot: string, entry: unknown, repo: RepoShape): string[] {
-  const adapter = pickedAdapter(entry);
-  if (adapter === null || !PACK_SLOTS.has(slot)) return [];
-  const owners = packsWith(adapter, slot);
-  return !repo.targets && owners.includes(repo.pack) ? [] : owners;
+function laidOver(below: Merged, above: Merged): Merged {
+  const said = isRecord(above.keys['checks']) ? above.keys['checks'] : {};
+  const settled = below.moved.flatMap(({ slot, pack }) => {
+    const entry = settledPick(packChecks(below.keys, pack)[slot], said[slot]);
+    return entry === undefined ? [] : [{ slot, pack, entry }];
+  });
+  // A pick `above` writes over in the pack's own block is that block's from here on.
+  const still = below.moved.filter(({ slot, pack }) => !Object.hasOwn(packChecks(above.keys, pack), slot));
+  return { keys: deepMerge(intoPacks(below.keys, settled), above.keys), moved: [...still, ...above.moved] };
 }
 
-/** `packs` with each pack's moved `picks` under the `checks` its block already holds, which win. */
-function withPicks(packs: Record<string, unknown>, moved: ReadonlyMap<string, Record<string, unknown>>): Record<string, unknown> {
-  const out = { ...packs };
-  for (const [pack, picks] of moved) {
-    const current = out[pack];
-    const block = isRecord(current) ? current : {};
-    const own = isRecord(block['checks']) ? block['checks'] : {};
-    out[pack] = { ...block, checks: { ...picks, ...own } };
-  }
-  return out;
+/**
+ * What `said`, a later file's top-level entry for a slot, makes of the moved
+ * `pick`, or `undefined` when it leaves the pick alone: it says nothing, or
+ * picks a tool or a command of its own, which can only be for another pack.
+ */
+function settledPick(pick: unknown, said: unknown): unknown {
+  if (said === false) return false;
+  if (!isRecord(said) || 'use' in said || 'command' in said) return undefined;
+  const use = pickedAdapter(pick);
+  return use === null ? said : { use, ...said };
+}
+
+/**
+ * `own`, the keys of a preset's file, over `presets`, the ones it extends,
+ * with its tool picks placed ({@link placedPicks}). As any later entry does, a
+ * pick replaces what they say of its slot at their top level, or merges with
+ * it where both are objects, and it takes that along when it moves. So a base
+ * preset's `"test": false` doesn't outlive the `"test": "vitest"` of the
+ * preset that extends it, for a go target any more than for a ts one.
+ */
+function extending(presets: Merged, own: Record<string, unknown>, repo: RepoShape): Merged {
+  const picks = isRecord(own['checks']) ? own['checks'] : {};
+  const said = Object.entries(isRecord(presets.keys['checks']) ? presets.keys['checks'] : {});
+  const replaced = said.filter(([slot]) => pickedPack(slot, picks[slot]) !== null);
+  if (replaced.length === 0) return laidOver(presets, placedPicks(own, repo));
+  const rest = said.filter((entry) => !replaced.includes(entry));
+  const below = { ...presets, keys: { ...presets.keys, checks: Object.fromEntries(rest) } };
+  return laidOver(below, placedPicks(deepMerge({ checks: Object.fromEntries(replaced) }, own), repo));
 }
 
 /** Read and parse a config file into an object, or throw a friendly error. */
 function parseConfigJson(absPath: string, chain: Chain): Record<string, unknown> {
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(absPath, 'utf8'));
+    raw = JSON.parse(withoutMark(readFileSync(absPath, 'utf8')));
   } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
+    const reason = errorMessage(err);
     invalidConfig(chain.label === chain.root ? reason : `${reason} (in ${chain.label})`, err, chain.root);
   }
   if (!isRecord(raw)) invalidConfig(`${chain.label} is not a JSON object`, undefined, chain.root);
@@ -848,25 +917,29 @@ function assertExtendsEntry(spec: unknown, chain: Chain): asserts spec is string
   }
 }
 
-/** Resolve and left-to-right merge every base config named in `specs`, which the file at `absPath` extends. */
-function resolveExtends(specs: readonly unknown[], absPath: string, chain: Chain): Record<string, unknown> {
+/**
+ * Resolve and left-to-right merge every base config named in `specs`, which
+ * the file at `absPath` extends. A local target's file takes from each only
+ * what such a file may hold ({@link heldByLocal}).
+ */
+function resolveExtends(specs: readonly unknown[], absPath: string, chain: Chain): Merged {
   const { label, root } = chain;
   const require = createRequire(absPath);
-  let merged: Record<string, unknown> = {};
+  let merged = unmoved({});
   for (const spec of specs) {
     assertExtendsEntry(spec, chain);
     let baseAbs: string;
     try {
       baseAbs = require.resolve(spec);
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
+      const reason = errorMessage(err);
       invalidConfig(`cannot resolve extends "${spec}" (in ${label}): ${reason}`, err, root);
     }
     if (chain.local !== undefined && isFilePath(spec)) baseAbs = containedPreset(baseAbs, spec, chain, chain.local);
     const base = resolveConfigFile(baseAbs, { ...chain, stack: [...chain.stack, absPath], label: relative(process.cwd(), baseAbs) });
-    const problem = presetProblem(base, spec, label) ?? presetIncludeProblem(base, spec, chain);
+    const problem = presetProblem(base.keys, spec, label) ?? presetIncludeProblem(base.keys, spec, chain);
     if (problem !== null) invalidConfig(problem, undefined, root);
-    merged = deepMerge(merged, placedBase(base, chain));
+    merged = laidOver(merged, chain.local === undefined ? base : unmoved(heldByLocal(base.keys, REPO_SLOTS)));
   }
   return merged;
 }
@@ -879,17 +952,6 @@ function resolveExtends(specs: readonly unknown[], absPath: string, chain: Chain
 function presetIncludeProblem(base: Record<string, unknown>, spec: string, chain: Chain): string | null {
   if (chain.local !== undefined || !('include' in base)) return null;
   return `extends ${show(spec)} sets include (in ${chain.label}): a preset can't know a repo's files, so only the repo's own config may include them`;
-}
-
-/**
- * `base`, a preset, as the file that extends it takes it: a local target's
- * file takes only what such a file may hold ({@link heldByLocal}), a repo's
- * config has each tool pick placed where it can run ({@link placedPicks}),
- * and a defaults file takes it whole.
- */
-function placedBase(base: Record<string, unknown>, chain: Chain): Record<string, unknown> {
-  if (chain.local !== undefined) return heldByLocal(base, REPO_SLOTS);
-  return chain.repo === undefined ? base : placedPicks(base, chain.repo);
 }
 
 /**
@@ -910,17 +972,19 @@ function containedPreset(abs: string, spec: string, chain: Chain, local: LocalCh
  * Read, parse, and fully resolve a config file's `extends` chain into a single
  * merged object, with `extends` folded away. Each file's own unknown keys are
  * reported as it's read, before presets merge in, so a warning names the file
- * that holds the key, the repo's own or a preset.
+ * that holds the key, the repo's own or a preset. Each preset of a repo's
+ * config has its tool picks placed where they can run ({@link placedPicks});
+ * the repo's own stay where it wrote them.
  */
-function resolveConfigFile(absPath: string, chain: Chain): Record<string, unknown> {
+function resolveConfigFile(absPath: string, chain: Chain): Merged {
   if (chain.stack.includes(absPath)) {
     invalidConfig(`circular extends: ${[...chain.stack, absPath].map((p) => relative(process.cwd(), p)).join(' -> ')}`, undefined, chain.root);
   }
   const parsed = parseConfigJson(absPath, chain);
   if (chain.warn !== undefined) for (const warning of keyWarnings(parsed, chain)) chain.warn(warning);
   const { extends: ext, ...own } = parsed;
-  const merged = resolveExtends(normalizeExtends(ext), absPath, rootedChain(chain, own));
-  return deepMerge(merged, own);
+  const presets = resolveExtends(normalizeExtends(ext), absPath, rootedChain(chain, own));
+  return chain.repo === undefined || chain.stack.length === 0 ? laidOver(presets, unmoved(own)) : extending(presets, own, chain.repo);
 }
 
 /** The warnings for what the file `parsed`, which `chain` names, holds that nothing reads: a local chain's by what a local file holds. */
@@ -935,7 +999,7 @@ function keyWarnings(parsed: Record<string, unknown>, chain: Chain): string[] {
  */
 function rootedChain(chain: Chain, own: Record<string, unknown>): Chain {
   if (chain.repo === undefined || chain.stack.length > 0) return chain;
-  return { ...chain, repo: { ...chain.repo, targets: own['targets'] !== undefined } };
+  return { ...chain, repo: { ...chain.repo, targets: declaresTargets(own) } };
 }
 
 /**
@@ -946,12 +1010,16 @@ function rootedChain(chain: Chain, own: Record<string, unknown>): Chain {
  * name, for the errors resolution finds later. A config with local targets
  * is held to them composed with their files, named `localFile` at each root,
  * so a broken local file stops the load; the config comes back as written.
+ * `local.warn` hears about each check that gives nothing to run.
  */
 function validated(config: Record<string, unknown>, cwd: string, file: string, local: { file: string; warn?: ConfigWarning; named?: boolean }): CheckrideConfig {
   if (file !== CONFIG_FILE) LABELS.set(config, file);
   if (local.named === true) NAMED.add(config);
   // Composing holds the composed config to every rule, so only a config with no local target is left to check here.
-  if (composed(config, cwd, local.file, local.warn) === config) assertShape(config, cwd, local.file);
+  const whole = composed(config, cwd, local.file, local.warn);
+  if (whole === config) assertShape(config, cwd, local.file);
+  else COMPOSED.set(config, { at: resolve(cwd, local.file), whole });
+  if (local.warn !== undefined) for (const warning of idleCheckWarnings(whole, file)) local.warn(warning);
   return config;
 }
 
@@ -976,8 +1044,13 @@ function shapeProblem(
   return configProblem(config, { cwd, layer, schemas: schemaRulesProblem, ...files });
 }
 
-/** Each config composed with the files it includes and its local targets' files, by the name those files went by. */
-const COMPOSED = new WeakMap<object, Map<string, CheckrideConfig>>();
+/**
+ * Each loaded config composed with the files it includes and its local
+ * targets' files, and the config file `at` whose repo they were read in. A
+ * config a caller built is never here, since the same object may be handed in
+ * for two repos, or again once a file has changed.
+ */
+const COMPOSED = new WeakMap<object, { at: string; whole: CheckrideConfig }>();
 
 /** The composed configs, each of which composes to itself. */
 const WHOLE = new WeakSet<object>();
@@ -1002,13 +1075,13 @@ const INCLUDED_BY = new WeakMap<object, ReadonlyMap<string, string>>();
  * A config with neither comes back as it is, and so does one already
  * composed. The composed config is held to every rule a config keeps, so a
  * broken included or local file is the friendly config error, naming that
- * file. Read once per config: a second call returns the first one's answer,
- * and warns about nothing again.
+ * file. A loaded config's files are read once, as it loads: a later call
+ * returns that answer, and warns about nothing again.
  */
 function composed(config: CheckrideConfig, cwd: string, fileName: string, warn?: ConfigWarning): CheckrideConfig {
   if (WHOLE.has(config) || (config.include === undefined && !declaresLocal(config.targets))) return config;
-  const known = COMPOSED.get(config)?.get(fileName);
-  if (known !== undefined) return known;
+  const known = COMPOSED.get(config);
+  if (known?.at === resolve(cwd, fileName)) return known.whole;
   const label = labelOf(config);
   const read: LocalRead = { cwd, contain: repoRoot(cwd), label, ...(warn === undefined ? {} : { warn }) };
   const joined = withIncluded(config, fileName, read);
@@ -1016,7 +1089,6 @@ function composed(config: CheckrideConfig, cwd: string, fileName: string, warn?:
   if (label !== CONFIG_FILE) LABELS.set(whole, label);
   assertShape(whole, cwd, fileName, joined.declaredIn);
   remember(whole, joined);
-  COMPOSED.set(config, new Map([...(COMPOSED.get(config) ?? []), [fileName, whole]]));
   return whole;
 }
 
@@ -1067,13 +1139,17 @@ function withIncluded(
   }
   const own: unknown = config.targets;
   // A `targets` that is no object is the config's own problem to report, before any file is read.
-  if (own !== undefined && !isRecord(own)) assertShape(rest, read.cwd, fileName);
+  if (own !== undefined && !isRecord(own)) {
+    LABELS.set(rest, read.label);
+    assertShape(rest, read.cwd, fileName);
+  }
   const top: DeclaringFile = { file: fileName, dir: '.', targets: isRecord(own) ? own : {} };
   const files = [top, ...includedFiles(include, top, fileName, read, [fileName])];
   const joined = joinedTargets(files);
   if (typeof joined === 'string') invalidConfig(joined, undefined, read.label);
   if (Object.keys(joined.targets).length === 0) {
-    invalidConfig(`include names ${files.slice(1).map((f) => f.file).join(', ')}, and no file declares a target: declare one, or drop include`, undefined, read.label);
+    const included = files.slice(1).map((f) => f.file).join(', ') || 'no directory';
+    invalidConfig(`include names ${included}, and no file declares a target: declare one, or drop include`, undefined, read.label);
   }
   // Only the included files' targets are recorded: a target of the config's own needs no file named.
   const declaredIn = new Map([...joined.declaredIn].filter(([, file]) => file !== fileName));
@@ -1154,7 +1230,7 @@ function readLocalFile(name: string, file: string, read: LocalRead): Record<stri
   if (problem !== null) invalidConfig(problem, undefined, read.label);
   if (read.warn !== undefined) for (const warning of keyWarnings(parsed, chain)) read.warn(warning);
   const { extends: ext, ...own } = parsed;
-  const inherited = resolveExtends(normalizeExtends(ext), where.inside, chain);
+  const inherited = resolveExtends(normalizeExtends(ext), where.inside, chain).keys;
   return deepMerge(runnableBy(inherited, own['lang'] ?? inherited['lang']), own);
 }
 
@@ -1170,10 +1246,8 @@ function runnableBy(inherited: Record<string, unknown>, lang: unknown): Record<s
   const checks = inherited['checks'];
   if (!isRecord(checks) || typeof lang !== 'string') return inherited;
   const runs = ([slot, entry]: [string, unknown]): boolean => {
-    const adapter = pickedAdapter(entry);
-    if (adapter === null || !PACK_SLOTS.has(slot)) return true;
-    const owners = packsWith(adapter, slot);
-    return owners.length === 0 || owners.includes(lang);
+    const pack = pickedPack(slot, entry);
+    return pack === null || pack === lang;
   };
   return { ...inherited, checks: Object.fromEntries(Object.entries(checks).filter(runs)) };
 }
@@ -1200,8 +1274,8 @@ export type Claim = { root: string; file: string; targets: string[] };
  * rooted at `cwd` or below, or the local target `cwd` sits inside.
  */
 export function claimingConfig(cwd: string, top: string, fileName: string = CONFIG_FILE): Claim | null {
-  const from = realDir(cwd);
-  const above = dirsUpTo(from, realDir(top)).slice(1);
+  const from = realPath(cwd);
+  const above = dirsUpTo(from, realPath(top)).slice(1);
   for (const root of above.toReversed()) {
     const whole = existsSync(join(root, fileName)) ? candidateConfig(root, fileName) : null;
     if (whole === null) continue;
@@ -1210,15 +1284,6 @@ export function claimingConfig(cwd: string, top: string, fileName: string = CONF
     if (targets !== null && !crossesAnother(whole, root, below, fileName)) return { root, file: join(root, fileName), targets };
   }
   return null;
-}
-
-/** `dir` with every symlink above it resolved, as git names a work tree's top level; as given when it can't be. */
-function realDir(dir: string): string {
-  try {
-    return realpathSync(dir);
-  } catch {
-    return resolve(dir);
-  }
 }
 
 /**
@@ -1235,21 +1300,17 @@ function candidateConfig(root: string, fileName: string): CheckrideConfig | null
     return config === null ? null : composed(config, root, fileName);
   } catch (error) {
     if (!mayClaim(join(root, fileName))) return null;
-    const reason = error instanceof Error ? error.message : String(error);
+    const reason = errorMessage(error);
     throw new Error(`${reason} (in ${join(root, fileName)}, the config above this directory)`, { cause: error });
   }
 }
 
 /** True when the config file at `path`, read as plain JSON, declares a local target or includes a file: the two ways a config claims a directory below it. */
 function mayClaim(path: string): boolean {
-  try {
-    const raw: unknown = JSON.parse(readFileSync(path, 'utf8'));
-    if (!isRecord(raw)) return false;
-    // A local target's own file has an `include` too, a list of globs, beside its `lang`.
-    return declaresLocal(raw['targets']) || (raw['include'] !== undefined && raw['lang'] === undefined);
-  } catch {
-    return false;
-  }
+  const raw = parseRecord(readText(path));
+  if (raw === null) return false;
+  // A local target's own file has an `include` too, a list of globs, beside its `lang`.
+  return declaresLocal(raw['targets']) || (raw['include'] !== undefined && raw['lang'] === undefined);
 }
 
 /** True when `path`, relative to the repo root, is `dir` or sits below it. */
@@ -1264,7 +1325,7 @@ function isAtOrBelow(path: string, dir: string): boolean {
 function claimedTargets(whole: CheckrideConfig, below: string): string[] | null {
   const included = includedAt(whole, below);
   if (included !== null) return included;
-  const targets = Object.entries(whole.targets ?? {}).map(([name, target]) => ({ name, root: posix.normalize(target.root), local: target.local === true }));
+  const targets = Object.entries(whole.targets ?? {}).map(([name, target]) => ({ name, root: normalizeRoot(target.root), local: target.local === true }));
   const around = targets.filter((t) => t.local && isAtOrBelow(below, t.root));
   if (around.length === 0) return null;
   const under = targets.filter((t) => isAtOrBelow(t.root, below));
@@ -1322,9 +1383,10 @@ export function composedConfig(config: CheckrideConfig | null, cwd: string, suit
  * when absent. Any `extends` presets (file paths or package specifiers) are
  * resolved and merged in — local keys win, arrays replace — with `extends`
  * folded away. `warn`, when given, hears about each top-level key a file
- * holds that nothing reads. `file` names another config at the root of `cwd`
- * to read in its place, a named suite's `checkride.<name>.config.json`, and
- * every error then names that file, by its short name.
+ * holds that nothing reads, and each check that gives nothing to run. `file`
+ * names another config at the root of `cwd` to read in its place, a named
+ * suite's `checkride.<name>.config.json`, and every error then names that
+ * file, by its short name.
  *
  * The config comes back as the file wrote it: a local target's entry holds
  * its `root` and `local` alone. Its file, `<root>/<file>`, is read as the
@@ -1334,7 +1396,7 @@ export function composedConfig(config: CheckrideConfig | null, cwd: string, suit
 export function loadConfig(cwd: string, warn?: ConfigWarning, file: string = CONFIG_FILE): CheckrideConfig | null {
   const path = join(cwd, file);
   if (!existsSync(path)) return null;
-  return validated(resolveConfigFile(path, rootChain(file, warn, cwd)), cwd, file, { file, ...(warn === undefined ? {} : { warn }) });
+  return validated(resolveConfigFile(path, rootChain(file, warn, cwd)).keys, cwd, file, { file, ...(warn === undefined ? {} : { warn }) });
 }
 
 /**
@@ -1347,8 +1409,8 @@ export function loadConfig(cwd: string, warn?: ConfigWarning, file: string = CON
 export function validateConfigObject(raw: Record<string, unknown>, path: string, cwd: string): CheckrideConfig {
   const { extends: ext, ...own } = raw;
   const label = relative(cwd, path) === CONFIG_FILE ? CONFIG_FILE : path;
-  const merged = deepMerge(resolveExtends(normalizeExtends(ext), path, rootedChain(rootChain(label, undefined, cwd), own)), own);
-  return validated(merged, cwd, label, { file: CONFIG_FILE });
+  const presets = resolveExtends(normalizeExtends(ext), path, rootedChain(rootChain(label, undefined, cwd), own));
+  return validated(laidOver(presets, unmoved(own)).keys, cwd, label, { file: CONFIG_FILE });
 }
 
 /**
@@ -1362,7 +1424,7 @@ export function validateConfigObject(raw: Record<string, unknown>, path: string,
  * since a named file that is missing is a usage error, not "no config".
  */
 export function loadConfigFile(path: string, cwd: string, warn?: ConfigWarning): CheckrideConfig {
-  return validated(resolveConfigFile(path, rootChain(path, warn, cwd)), cwd, path, { file: CONFIG_FILE, named: true, ...(warn === undefined ? {} : { warn }) });
+  return validated(resolveConfigFile(path, rootChain(path, warn, cwd)).keys, cwd, path, { file: CONFIG_FILE, named: true, ...(warn === undefined ? {} : { warn }) });
 }
 
 /** What says which config a command that reads only the baseline's files runs with: one already loaded, or a file `--config` or `CHECKRIDE_CONFIG` named. */
@@ -1386,7 +1448,7 @@ export function targetsForBaseline(cwd: string, suite: Suite, named: BaselineCon
     const loaded = named.config !== undefined ? named.config : named.configPath !== undefined ? loadConfigFile(named.configPath, cwd) : loadConfig(cwd, undefined, suite.configFile);
     return { targets: composedConfig(loaded, cwd, suite)?.targets, problem: null, oneConfig: given };
   } catch (error) {
-    return { targets: undefined, problem: (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? '', oneConfig: true };
+    return { targets: undefined, problem: errorMessage(error).split('\n')[0] ?? '', oneConfig: true };
   }
 }
 
@@ -1394,7 +1456,7 @@ export function targetsForBaseline(cwd: string, suite: Suite, named: BaselineCon
 async function parsedFrom(read: (file: string) => Promise<string | null>, file: string): Promise<Record<string, unknown> | null> {
   const text = await read(file);
   if (text === null) return null;
-  const parsed: unknown = JSON.parse(text);
+  const parsed: unknown = JSON.parse(withoutMark(text));
   if (!isRecord(parsed)) throw new Error(`${file} is not a JSON object`);
   return parsed;
 }
@@ -1487,15 +1549,17 @@ function checkDefaultsEntries(config: CheckrideConfig): void {
  * (`--defaults`, `CHECKRIDE_DEFAULTS`, R13.1): its relative `extends` resolve
  * against it, it may hold only {@link DEFAULTS_KEYS}, never `targets` (V11),
  * and every entry it declares is held to resolution's rules now, whether or
- * not it fills a slot in this repo. Every error names `path`. The caller has
- * already confirmed the file exists.
+ * not it fills a slot in this repo. Every error names `path`, and so does
+ * the warning `warn` hears about a check that gives nothing to run. The
+ * caller has already confirmed the file exists.
  */
-export function loadDefaultsFile(path: string, cwd: string): CheckrideConfig {
-  const config = resolveConfigFile(path, rootChain(path));
+export function loadDefaultsFile(path: string, cwd: string, warn?: ConfigWarning): CheckrideConfig {
+  const config = resolveConfigFile(path, rootChain(path)).keys;
   const problem = shapeProblem(config, cwd, 'defaults') ?? defaultsKeyProblem(config);
   if (problem !== null) invalidConfig(problem, undefined, path);
   relabeled(path, () => checkDefaultsEntries(config));
   LABELS.set(config, path);
+  if (warn !== undefined) for (const warning of idleCheckWarnings(config, path)) warn(warning);
   return config;
 }
 
@@ -1510,9 +1574,12 @@ export function loadDefaultsFile(path: string, cwd: string): CheckrideConfig {
  * slots, so the distinction decides whether a gap is a finding or the repo's
  * normal state.
  *
- * Returns the slots the repo names in `checkride.config.json` and has not
- * switched off (`false` disables one), sorted. `null` means *unknowable*, never
- * *empty*: a repo with no config file runs the default catalogue, and neither
+ * Returns the slots the repo names in `checkride.config.json`, in its own
+ * `checks`, a target's or those of a pack one of its targets is of, or its root
+ * where it declares none, and has not switched off (`false` disables one),
+ * sorted. A shared preset's entry for a language the repo doesn't have is no
+ * slot of the repo's. `null` means *unknowable*, never *empty*: a repo whose config
+ * names none, or that has no config, runs the default catalogue, and neither
  * reader will guess at it; an unparseable config is the gate's problem to
  * report, not the reader's to crash on.
  *
@@ -1527,12 +1594,13 @@ export function loadDefaultsFile(path: string, cwd: string): CheckrideConfig {
 export function configuredSlots(cwd: string, file: string = CONFIG_FILE): string[] | null {
   try {
     const root = resolve(cwd);
-    const checks = loadConfig(root, undefined, file)?.checks;
-    if (!checks) return null;
-    return Object.entries(checks)
-      .filter(([, value]) => value !== false)
-      .map(([slot]) => slot)
-      .toSorted();
+    const loaded = loadConfig(root, undefined, file);
+    const config = loaded === null ? null : composed(loaded, root, file);
+    const packs = configuredTargets(config)?.map((target) => target.pack) ?? [implicitPack(markerAt(root))];
+    const reached = Object.entries(config?.packs ?? {}).filter(([pack]) => packs.includes(pack));
+    const entries = checkEntries({ ...config, packs: Object.fromEntries(reached) });
+    if (entries.length === 0) return null;
+    return [...new Set(entries.filter(([, value]) => value !== false).map(([slot]) => slot))].toSorted();
   } catch {
     return null;
   }
@@ -1542,15 +1610,17 @@ export function configuredSlots(cwd: string, file: string = CONFIG_FILE): string
  * Find an adapter by name, preferring one that also fills `slot`. A single tool
  * can fill several slots under one name — `fallow` fills `dead`, `dupes`, and
  * `health` — so `"dupes": "fallow"` must resolve to the dupes adapter, not the
- * first `fallow` in the registry. Falls back to a name-only match so naming a
- * cross-slot adapter (for example reusing `oxlint` in a custom slot) still works.
+ * first `fallow` in the registry. Falls back to a name-only match, so naming
+ * an adapter another slot lists (`"format": "biome"`) still works. Its report
+ * then goes to a file of `slot`'s, since the slot it usually fills may run
+ * beside it.
  */
-function byName(name: string, adapters: readonly Adapter[], slot?: string): Adapter | null {
-  return (
-    adapters.find((a) => a.name === name && a.slot === slot) ??
-    adapters.find((a) => a.name === name) ??
-    null
-  );
+function byName(name: string, adapters: readonly Adapter[], slot: string): Adapter | null {
+  const named = adapters.filter((a) => a.name === name);
+  const own = named.find((a) => a.slot === slot);
+  const [other] = named;
+  if (own !== undefined || other === undefined) return own ?? null;
+  return { ...other, outputFile: other.outputFile?.replace(other.slot, slot) ?? null };
 }
 
 /** package.json signals consulted by `detectScript`/`detectDeps` detection. */
@@ -1560,19 +1630,8 @@ const EMPTY_MANIFEST: Manifest = { scripts: new Set(), deps: new Set() };
 
 /** Read `cwd`'s package.json script names and combined dep names; empty on any read/parse failure. */
 function readManifest(cwd: string): Manifest {
-  try {
-    const pkg: {
-      scripts?: Record<string, string>;
-      dependencies?: Record<string, string>;
-      devDependencies?: Record<string, string>;
-    } = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'));
-    return {
-      scripts: new Set(Object.keys(pkg.scripts ?? {})),
-      deps: new Set([...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})]),
-    };
-  } catch {
-    return EMPTY_MANIFEST;
-  }
+  const pkg = parseRecord(readText(join(cwd, 'package.json')));
+  return { scripts: new Set(keysOf(pkg?.['scripts'])), deps: new Set([...keysOf(pkg?.['dependencies']), ...keysOf(pkg?.['devDependencies'])]) };
 }
 
 /** True when this adapter declares any detection signal (so absence of a match means "off", not "always"). */
@@ -1596,7 +1655,9 @@ function hasAnySignal(a: Adapter): boolean {
  * layer, since that would only trade a skip for a refusal, and the repo's
  * own config naming it still does. `declared` is every package the
  * package.json files from there up to the repo root declare, or `null` when
- * there's none to read, which a row's `flagDeps` are checked against.
+ * there's none to read, which a row's `flagDeps` are checked against, and
+ * `major` the major of the copy of a tool a check there runs, which its
+ * `fromMajor` is, or `undefined` when nothing says.
  */
 type Detection = {
   fileExists: (file: string) => boolean;
@@ -1605,6 +1666,7 @@ type Detection = {
   pinned: (bin: string) => string | null;
   admits: (adapter: Adapter) => boolean;
   declared: () => ReadonlySet<string> | null;
+  major: (tool: string) => number | undefined;
   /**
    * True while resolving a named suite, which runs exactly the checks its
    * config declares: an entry that tunes a slot and names no tool is a config
@@ -1621,6 +1683,7 @@ const NO_DETECTION: Detection = {
   pinned: () => null,
   admits: () => true,
   declared: () => null,
+  major: () => undefined,
 };
 
 /**
@@ -1634,25 +1697,34 @@ function declaredUpTo(dir: string, repo: string): ReadonlySet<string> | null {
   return found.length === 0 ? null : new Set(found.flatMap((d) => [...readManifest(d).deps]));
 }
 
-/** `read`, called at most once, on first use: detection reads a package.json chain only for a row that asks. */
-function once<T>(read: () => T): () => T {
-  let value: { v: T } | null = null;
-  return () => {
-    value ??= { v: read() };
-    return value.v;
+/** `read`, called at most once for each argument, on first use: detection reads a package.json chain, or an installed copy, only for a row that asks. */
+function once<T, K = void>(read: (of: K) => T): (of: K) => T {
+  const seen = new Map<K, { v: T }>();
+  return (of) => {
+    const found = seen.get(of) ?? { v: read(of) };
+    seen.set(of, found);
+    return found.v;
   };
 }
 
 /**
- * The registry rows as a check under `detection` runs them: an argument whose
- * `flagDeps` no package.json there declares is dropped (see
- * {@link Adapter.flagDeps}). With no package.json to read, the rows stay as
- * written, so a resolution driven by injected files alone sees the registry.
+ * The registry rows as a check under `detection` runs them: with a later
+ * major's arguments where that is the copy it runs ({@link Adapter.fromMajor}),
+ * and without an argument whose `flagDeps` no package.json there declares
+ * ({@link Adapter.flagDeps}). With nothing to read, the rows stay as written,
+ * so a resolution driven by injected files alone sees the registry.
  */
-function withDeclaredFlags(adapters: readonly Adapter[], detection: Detection): readonly Adapter[] {
-  if (!adapters.some((a) => a.flagDeps !== undefined)) return adapters;
-  const declared = detection.declared();
-  return declared === null ? adapters : adapters.map((a) => dropUndeclared(a, declared));
+function rowsUnder(adapters: readonly Adapter[], detection: Detection): readonly Adapter[] {
+  const rows = adapters.map((a) => atMajor(a, detection));
+  const declared = rows.some((a) => a.flagDeps !== undefined) ? detection.declared() : null;
+  return declared === null ? rows : rows.map((a) => dropUndeclared(a, declared));
+}
+
+/** `a` with its `fromMajor` arguments, where the copy of its tool a check under `detection` runs is of that major or a later one. */
+function atMajor(a: Adapter, detection: Detection): Adapter {
+  if (a.fromMajor === undefined) return a;
+  const major = detection.major(execTool(a.command, a.args) ?? a.name);
+  return major === undefined || major < a.fromMajor.major ? a : { ...a, args: a.fromMajor.args };
 }
 
 /** `a` without each argument none of whose packages `declared` holds, from every argv it carries. */
@@ -1707,16 +1779,16 @@ function tableAt(dir: string, signal: TableSignal): string | null {
 }
 
 /**
- * What made an adapter's detection fire: a named signal, given in the summary's
- * form (`by`) and the older {@link ResolvedCheck.detectedVia} form (`via`), or
- * `null` for an adapter that declares no signal and so is always available.
+ * What made an adapter's detection fire, as the summary's `detected_by` names
+ * it, or `null` for an adapter that declares no signal and so is always
+ * available.
  */
-type Signal = { by: string; via: string } | null;
+type Signal = string | null;
 
 /** The `detectDeps` package that appears in the manifest, as a named signal, or `undefined`. */
 function depSignal(a: Adapter, manifest: Manifest): Signal | undefined {
   const dep = a.detectDeps?.find((d) => manifest.deps.has(d));
-  return dep !== undefined ? { by: `package.json: ${dep}`, via: `dependency '${dep}'` } : undefined;
+  return dep !== undefined ? `package.json: ${dep}` : undefined;
 }
 
 /**
@@ -1739,36 +1811,32 @@ export function configuredBy(adapter: Adapter, dir: string): string | null {
 function tableSignal(a: Adapter, detection: Detection): Signal | undefined {
   for (const signal of a.detectTable ?? []) {
     const header = detection.tableIn(signal);
-    if (header === null) continue;
-    const by = `${signal.file}: ${header}`;
-    return { by, via: `table '${by}'` };
+    if (header !== null) return `${signal.file}: ${header}`;
   }
   return undefined;
 }
 
 /** The pin that declares an adapter's `detectPin` tool, as a named signal, or `undefined`. */
 function pinSignal(a: Adapter, pinned: Detection['pinned']): Signal | undefined {
-  const by = a.detectPin === undefined ? null : pinned(a.detectPin);
-  return by !== null ? { by, via: `pin '${by}'` } : undefined;
+  return (a.detectPin === undefined ? null : pinned(a.detectPin)) ?? undefined;
 }
 
 /**
  * Which of an adapter's detection signals fires, or `undefined` when none does.
- * Precedence: a present `detect` file, then `detectScript` (`scripts.<name>`),
- * then a `detectDeps` package in dependencies/devDependencies, then a pin that
- * declares its `detectPin` tool. An adapter with no signals at all (empty
+ * Precedence: a present `detect` file, then a `detectTable` table one of its
+ * files opens, then `detectScript` (`scripts.<name>`), then a `detectDeps`
+ * package in dependencies/devDependencies, then a pin that declares its
+ * `detectPin` tool. An adapter with no signals at all (empty
  * `detect`, no `detectScript`/`detectDeps`/`detectPin`: `links`, `pnpm audit`
  * and the publish built-ins) is always available, which is the `null` signal.
  */
 function detectionSignal(a: Adapter, detection: Detection): Signal | undefined {
   const file = a.detect.find((f) => detection.fileExists(f));
-  if (file !== undefined) return { by: file, via: file };
+  if (file !== undefined) return file;
   const table = tableSignal(a, detection);
   if (table !== undefined) return table;
   const script = a.detectScript;
-  if (script !== undefined && detection.manifest.scripts.has(script)) {
-    return { by: `package.json: scripts.${script}`, via: `scripts.${script}` };
-  }
+  if (script !== undefined && detection.manifest.scripts.has(script)) return `package.json: scripts.${script}`;
   return depSignal(a, detection.manifest) ?? pinSignal(a, detection.pinned) ?? (hasAnySignal(a) ? undefined : null);
 }
 
@@ -1842,7 +1910,7 @@ function standDownIfUnfit(check: ResolvedCheck, detection: Detection): ResolvedC
   else if (onlyWith !== undefined && !detection.fileExists(onlyWith.file)) skip = onlyWith.skip;
   if (skip === null) return check;
   // A check with no adapter isn't in the run, so it says nothing about why it would be.
-  const { origin: _origin, detectedBy: _by, detectedVia: _via, ...rest } = check;
+  const { origin: _origin, detectedBy: _by, ...rest } = check;
   return { ...rest, adapter: null, skip };
 }
 
@@ -1914,12 +1982,17 @@ function applyExemplars(adapter: Adapter, exemplars: unknown, context: string): 
  * neither: swap the command, or hand the tool, in its `args` or
  * `changedArgs`, an argument the row carries in neither (D79), as prettier's
  * `--plugin` or a `--config` naming a code config does. Dropping or
- * reordering the row's own arguments adds none.
+ * reordering the row's own arguments adds none. But a `pnpm` row whose argv
+ * no longer opens with its `exec <tool>` runs another command: `pnpm
+ * prettier` is the package script of that name, wherever the repo has one.
  */
 function staticDrop(row: Adapter, o: UseConfig): NonNullable<Adapter['staticDrop']> | null {
   if (o.command !== undefined) return { command: o.command };
-  const carried = new Set([...row.args, ...(row.changedArgs ?? [])]);
-  const arg = [o.args ?? [], o.changedArgs ?? []].flat().find((a) => !carried.has(a));
+  const carried = [...row.args, ...(row.changedArgs ?? [])];
+  const argv = [...(o.args ?? row.args), ...(o.changedArgs ?? row.changedArgs ?? [])];
+  const opens = argv.slice(0, 2);
+  if (row.command === 'pnpm' && opens.some((arg, i) => arg !== carried[i])) return { command: `pnpm ${opens.join(' ')}` };
+  const arg = argv.find((a) => !carried.includes(a));
   return arg === undefined ? null : { arg };
 }
 
@@ -1977,22 +2050,21 @@ function effectiveOrder(slot: Slot, adapter: Adapter | null): Order {
 }
 
 /** Why resolution picked an adapter: the origin, and with `detected` the signal that matched. */
-type Provenance = Pick<ResolvedCheck, 'origin' | 'detectedBy' | 'detectedVia'>;
+type Provenance = Pick<ResolvedCheck, 'origin' | 'detectedBy'>;
 
 const FROM_CONFIG: Provenance = { origin: 'config' };
 
 /** The provenance of a detected adapter: the signal that fired, or `built-in` when it needs none. */
 function fromDetection(signal: Signal): Provenance {
-  return signal === null
-    ? { origin: 'built-in' }
-    : { origin: 'detected', detectedBy: signal.by, detectedVia: signal.via };
+  return signal === null ? { origin: 'built-in' } : { origin: 'detected', detectedBy: signal };
 }
 
+/** `slot`'s check, run by `adapter`, whose own `slot` becomes this one, since a check's files are named after it. */
 function active(slot: Slot, adapter: Adapter, provenance: Provenance, explicit = false): ResolvedCheck {
   return {
     slot: slot.name,
     optIn: slot.optIn ?? false,
-    adapter,
+    adapter: adapter.slot === slot.name ? adapter : { ...adapter, slot: slot.name },
     skip: null,
     order: effectiveOrder(slot, adapter),
     explicit,
@@ -2043,6 +2115,11 @@ function resolveObjectEntry(
 /** A config entry in object form: `{ use }`, `{ command }`, or tuning alone. */
 type EntryObject = Exclude<SlotConfig, string | false>;
 
+/** True for an entry that is a check of the repo's own: one with a `command`, and no `use`, which names an adapter for a slot. */
+function isCustomCheck(entry: unknown): entry is CustomCheck {
+  return isRecord(entry) && 'command' in entry && !('use' in entry);
+}
+
 /** True for an entry in object form; a hand-built config's `null` reads as no entry, as it always has. */
 function isEntryObject(entry: SlotConfig | undefined): entry is EntryObject {
   return Boolean(entry) && typeof entry === 'object';
@@ -2092,7 +2169,8 @@ function resolveOne(
   detection: Detection,
 ): ResolvedCheck {
   // Any non-`false` config entry is an explicit opt-in for this slot (`false`
-  // disables it, so it never runs regardless). Detection (no entry) is not.
+  // disables it, so it never runs regardless). A tool detection chose is not,
+  // with no entry or with one that only tunes it.
   const explicit = entry !== undefined && entry !== false;
   if (entry === false) {
     return skipped(slot, 'disabled in checkride.config.json');
@@ -2100,7 +2178,7 @@ function resolveOne(
   if (detection.declaredOnly === true && isEntryObject(entry) && !decides(entry)) {
     invalidConfig(`checks.${slot.name} names no tool: a suite runs exactly the checks its config declares, so give it a "use" or a "command"`);
   }
-  const resolved = withoutFlagsShown(resolveConfigOrDetect(slot, entry, withDeclaredFlags(adapters, detection), detection, explicit), entry);
+  const resolved = withoutFlagsShown(resolveConfigOrDetect(slot, entry, rowsUnder(adapters, detection), detection, explicit), entry);
   // Config may override the slot's opt-in default (configure-without-opting-in).
   const overridden = applyOptIn(resolved, entry, slot.name);
   // A script-gated adapter (build) stands down — never red — when its script is
@@ -2120,7 +2198,7 @@ function customCheckEntry(
   entry: SlotConfig,
   fileExists: (file: string) => boolean,
 ): ResolvedCheck | null {
-  if (!(entry && typeof entry === 'object' && !('use' in entry) && 'command' in entry)) return null;
+  if (!isCustomCheck(entry)) return null;
   checkNote(entry, name);
   // Read before the detect gate, so a bad value surfaces even where the check stands down.
   const skipExitCode = readSkipExitCode(entry, name);
@@ -2128,7 +2206,7 @@ function customCheckEntry(
   if (detect.length > 0 && !detect.some((f) => fileExists(f))) {
     // No adapter carries the order on a skip, so pin it on the synthetic slot.
     const order = readOrder(entry, name);
-    return skipped(order !== undefined ? { name, order } : { name }, 'no detect file present');
+    return applyOptIn(skipped(order !== undefined ? { name, order } : { name }, 'no detect file present'), entry, name);
   }
   const check = active({ name }, customAdapter(name, entry), { origin: 'custom' });
   // A custom check with `optIn: true` is held out of the default run (full-sweep only).
@@ -2169,46 +2247,33 @@ function fromDefaults(check: ResolvedCheck): ResolvedCheck {
   return check.adapter === null ? check : { ...check, origin: 'defaults' };
 }
 
-/**
- * Every check name the repo's config declares, in any block: a custom check of
- * the defaults layer joins only under a name outside it (R13.1), so the
- * repo's own `false` keeps one out too.
- */
-function declaredNames(config: CheckrideConfig | null): ReadonlySet<string> {
-  const blocks = [
-    config?.checks,
-    ...Object.values(config?.targets ?? {}).map((t) => t.checks),
-    ...Object.values(config?.packs ?? {}).map((p) => p?.checks),
-  ];
-  return new Set(blocks.flatMap((block) => Object.keys(block ?? {})));
-}
-
 /** A config's `packs.<pack>.checks`, or an empty block when it has none. */
 function packBlock(config: CheckrideConfig | null | undefined, pack: string): Readonly<Record<string, SlotConfig>> {
   const packs: Readonly<Record<string, PackConfig | undefined>> = config?.packs ?? {};
   return packs[pack]?.checks ?? {};
 }
 
-/** Group rank in the scheduling sequence: firsts (0), the numeric line incl. `'any'`/`'middle'` (1), singles (2), lasts (3). */
-function groupRank(order: Order): number {
-  if (order === 'first') return 0;
-  if (order === 'single') return 2;
-  if (order === 'last') return 3;
-  return 1; // a number, or 'any'/'middle' — the main line
-}
-
-/** Position on the numeric line; `'any'`/`'middle'` sit at 0 (the conservative placement). */
-function lineValue(order: Order): number {
-  return typeof order === 'number' ? order : 0;
+/**
+ * Where a check runs in the sequence: its group's `rank`, firsts (0), the
+ * numeric line (1), singles (2) and lasts (3), and its position on that
+ * `line`, where `'any'` and `'middle'` sit at 0, the conservative placement.
+ * Checks are sorted by it here, and a run splits them into waves by it.
+ */
+export function scheduleGroup(order: Order): { rank: number; line: number } {
+  if (order === 'first') return { rank: 0, line: 0 };
+  if (order === 'single') return { rank: 2, line: 0 };
+  if (order === 'last') return { rank: 3, line: 0 };
+  return { rank: 1, line: typeof order === 'number' ? order : 0 };
 }
 
 /** What {@link resolveChecks} resolves from. */
 type ResolveInput = {
   slots: readonly Slot[];
   /**
-   * The adapters a check at the repo root resolves against: every check in
-   * implicit mode, and the repo-scope ones in multi-target mode, where each
-   * target resolves against its own pack's rows in `PACKS`.
+   * The adapters a check at the repo root resolves against: every check of a
+   * ts root without targets, and the repo-scope ones of any other repo, where
+   * each target, a root of another pack among them, resolves against its own
+   * pack's rows in `PACKS`.
    */
   adapters: readonly Adapter[];
   config: CheckrideConfig | null;
@@ -2258,7 +2323,8 @@ function detectionAt(input: ResolveInput, root: string, pack?: string): Detectio
     : () => null;
   const tableIn = repo !== undefined ? (signal: TableSignal) => tableAt(join(repo, root), signal) : () => null;
   const declared = repo !== undefined ? once(() => declaredUpTo(join(repo, root), repo)) : () => null;
-  return { fileExists, tableIn, manifest, pinned, admits: (adapter) => chainCanRun(pack, adapter), declared, declaredOnly: declaredOnlyOf(input) };
+  const major = repo !== undefined ? once((tool: string) => jsLockfileMajor(join(repo, root), repo, tool)) : () => undefined;
+  return { fileExists, tableIn, manifest, pinned, admits: (adapter) => chainCanRun(pack, adapter), declared, major, declaredOnly: declaredOnlyOf(input) };
 }
 
 /**
@@ -2338,13 +2404,13 @@ function filledByDefaults(resolved: ResolvedCheck, entry: Layer, fallback: Fallb
  * targets, `below` holds the pack block's entry for a target-scope slot, the
  * repo's under its top level and the defaults' over theirs.
  */
-function repoSlotCheck(slot: Slot, input: ResolveInput, detection: Detection, below?: { repo: Layer; defaults: Layer }): ResolvedCheck {
+function repoSlotCheck(slot: Slot, input: ResolveInput, detection: Detection, below: { repo?: Layer; defaults?: Layer } = {}): ResolvedCheck {
   const top = input.config?.checks?.[slot.name];
-  const repo = [top, below?.repo];
+  const repo = [top, below.repo];
   // An entry with nothing under it resolves as written, as it always has.
-  const entry = below?.repo === undefined ? top : layeredEntry(repo, slot.name);
+  const entry = below.repo === undefined ? top : layeredEntry(repo, slot.name);
   const resolved = inactiveCheck(slot, entry, input) ?? resolveOne(slot, entry, input.adapters, detection);
-  const defaults = [below?.defaults, input.defaults?.checks?.[slot.name]];
+  const defaults = [below.defaults, input.defaults?.checks?.[slot.name]];
   return filledByDefaults(resolved, entry, { slot, repo, defaults, adapters: input.adapters, detection });
 }
 
@@ -2390,7 +2456,8 @@ function untargeted(check: ResolvedCheck): ResolvedCheck {
  * implicit target's own entry: under `top`, each top-level custom check over
  * the pack block's entry of its name, then the ones only the pack block
  * declares, under `pack`. The repo's come first, then the defaults layer's,
- * each under a name the repo declares nowhere.
+ * each under a name the repo declares nowhere, so its own `false` keeps one
+ * out too (R13.1).
  */
 function implicitCustomChecks(
   input: ResolveInput,
@@ -2407,7 +2474,7 @@ function implicitCustomChecks(
     };
   };
   const repo = layer(input.config, new Set());
-  const defaults = layer(input.defaults, declaredNames(input.config));
+  const defaults = layer(input.defaults, new Set(checkKeys(input.config)));
   return {
     top: [...repo.top, ...defaults.top.map(fromDefaults)],
     pack: [...repo.pack, ...defaults.pack.map(fromDefaults)],
@@ -2462,19 +2529,23 @@ type TargetScope = {
 };
 
 function targetScope(input: ResolveInput, target: Target, implicit = false): TargetScope {
-  const rows = Object.values(PACKS).find((p) => p.name === target.pack);
   const declared = input.config?.targets?.[target.name];
   return {
     target,
-    adapters: rows?.adapters ?? [],
+    adapters: packNamed(target.pack)?.adapters ?? [],
     // A local target's are its file's, composed in before resolution reads them.
     own: declared?.checks ?? {},
     pack: packBlock(input.config, target.pack),
-    ...(declared?.local === true && declared.timeout !== undefined ? { timeout: declared.timeout } : {}),
+    ...localTimeout(declared),
     implicit,
     defaultsPack: packBlock(input.defaults, target.pack),
     detection: detectionAt(input, target.root, target.pack),
   };
+}
+
+/** A local target's own `timeout`, as its scope carries it: nothing where it sets none, and for a target that isn't local. */
+function localTimeout(declared: TargetConfig | undefined): Pick<TargetScope, 'timeout'> {
+  return declared?.local === true && declared.timeout !== undefined ? { timeout: declared.timeout } : {};
 }
 
 /** True for an entry that decides a check: an adapter's name, `false`, `{ use }` or `{ command }`. */
@@ -2543,15 +2614,19 @@ function inScope(check: ResolvedCheck, scope: TargetScope): ResolvedCheck {
  * its pack fills no such slot, and neither the target nor either pack block
  * configures one. The top-level entry, which V6 holds to `false` or tuning
  * once targets are declared, reaches only the targets whose pack fills the
- * slot, and the defaults' top-level entry (`defaultsTop`) the same. Detection
- * reads the target's root, and the defaults fill only what it leaves empty.
+ * slot, and the defaults' top-level entry (`defaultsTop`) the same. In a repo
+ * without targets the top level may pick a tool too, and a pick is the one
+ * target's own, for a slot its pack doesn't fill as much as for one it does.
+ * Detection reads the target's root, and the defaults fill only what it
+ * leaves empty.
  */
 function targetSlotCheck(slot: Slot, scope: TargetScope, top: Layer, defaultsTop: Layer): ResolvedCheck | null {
   const own = scope.own[slot.name];
   const pack = scope.pack[slot.name];
   const defaultsPack = scope.defaultsPack[slot.name];
   const fills = scope.adapters.some((a) => a.slot === slot.name);
-  if (own === undefined && pack === undefined && defaultsPack === undefined && !fills) return null;
+  const picked = scope.implicit && top !== false && decides(top);
+  if (own === undefined && pack === undefined && defaultsPack === undefined && !fills && !picked) return null;
   const repo = scope.implicit ? [top, pack] : [own, pack, top];
   const entry = layeredEntry(repo, slot.name);
   const resolved = resolveOne(slot, entry, scope.adapters, scope.detection);
@@ -2601,27 +2676,24 @@ function catalogueChecks(input: ResolveInput, scopes: readonly TargetScope[], de
 function targetChecks(input: ResolveInput, targets: readonly Target[], catalogueNames: ReadonlySet<string>): ResolvedCheck[] {
   const detection = detectionAt(input, '.', PACKS.repo.name);
   const scopes = targets.map((target) => targetScope(input, target));
-  const taken = declaredNames(input.config);
+  const taken = new Set(checkKeys(input.config));
   const customs = [
     ...foldCustomChecks(input.config?.checks ?? {}, catalogueNames, detection.fileExists),
     ...foldCustomChecks(input.defaults?.checks ?? {}, catalogueNames, detection.fileExists, { taken }).map(fromDefaults),
   ].map(inRepo);
   const targetCustoms = scopes.flatMap((scope) => targetCustomChecks(scope, catalogueNames, taken));
-  return [...catalogueChecks(input, scopes, detection), ...customs, ...targetCustoms];
+  const checks = [...catalogueChecks(input, scopes, detection), ...customs, ...targetCustoms];
+  const targetNames = new Set(checks.flatMap((check) => (check.target === undefined ? [] : [checkName(check)])));
+  const clash = customs.find((check) => targetNames.has(check.slot));
+  if (clash !== undefined) invalidConfig(`checks.${clash.slot} is a custom check with the name of a target's own check, and a token like --only ${clash.slot} has to mean one thing: rename it`);
+  return checks;
 }
 
 /** Sort into the group sequence, keeping the given order within a group. */
 function sortByGroup(checks: readonly ResolvedCheck[]): ResolvedCheck[] {
   return checks
-    .map((check, i) => ({ check, i }))
-    .toSorted((a, b) => {
-      const orderA = a.check.order ?? 'any';
-      const orderB = b.check.order ?? 'any';
-      const byGroup = groupRank(orderA) - groupRank(orderB);
-      if (byGroup !== 0) return byGroup;
-      const byLine = lineValue(orderA) - lineValue(orderB);
-      return byLine !== 0 ? byLine : a.i - b.i;
-    })
+    .map((check) => ({ check, at: scheduleGroup(check.order ?? 'any') }))
+    .toSorted((a, b) => a.at.rank - b.at.rank || a.at.line - b.at.line)
     .map(({ check }) => check);
 }
 
@@ -2647,7 +2719,7 @@ function declaredByRules(check: ResolvedCheck): boolean {
  */
 function customSchemaCheck(input: Pick<ResolveInput, 'config' | 'defaults'>): SlotConfig | null {
   const entry = input.config?.checks?.[SCHEMA_SLOT] ?? input.defaults?.checks?.[SCHEMA_SLOT];
-  return isEntryObject(entry) && 'command' in entry && !('use' in entry) ? entry : null;
+  return isCustomCheck(entry) ? entry : null;
 }
 
 /**

@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import type { Adapter } from '../adapters.js';
 import { artifactStem } from '../artifacts/index.js';
 import { PACKS } from '../packs/index.js';
+import { contextOf } from './context.js';
 import { parserFor } from './registry.js';
 import type { Finding, FindingsCheck, FindingStream, KeyedFinding, ParseOptions } from './types.js';
 
@@ -48,7 +49,9 @@ export function isParseable(adapter: string): boolean {
  * Parse one adapter's raw output into findings, or `null` when the adapter has
  * no parser or its output can't be trusted (vale's runtime-error report, an
  * unreadable fallow report, oxlint or ast-grep output that isn't the JSON
- * shape they print). An empty array means parsed and clean.
+ * shape they print). An empty array means the parser read no finding: a clean
+ * run, or, for a tool that prints a line a finding, output with none in it, a
+ * crash's among them, so read it beside the check's `ok`.
  *
  * Without `argv`, a finding's `gates` follows the adapter's registry args,
  * the argv checkride spawns it with when no config overrides it (R12.3). A
@@ -60,7 +63,7 @@ export function parseFindings(adapter: string, raw: string, options: ParseOption
   if (parser === undefined) return null;
   const row = registryRow(adapter);
   const argv = options.argv ?? (row ? [row.command, ...row.args] : undefined);
-  const found = parser.parse(raw, { argv, root: options.root, repoRoot: options.repoRoot });
+  const found = parser.parse(raw, contextOf(argv, { root: options.root, repoRoot: options.repoRoot }));
   if (found === null) return null;
   return found.map((f) => served(adapter, options.slot ?? f.slot ?? row?.slot ?? adapter, f));
 }

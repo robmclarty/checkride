@@ -10,12 +10,27 @@ files:
 ignores:
   - '**/test/fixtures/**'
 rule:
-  all:
-    - kind: import_statement
-    - regex: "from\\s+['\"](\\.\\./)+[^./][^/]*/[^'\"]+['\"]"
-    - not:
-        regex: "from\\s+['\"](\\.\\./)+[^./][^/]*/index\\.js['\"]"
-    # test/ isn't a sibling module. src-never-imports-test decides whether
-    # code may import from it.
-    - not:
-        regex: "from\\s+['\"](\\.\\./)+test/"
+  kind: string
+  regex: "^['\"](\\.\\./)+[^./][^/]*/[^'\"]+['\"]$"
+  not:
+    any:
+      - regex: "^['\"](\\.\\./)+[^./][^/]*/index\\.js['\"]$"
+      # A stylesheet has no index to come through.
+      - regex: "\\.(css|scss|sass|less)['\"]$"
+      # test/ isn't a sibling module. src-never-imports-test decides whether
+      # code may import from it.
+      - regex: "^['\"](\\.\\./)+test/"
+  # The path an import names, in a statement or an `import()`, never the same
+  # text in a comment or a string of the code an `export` holds.
+  any:
+    - inside:
+        any:
+          - kind: import_statement
+          - kind: export_statement
+    - inside:
+        kind: arguments
+        inside:
+          kind: call_expression
+          has:
+            field: function
+            kind: import

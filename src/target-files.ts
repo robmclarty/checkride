@@ -12,7 +12,9 @@ import { writeFileAtomic } from './atomic.js';
 import type { Baseline } from './baseline/index.js';
 import { BASELINE_FILE, parseBaseline, renameBaselineSlots, writeBaseline } from './baseline/index.js';
 import { validateConfigObject } from './config.js';
-import { isRecord } from './json.js';
+import { errorMessage } from './errors.js';
+import { inStyleOf, isRecord, withoutMark } from './json.js';
+import { readText } from './read.js';
 import type { TargetChange } from './targets/index.js';
 
 const CONFIG_FILE = 'checkride.config.json';
@@ -23,9 +25,9 @@ export function readRawConfig(cwd: string, fresh: () => Record<string, unknown>)
   if (!existsSync(path)) return fresh();
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(path, 'utf8'));
+    raw = JSON.parse(withoutMark(readFileSync(path, 'utf8')));
   } catch (error) {
-    throw new Error(`invalid ${CONFIG_FILE}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    throw new Error(`invalid ${CONFIG_FILE}: ${errorMessage(error)}`, { cause: error });
   }
   if (!isRecord(raw)) throw new Error(`invalid ${CONFIG_FILE}: ${CONFIG_FILE} is not a JSON object`);
   return raw;
@@ -61,7 +63,8 @@ export async function writeTargetChange(cwd: string, change: TargetChange, opts:
   validateConfigObject(change.config, join(cwd, CONFIG_FILE), cwd);
   const baseline = renamedBaseline(readBaseline(cwd, opts.command), change.renames);
   if (!opts.dryRun) {
-    await writeFileAtomic(join(cwd, CONFIG_FILE), `${JSON.stringify(change.config, null, 2)}\n`);
+    const path = join(cwd, CONFIG_FILE);
+    await writeFileAtomic(path, inStyleOf(readText(path) ?? '\n', change.config));
     if (baseline !== null) await writeBaseline(cwd, baseline.baseline);
   }
   return { changes: baseline?.changes ?? [], files: [CONFIG_FILE, ...(baseline !== null ? [BASELINE_FILE] : [])] };

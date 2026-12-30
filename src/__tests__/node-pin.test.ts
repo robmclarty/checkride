@@ -82,6 +82,10 @@ describe('readNodePin', () => {
     expect(readNodePin('/repo', pinEnv({ read: () => raw }))).toBeNull();
   });
 
+  test.each(['22.22.3 # the LTS we deploy on\n', '# the LTS we deploy on\n\n22.22.3\n', 'arch=x64\n22.22.3'])('reads the version in %j as nvm does, past comments and settings', (raw) => {
+    expect(readNodePin('/repo', pinEnv({ read: (p) => (p.endsWith('.nvmrc') ? raw : null) }))).toEqual({ file: '.nvmrc', version: '22.22.3' });
+  });
+
   test('a repo with no pin file at all', () => {
     expect(readNodePin('/repo', pinEnv())).toBeNull();
   });
@@ -115,6 +119,7 @@ describe('findPinnedNode', () => {
     ['asdf', ['.asdf', 'installs', 'nodejs'], ['bin']],
     ['volta', ['.volta', 'tools', 'image', 'node'], ['bin']],
     ['n', ['n', 'versions', 'node'], ['bin']],
+    ['n under N_PREFIX=~/n', ['n', 'n', 'versions', 'node'], ['bin']],
   ])('finds an install under %s', (_name, root, bin) => {
     const env = pinEnv(installed(root, bin, ['22.22.3']));
     expect(findPinnedNode({ file: '.nvmrc', version: '22.22.3' }, env)).toEqual({

@@ -17,9 +17,10 @@
  * (the freshness window). Only the clock is injected.
  */
 
-import { mkdir, mkdtemp, rename, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, test } from 'vitest';
 
@@ -222,6 +223,30 @@ describe('the artifact ledger', () => {
     expect(text).toContain('no entry in the summary on disk');
   });
 
+  test('an artifact the run just wrote is never said to come from no run, whatever the config names', async () => {
+    const { report, text } = await run({
+      configured: ['types'],
+      ran: ['types', 'health', 'dead'],
+      artifacts: { 'health.json': { json: { health_score: { score: 80.7, grade: 'B' } } }, 'dead.json': { json: CLEAN_DEAD } },
+    });
+    // `--include health` runs a slot the config never names; it did run.
+    expect(rowFor(report, 'health')).toMatchObject({ optedIn: false, ranThisRun: true, problem: null });
+    expect(text).not.toContain('**health**');
+    // Detection fills `dead` by default, so a config that doesn't name it says nothing about it.
+    expect(rowFor(report, 'dead').optedIn).toBeNull();
+    expect(text).not.toContain('**dead**');
+  });
+
+  test('a check that sat the run out says why, beside what an earlier run left', async () => {
+    const summary = { ...summaryOf([]), checks: [{ name: 'dead', adapter: null, description: 'dead', ok: true, exit_code: 0, duration_ms: 0, output_file: null, skipped: true, reason: 'no tool detected for slot' }] };
+    const { report, text } = await run({ artifacts: { 'summary.json': { json: summary }, 'dead.json': { json: CLEAN_DEAD, mtimeMs: STALE_MTIME } } });
+    expect(rowFor(report, 'dead').skipReason).toBe('no tool detected for slot');
+    expect(text).toContain('`dead` sat out the run the summary is of (no tool detected for slot), so nothing here is from it');
+    // A summary this reader can read, of a run that covered nothing, isn't an unreadable one.
+    expect(text).toContain('covered: nothing — no check of that run ran');
+    expect(text).not.toContain('no readable summary');
+  });
+
   test('malformed JSON is a reported state, never a crash', async () => {
     const { report, text } = await run({
       configured: ['dead'],
@@ -355,6 +380,12 @@ describe('the mutation fold', () => {
       { mutator: 'StringLiteral', count: 5 },
       { mutator: 'EqualityOperator', count: 2 },
     ]);
+  });
+
+  test('a report with nothing undetected lists no mutator tally', async () => {
+    const { text } = await run({ ran: ['mutation'], artifacts: { 'mutation.json': { json: mutationOf({ 'src/a.ts': repeat('Killed', 2) }) } } });
+    expect(text).toContain('**0 survived**');
+    expect(text).not.toContain('Undetected by mutator');
   });
 
   test('the file list is capped and the remainder counted, never quietly dropped', () => {
@@ -557,10 +588,63 @@ describe('the health fold', () => {
     expect(extract?.zeroPenalties).toBe(2);
   });
 
+  test('functions over the unit size are counted, though fallow lists them apart from its findings', async () => {
+    const report = { ...HEALTH, findings: [], large_functions: [{ path: 'src/a.ts', name: 'long', line: 3, line_count: 90 }], large_functions_omitted: 2 };
+    expect(extractHealth(report)).toMatchObject({ totalFindings: 0, largeFunctions: 3 });
+    const { text } = await run({ ran: ['health'], artifacts: { 'health.json': { json: report } } });
+    expect(text).toContain('0 finding(s) · 3 function(s) over unit size');
+    expect(text).toContain('No function is over the first three. 3 function(s) over the unit size');
+    // With none, neither is said.
+    const clean = await run({ ran: ['health'], artifacts: { 'health.json': { json: { ...HEALTH, findings: [] } } } });
+    expect(clean.text).toContain('No function is over the first three.\n');
+    expect(clean.text).not.toContain('over unit size');
+  });
+
   test('a report with no health_score folds to null rather than scoring zero', () => {
     expect(extractHealth({ kind: 'dead-code', findings: [] })).toBeNull();
   });
+
+  test('a finding with no threshold reads as its rule, with the severity fallow gave the rule', async () => {
+    const findings = [
+      { rule: 'untested-export', path: 'src/a.ts', export_name: 'gone', line: 4, effective_severity: 'warn' },
+      { rule: 'css-broken-reference', path: 'src/a.css', value: '--accent', line: 2, effective_severity: 'error' },
+    ];
+    const { text } = await run({ ran: ['health'], artifacts: { 'health.json': { json: { ...HEALTH, findings } } } });
+    expect(text).toContain('2 finding(s), by threshold or rule: css-broken-reference 1, untested-export 1.');
+    expect(text).toContain('| `src/a.ts`:4 | gone | untested-export | warn |');
+    expect(text).toContain('| `src/a.css`:2 | --accent | css-broken-reference | error |');
+  });
 });
+
+/** One planted project's reports from fallow 3.59.1 or 4.1.0, as the artifacts a run of the three checks leaves. */
+async function planted(major: 3 | 4): Promise<Record<string, Artifact>> {
+  const fixture = fileURLToPath(new URL(`fixtures/findings-fallow-${major}.json`, import.meta.url));
+  const reports = JSON.parse(await readFile(fixture, 'utf8')) as Record<string, Json>;
+  return Object.fromEntries(Object.entries(reports).map(([slot, json]) => [`${slot}.json`, { json }]));
+}
+
+describe('fallow 4', () => {
+  const SLOTS = ['dead', 'dupes', 'health'];
+
+  test('its reports read as fallow 3’s of the same project do, but for the formula behind the score', async () => {
+    const foldsOf = async (major: 3 | 4): Promise<QaReport['folds']> => (await run({ ran: SLOTS, artifacts: await planted(major) })).report.folds;
+    const three = await foldsOf(3);
+    expect(three.map((f) => f.slot)).toEqual(SLOTS);
+    expect(await foldsOf(4)).toEqual(three.map((f) => (f.slot === 'health' ? { ...f, extract: { ...f.extract, formulaVersion: 5 } } : f)));
+  });
+
+  test('a report in a layout checkride can’t read is unrecognized, never clean', async () => {
+    const json = { kind: 'dead-code', protocol_version: 2, version: '5.0.0', findings: [], total_findings: 0 };
+    const { report } = await run({ ran: ['dead'], artifacts: { 'dead.json': { json } } });
+    expect(rowFor(report, 'dead').problem).toBe('unrecognized');
+    expect(report.folds).toEqual([]);
+  });
+});
+
+/** What the dead fold calls the one finding of a report. */
+function samples(bucket: string, item: Json): string[] | undefined {
+  return extractDead({ total_issues: 1, entry_points: { total: 1 }, [bucket]: [item] })?.buckets[0]?.samples;
+}
 
 describe('the dead fold', () => {
   test('only non-empty buckets survive, and report metadata is not a finding', () => {
@@ -598,6 +682,13 @@ describe('the dead fold', () => {
       next_steps: [{ id: 'trace', command: 'fallow dead-code --trace src/a.ts', reason: 'verify' }],
     });
     expect(extract).toEqual({ totalIssues: 0, entryPoints: 3, buckets: [], omittedBuckets: 0 });
+  });
+
+  test('a finding is named by what the baseline keys it on, cycles and boundaries included', () => {
+    expect(samples('circular_dependencies', { files: ['src/a.ts', 'src/b.ts'], length: 2 })).toEqual(['src/a.ts->src/b.ts']);
+    expect(samples('boundary_violations', { from_path: 'src/a.ts', to_path: 'src/b.ts', import_specifier: './b.js', line: 3 })?.[0]).toContain('src/a.ts');
+    expect(samples('unlisted_dependencies', { package_name: 'left-pad', imported_from: [{ path: 'src/a.ts', line: 1, col: 0 }] })).toEqual(['left-pad']);
+    expect(samples('unused_exports', { nothing: 'usable' })).toEqual(['(no location)']);
   });
 
   test('a report with no readable issue count folds to null, never to clean', () => {
@@ -664,6 +755,11 @@ describe('the dupes fold', () => {
     });
     expect(extract?.families.map((f) => f.files[0])).toEqual(['src/a.ts', 'src/a.ts', 'src/b.ts', 'src/z.ts']);
     expect(extract?.families.at(-1)?.lines).toBeNull();
+  });
+
+  test('a tie on lines goes to the family over more files, counting the ones the row leaves out', () => {
+    const extract = extractDupes({ kind: 'dupes', clone_groups: [], clone_families: [cloneFamily(0, 5), cloneFamily(0, 9)] });
+    expect(extract?.families.map((f) => f.files.length + f.omittedFiles)).toEqual([9, 5]);
   });
 
   test('a family whose files field is not a list of strings degrades to an empty list', () => {

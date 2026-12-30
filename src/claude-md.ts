@@ -83,8 +83,9 @@ export type ClaudeMdEdit = { content: string; change: string; note: string };
 /**
  * The edit that makes an existing root CLAUDE.md load AGENTS.md, or `null`
  * when it already does. The pointer an earlier checkride wrote is replaced
- * whole, being checkride's own output. Any other file keeps every byte and
- * gains one `@AGENTS.md` line at its end, in its own line endings.
+ * whole, being checkride's own output. Any other file keeps its text and gains
+ * one `@AGENTS.md` line at its end, in its own line endings, in place of any
+ * blank space it ended with.
  */
 export function claudeMdEdit(content: string): ClaudeMdEdit | null {
   if (loadsStanza(content)) return null;

@@ -11,7 +11,9 @@
  * deliberately destructive ratchet steps out of the working tree, and it is why
  * the copy's `checkride` devDependency is dropped: `link:../..` resolves
  * relative to the example's own location, which the copy no longer shares. The
- * built CLI is driven directly instead, exactly as the shapes suite does.
+ * `check` script that runs it goes too, since fallow, from 3.40, reports a
+ * binary no dependency provides. The built CLI is driven directly instead,
+ * exactly as the shapes suite does.
  */
 
 import { execFile, spawnSync } from 'node:child_process';
@@ -111,7 +113,7 @@ async function readJson<T>(path: string): Promise<T> {
 /** Run the built CLI, returning its exit code instead of throwing on failure. */
 async function runCli(cwd: string, args: readonly string[]): Promise<number> {
   try {
-    await execFileP('node', [CLI, ...args], { cwd, ...BIG });
+    await execFileP(process.execPath, [CLI, ...args], { cwd, ...BIG });
     return 0;
   } catch (error) {
     const code: unknown = (error as { code?: unknown }).code;
@@ -134,8 +136,9 @@ async function prepare(name: string, dir: string): Promise<void> {
   if (!isPackage(dir)) return;
 
   const pkgPath = join(dir, 'package.json');
-  const pkg = await readJson<{ devDependencies?: Record<string, string> }>(pkgPath);
+  const pkg = await readJson<{ devDependencies?: Record<string, string>; scripts?: Record<string, string> }>(pkgPath);
   if (pkg.devDependencies) delete pkg.devDependencies['checkride'];
+  if (pkg.scripts) delete pkg.scripts['check'];
   await writeFile(pkgPath, JSON.stringify(pkg, null, 2));
 
   await execFileP('pnpm', ['install'], { cwd: dir, ...BIG });

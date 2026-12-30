@@ -164,6 +164,28 @@ const managerRefused = (pm: string): string =>
       'message. Nothing was verified this turn.',
   ].join(' ');
 
+/** What launches checkride, the package manager or mise, isn't on the hook's `PATH`. A terminal has its own, so it shows nothing wrong. */
+const launcherMissing = (launcher: string): string =>
+  [
+    `checkride: the gate could not run — ${launcher} is not on the PATH this hook runs with.`,
+    NOTHING_RAN,
+    `A harness runs its hooks in a non-login shell, which can miss a ${launcher} your terminal finds. Put the directory that holds ${launcher} on the PATH the harness starts with.`,
+    'Not blocking: the fix is the environment of this machine rather than an edit, so blocking would only repeat this ' +
+      'message. Nothing was verified this turn.',
+  ].join(' ');
+
+/**
+ * The branch that tells a launcher the hook can't find apart from one that
+ * found nothing to launch, or refused to: none of them reaches checkride. The
+ * `checkride` on `PATH` has no launcher, and {@link installedTest} looks for
+ * it.
+ */
+function launcherBranch(entry: EntryCommand): string[] {
+  if (entry.kind === 'path') return [];
+  const launcher = entry.kind === 'script' ? entry.pm : 'mise';
+  return [`if ! command -v ${launcher} >/dev/null 2>&1; then`, `  stand_down ${shellWord(launcherMissing(launcher))}`, 'fi'];
+}
+
 /**
  * For an entry that launches checkride through the package manager, the
  * branch that tells a package manager refusing the repo apart from a
@@ -287,12 +309,15 @@ const noRepo =
  * The shell functions every branch below answers through: one for a verdict that
  * blocks, one for a verdict that gives up on blocking.
  *
- * `block` consults `retry` first, which is what bounds *every* could-not-run
- * cause rather than only the ones enumerated here. Claude Code sends
+ * `block` consults `retry` first, which is what bounds *every* cause that keeps
+ * checkride from answering rather than only the ones enumerated here. Claude Code sends
  * `stop_hook_active` on the Stop payload and Cursor sends `loop_count`; either
  * one says the harness has already auto-submitted a turn on this hook, and a
  * second identical block has been demonstrated not to help. A red pipeline never
  * reaches this — that loop is the gate working, and is deliberately unbounded.
+ * Nor does a could-not-run checkride itself answers with, such as a missing
+ * `check` script: an agent could make one to get past a red gate, so it blocks
+ * as a red does.
  *
  * Under Cursor `stand_down` consults it too, for a different reason. Blocking
  * there is a `followup_message`, and so is the only way to reach a *user*, so
@@ -413,6 +438,7 @@ function gateTail(harness: HarnessName, entry: EntryCommand): string[] {
     '',
     "# Neither of checkride's two gate codes: checkride itself never ran. Which",
     '# reason it was decides whether blocking could accomplish anything.',
+    ...launcherBranch(entry),
     ...refusedBranch(entry),
     `if ${installedTest(entry)}; then`,
     `  block ${shellWord(notAnswering(entry, harness))}`,
@@ -602,8 +628,8 @@ export function dirtyScript(): string {
  * Keys Cursor may use for the target path in a tool call's `tool_input`.
  *
  * Cursor documents the shape for `Shell` but not for `Write`/`Delete`, so the
- * list is deliberately broad and order-independent: the script takes the first
- * string it finds. It keeps Claude Code's documented `file_path` and
+ * list is deliberately broad: the script reads the string under every key that
+ * is there, and denies on any that names accounting. It keeps Claude Code's documented `file_path` and
  * `notebook_path` too, since a harness that borrowed the schema would send
  * those. An unrecognized shape yields no target and the script fails open, which
  * is the correct failure — a protect hook that cannot read its input must not
@@ -614,9 +640,10 @@ export function dirtyScript(): string {
  * stop protecting and nothing would say so. The tests here can only assert the
  * keys checkride *chose*, never the ones Cursor sends, so this is settled by one
  * live `preToolUse` payload and not by anything in this repo. Until it is,
- * `protect` is best-effort under Cursor — see docs/cursor.md. (Neither harness
- * matches its shell tool, so a redirect writes the baseline under both; that gap
- * is older and accepted.)
+ * `protect` is best-effort under Cursor — see docs/cursor.md. (A redirect is a
+ * shell call, which Cursor hands this script as `beforeShellExecution`. Claude
+ * Code's deny rules match no shell call, so there one still writes the
+ * baseline; that gap is older and accepted.)
  */
 export const PROTECT_PATH_KEYS: readonly string[] = ['file_path', 'notebook_path', 'path', 'target_file', 'filePath', 'relative_workspace_path'];
 
@@ -740,11 +767,17 @@ export function protectScript(): string {
     '// Split a command line into tokens, keeping quoted spans whole and emitting',
     '// each unquoted operator as a token of its own — so `echo x>f` and `echo x > f`',
     '// tokenize alike, and a `>` inside quotes is never mistaken for a redirect.',
-    'function tokenize(command) {',
+    'function tokenize(line) {',
+    "  // A heredoc's body is text a command is fed, and no command of this line, unless a shell is what it's fed to.",
+    '  const command = line.replace(/(?<!<)<<-?[ \\t]*(?:(["\'])([^"\'\\n]+)\\1|\\\\?([^\\s"\'\\\\<>|&;()]+))([^\\n]*)\\n(?:[\\s\\S]*?\\n)?[ \\t]*\\2\\3(?=\\n|$)/g, (heredoc, quote, quoted, bare, rest, at) => {',
+    "    const opens = line.slice(line.lastIndexOf('\\n', at) + 1, at) + ' ' + rest;",
+    '    return /(?:^|[\\s;|&(/])(?:ba|da|k|z)?sh(?=[\\s;|&)]|$)/.test(opens) ? heredoc : rest;',
+    '  });',
     '  const tokens = [];',
     "  let cur = '';",
     '  let quote = null;',
-    "  const flush = () => { if (cur !== '') { tokens.push(cur); cur = ''; } };",
+    '  // A quoted operator is a word, so it stays in quotes: `grep ">" f` redirects nothing.',
+    "  const flush = () => { if (cur !== '') { tokens.push(isOperator(cur) ? '\"' + cur + '\"' : cur); cur = ''; } };",
     '  for (let i = 0; i < command.length; i += 1) {',
     '    const c = command[i];',
     '    if (quote !== null) {',
@@ -753,14 +786,24 @@ export function protectScript(): string {
     '    } else if (/["\']/.test(c)) {',
     '      quote = c;',
     "    } else if (c === '\\\\') {",
-    "      i += 1; cur += command[i] || '';",
+    "      i += 1; if (command[i] !== '\\n') cur += command[i] || '';",
+    "    } else if (c === '#' && cur === '' && !/[\"']/.test(command[i - 1] || '')) {",
+    "      // A comment runs to the end of its line. After a quote the `#` is inside a word, as in `''#x`, and starts none.",
+    "      while (i + 1 < command.length && command[i + 1] !== '\\n') i += 1;",
+    "    } else if (c === '\\n') {",
+    '      // A newline ends a command as `;` does.',
+    "      flush(); tokens.push(';');",
     '    } else if (/\\s/.test(c)) {',
     '      flush();',
     '    } else if (/[<>|&;]/.test(c)) {',
+    '      // `2>f`: the number names the stream that moves, and is no word of the command.',
+    "      if (/[<>]/.test(c) && /^\\d+$/.test(cur)) cur = '';",
     '      flush();',
     '      let op = c;',
     '      while (command[i + 1] === c) { op += c; i += 1; }',
     '      tokens.push(op);',
+    '      // `>|` writes a file `noclobber` would keep, and pipes nothing.',
+    "      if (c === '>' && command[i + 1] === '|') i += 1;",
     '    } else {',
     '      cur += c;',
     '    }',
@@ -792,7 +835,8 @@ export function protectScript(): string {
     '      const next = segment[i + 1];',
     '      if (next !== undefined && !isOperator(next)) targets.push(next);',
     '    }',
-    '    const words = segment.filter((t) => !isOperator(t));',
+    '    // What a redirect names is not an argument: `cp a b 2>/dev/null` writes `b`, and `tee a < b` reads `b`.',
+    "    const words = segment.filter((t, at) => !isOperator(t) && !/^[<>]+$/.test(segment[at - 1] || ''));",
     '    // Step over any leading `VAR=value` assignments to reach the verb itself.',
     '    let i = 0;',
     '    while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i])) i += 1;',
@@ -801,7 +845,7 @@ export function protectScript(): string {
     "    const args = rest.filter((a) => !a.startsWith('-'));",
     '    if (ALL_ARGS_VERBS.indexOf(verb) >= 0) targets.push(...args);',
     '    else if (DEST_ONLY_VERBS.indexOf(verb) >= 0 && args.length > 0) targets.push(args[args.length - 1]);',
-    "    else if ((verb === 'sed' || verb === 'perl') && rest.some((a) => /^-[a-zA-Z]*i/.test(a))) targets.push(...args);",
+    "    else if ((verb === 'sed' || verb === 'perl') && rest.some((a) => /^-(?:-in-place|(?:(?![eFIMm])[a-zA-Z0-9])*i)/.test(a))) targets.push(...args);",
     "    else if (verb === 'dd') targets.push(...rest.filter((a) => a.startsWith('of=')).map((a) => a.slice(3)));",
     '  }',
     '  return targets;',
@@ -832,8 +876,8 @@ export function protectScript(): string {
     '  }',
     "  if (input === null || typeof input !== 'object') process.exit(0);",
     '  const root = canon(process.env.CURSOR_PROJECT_DIR || process.env.CLAUDE_PROJECT_DIR || process.cwd());',
-    "  // A shell command resolves against the shell's own cwd, which Cursor sends;",
-    '  // a file-tool path has always been resolved against the repo root.',
+    '  // A relative path is read from the cwd the payload carries, as a shell',
+    "  // event's does, and from the repo root when it carries none.",
     "  const base = typeof input.cwd === 'string' && input.cwd.length > 0 ? canon(input.cwd) : root;",
     '  const tool = input.tool_input || {};',
     "  const targets = input.hook_event_name === 'beforeShellExecution'",

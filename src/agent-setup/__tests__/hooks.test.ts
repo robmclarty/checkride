@@ -56,6 +56,12 @@ const CURSOR_FILES = [
  */
 const EVERY = { hooks: HOOK_NAMES };
 
+/** The first hook on Claude Code's `Stop`: the gate, in settings that hold no other. */
+const stopHook = (settings: ReturnType<typeof applyHooks>) => settings.hooks?.Stop?.[0]?.hooks?.[0];
+
+/** The first hook on a Cursor `event`. */
+const cursorHook = (config: ReturnType<typeof applyCursorHooks>, event: 'stop' | 'afterFileEdit' | 'preToolUse') => config.hooks?.[event]?.[0];
+
 describe('generated scripts', () => {
   test('the gate script delegates to `checkride gate` rather than carrying the logic', () => {
     const script = gateScript('pnpm', { harness: 'claude' });
@@ -399,6 +405,25 @@ describe('generated scripts', () => {
       expect(status).toBe(2);
       expect(stdout).toBe('');
     });
+
+    /**
+     * A harness's non-login shell can miss what a terminal finds, so the launch
+     * fails with no refusal behind it: `pnpm --version` and `mise install`
+     * would both work in the terminal the message used to send people to.
+     */
+    test('says a launcher is missing from the hook’s PATH, whichever one it is', async () => {
+      for (const [entry, launcher] of [['bun', 'bun'], [{ kind: 'mise' }, 'mise']] as const) {
+        const script = join(dir, 'gate.sh');
+        await writeFile(script, gateScript(entry, { harness: 'claude', dirtyGuard: false }));
+        const { status, stdout } = spawnSync('sh', [script], { input: '{}', encoding: 'utf8', env: { PATH: '/usr/bin:/bin', CLAUDE_PROJECT_DIR: dir } });
+        expect(status).toBe(0);
+        const said = systemMessage(stdout);
+        expect(said).toContain(`${launcher} is not on the PATH this hook runs with`);
+        expect(said).toContain(`Put the directory that holds ${launcher} on the PATH the harness starts with.`);
+        expect(said).not.toContain('--version');
+        expect(said).not.toContain('mise install');
+      }
+    });
   });
 
   test('only a package-manager entry asks its package manager, and only after the launch failed', () => {
@@ -453,11 +478,10 @@ describe('claude merge (applyHooks)', () => {
    * between "a full pipeline is running" and "the model appears to have hung".
    */
   test('the gate names the command it is running in the spinner', () => {
-    const entry = applyHooks({}, ['gate'], 'npm').hooks?.Stop?.[0]?.hooks?.[0];
     // `npm check` is not a command — the label has to be a line the user could
     // actually paste, since the reason they are reading it is to run it themselves.
-    expect(entry?.statusMessage).toContain('npm run check');
-    expect(applyHooks({}, ['gate'], 'pnpm').hooks?.Stop?.[0]?.hooks?.[0]?.statusMessage).toContain('pnpm check');
+    expect(stopHook(applyHooks({}, ['gate'], 'npm'))?.statusMessage).toContain('npm run check');
+    expect(stopHook(applyHooks({}, ['gate'], 'pnpm'))?.statusMessage).toContain('pnpm check');
   });
 
   /**
@@ -479,12 +503,12 @@ describe('claude merge (applyHooks)', () => {
 
   test('a refresh restores the gate’s fields but keeps keys checkride does not own', () => {
     const weakened = applyHooks({}, ['gate']);
-    const entry = weakened.hooks?.Stop?.[0]?.hooks?.[0];
+    const entry = stopHook(weakened);
     if (entry) {
       entry.timeout = 5;
       entry['if'] = 'Edit(*.ts)';
     }
-    const next = applyHooks(weakened, ['gate']).hooks?.Stop?.[0]?.hooks?.[0];
+    const next = stopHook(applyHooks(weakened, ['gate']));
     expect(next?.timeout).toBeGreaterThan(600);
     expect(next?.['if']).toBe('Edit(*.ts)');
   });
@@ -600,8 +624,8 @@ describe('claude merge (applyHooks)', () => {
     const next = applyHooks({ hooks: { Stop: [{ hooks: [{ type: 'command', command: inline }] }] } }, ['gate']);
     expect(next.hooks?.Stop).toHaveLength(1);
     expect(next.hooks?.Stop?.[0]?.hooks).toHaveLength(1);
-    expect(next.hooks?.Stop?.[0]?.hooks?.[0]?.command).toContain(GATE_SCRIPT_FILE);
-    expect(next.hooks?.Stop?.[0]?.hooks?.[0]?.command).not.toContain('pnpm run check');
+    expect(stopHook(next)?.command).toContain(GATE_SCRIPT_FILE);
+    expect(stopHook(next)?.command).not.toContain('pnpm run check');
   });
 
   test('removing the gate takes its group with it, leaving no empty scaffolding', () => {
@@ -687,10 +711,10 @@ describe('cursor merge (applyCursorHooks)', () => {
    */
   test('only the gate fails closed; the guards stay fail-open', () => {
     const next = applyCursorHooks({}, HOOK_NAMES);
-    expect(next.hooks?.stop?.[0]?.['failClosed']).toBe(true);
-    expect(next.hooks?.afterFileEdit?.[0]?.['failClosed']).toBeUndefined();
-    expect(next.hooks?.preToolUse?.[0]?.['failClosed']).toBeUndefined();
-    expect(next.hooks?.preToolUse?.[0]?.['loop_limit']).toBeUndefined();
+    expect(cursorHook(next, 'stop')?.['failClosed']).toBe(true);
+    expect(cursorHook(next, 'afterFileEdit')?.['failClosed']).toBeUndefined();
+    expect(cursorHook(next, 'preToolUse')?.['failClosed']).toBeUndefined();
+    expect(cursorHook(next, 'preToolUse')?.['loop_limit']).toBeUndefined();
   });
 
   test('dirty uses the purpose-built afterFileEdit event, with no matcher to drift', () => {
@@ -800,13 +824,13 @@ describe('cursor merge (applyCursorHooks)', () => {
     const once = applyCursorHooks({}, ['gate']);
     const customized = {
       ...once,
-      hooks: { stop: [{ ...once.hooks?.stop?.[0], teamNote: 'reviewed', timeout: 30 }] },
+      hooks: { stop: [{ ...cursorHook(once, 'stop'), teamNote: 'reviewed', timeout: 30 }] },
     };
     const next = applyCursorHooks(customized, ['gate']);
     expect(next.hooks?.stop).toHaveLength(1);
     // A key checkride does not write survives; one it does is refreshed.
-    expect(next.hooks?.stop?.[0]?.['teamNote']).toBe('reviewed');
-    expect(next.hooks?.stop?.[0]?.timeout).toBeGreaterThan(60);
+    expect(cursorHook(next, 'stop')?.['teamNote']).toBe('reviewed');
+    expect(cursorHook(next, 'stop')?.timeout).toBeGreaterThan(60);
   });
 
   /**
@@ -1016,6 +1040,23 @@ describe('writeHooks', () => {
     expect(second.files.every((f) => !f.changed)).toBe(true);
   });
 
+  test('adding or removing dirty rewrites the gate’s script and leaves its entry as the repo has it', async () => {
+    const timeoutsIn = async (file: string): Promise<string[]> => (await readFile(join(dir, file), 'utf8')).match(/"timeout": \d+/g) ?? [];
+    await writeHooks(dir, { hooks: ['gate'], harnesses: ['claude', 'cursor'] });
+    for (const file of [CLAUDE_SETTINGS_FILE, CURSOR_HOOKS_FILE]) {
+      await writeFile(join(dir, file), (await readFile(join(dir, file), 'utf8')).replace('"timeout": 900', '"timeout": 42'));
+    }
+    const guarded = async (): Promise<boolean> => (await readFile(join(dir, GATE_SCRIPT_FILE), 'utf8')).includes('--if-dirty');
+    for (const [opts, guards] of [[{ hooks: ['dirty'] }, true], [{ hooks: [], remove: ['dirty'] }, false]] as const) {
+      await writeHooks(dir, { ...opts, harnesses: ['claude', 'cursor'] });
+      expect(await guarded()).toBe(guards);
+      expect(await timeoutsIn(CLAUDE_SETTINGS_FILE)).toEqual(['"timeout": 42']);
+      expect(await timeoutsIn(CURSOR_HOOKS_FILE)).toEqual(['"timeout": 42']);
+    }
+    await writeHooks(dir, { hooks: ['gate'], harnesses: ['claude'] });
+    expect(await timeoutsIn(CLAUDE_SETTINGS_FILE)).toEqual(['"timeout": 900']);
+  });
+
   test('fans out over every selected harness', async () => {
     const result = await writeHooks(dir, { ...EVERY, harnesses: ['claude', 'cursor'] });
     expect(result.files.map((f) => f.path)).toEqual([...CLAUDE_FILES, ...CURSOR_FILES]);
@@ -1098,6 +1139,27 @@ describe('writeHooks', () => {
     expect(settings.model).toBe('sonnet');
     expect(settings.hooks.PreToolUse).toHaveLength(1);
     expect(settings.hooks.Stop).toHaveLength(1);
+  });
+
+  /** A formatter's tabs, a Windows checkout's line endings and a file with no last newline are the repo's, and say nothing about hooks. */
+  test('a config laid out another way is no change, and keeps its layout when there is one', async () => {
+    const path = join(dir, CLAUDE_SETTINGS_FILE);
+    const relaid = async (indent: string, eol: string, end: string): Promise<string> =>
+      `${JSON.stringify(JSON.parse(await readFile(path, 'utf8')), null, indent).replaceAll('\n', eol)}${end}`;
+    await writeHooks(dir, { ...EVERY, harnesses: ['claude'] });
+    for (const [indent, eol, end] of [['\t', '\n', '\n'], ['    ', '\r\n', '\r\n'], ['  ', '\n', '']] as const) {
+      const before = await relaid(indent, eol, end);
+      await writeFile(path, before);
+      const again = await writeHooks(dir, { ...EVERY, harnesses: ['claude'] });
+      expect(again.files.filter((f) => f.changed)).toEqual([]);
+      expect(await readFile(path, 'utf8')).toBe(before);
+
+      await writeHooks(dir, { hooks: [], remove: ['protect'], harnesses: ['claude'] });
+      const without = await readFile(path, 'utf8');
+      expect(without).toBe(await relaid(indent, eol, end));
+      expect(without).not.toContain('deny');
+      await writeHooks(dir, { ...EVERY, harnesses: ['claude'] });
+    }
   });
 
   test('dryRun computes without writing', async () => {
@@ -1240,10 +1302,14 @@ describe('writeHooks — the form of protect under Cursor', () => {
     expect(JSON.parse(await hooksJson())).toEqual({ version: 1, hooks: {} });
   });
 
-  test('an entry a person respelled is refreshed, not doubled, and `remove` finds it', async () => {
+  test.each([
+    'mise x -- checkride protect --harness=cursor',
+    'npx checkride@0.27.6 protect --harness cursor',
+    'pnpm dlx checkride@latest protect',
+  ])('an entry a person respelled as `%s` is refreshed, not doubled, and `remove` finds it', async (command) => {
     await cursor();
     const config = JSON.parse(await hooksJson()) as { hooks: Record<string, { command: string }[]> };
-    for (const event of ['preToolUse', 'beforeShellExecution']) config.hooks[event] = [{ ...config.hooks[event]?.[0], command: 'mise x -- checkride protect --harness=cursor' }];
+    for (const event of ['preToolUse', 'beforeShellExecution']) config.hooks[event] = [{ ...config.hooks[event]?.[0], command }];
     await writeFile(join(dir, CURSOR_HOOKS_FILE), JSON.stringify(config));
 
     await cursor();

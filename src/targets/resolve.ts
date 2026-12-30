@@ -11,16 +11,18 @@
  * repo's root marks (R2.1).
  */
 
-import { existsSync, statSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { statSync } from 'node:fs';
+import { posix, resolve } from 'node:path';
 
 import type { Adapter, Slot } from '../adapters.js';
 import { SLOTS } from '../adapters.js';
-import { isRecord } from '../json.js';
-import { PACKS } from '../packs/index.js';
+import { locatedSync, workTree } from '../contain.js';
+import { isRecord, isStringArray } from '../json.js';
+import { packNamed, PACKS } from '../packs/index.js';
 import { SUITES_DIR } from '../suite.js';
 import { takesFiles } from './files.js';
 import { isLocalEntry, localEntryProblem, localFileOf } from './local.js';
+import { isWithin } from './markers.js';
 
 /** Which config a rule reads: the repo's own, presets folded in, or a defaults file (R13.1). */
 type ConfigLayer = 'repo' | 'defaults';
@@ -110,6 +112,9 @@ const RESERVED_TARGET_NAMES: Readonly<Record<string, string>> = {
   [SUITES_DIR]: 'named suites write their artifacts',
 };
 
+/** Every name no target can take in any repo (V2): the catalogue's slots, and the directories checkride writes. */
+export const RESERVED_NAMES: readonly string[] = [...SLOTS.map((s) => s.name), ...Object.keys(RESERVED_TARGET_NAMES)];
+
 const TARGET_KEYS: readonly string[] = ['lang', 'root', 'include', 'exclude', 'checks', 'note', 'local'];
 
 /** A local target's keys, composed with its file's: every key a target holds, and the `timeout` only its file sets. */
@@ -145,11 +150,6 @@ export function hasParentSegment(path: string): boolean {
   return path.split(/[/\\]/).includes('..');
 }
 
-/** True for an array whose every element is a string. */
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((e) => typeof e === 'string');
-}
-
 function catalogue(context: ValidationContext): Catalogue {
   const slots = context.slots ?? SLOTS;
   const packs = (context.packs ?? Object.values(PACKS)).filter((p) => p.name !== REPO_PACK);
@@ -180,14 +180,48 @@ function noteProblem(note: unknown, where: string): string | null {
   return note === undefined || typeof note === 'string' ? null : `'${where}' note must be a string (got ${show(note)})`;
 }
 
-/** What each `gate` key holds, and how a message names it; `note` is any config note's. */
-const GATE_SHAPE: Readonly<Record<string, { holds: (value: unknown) => boolean; is: string } | null>> = {
-  only: { holds: isStringArray, is: 'a list of check names' },
-  skip: { holds: isStringArray, is: 'a list of check names' },
-  changed: { holds: (value) => typeof value === 'boolean', is: 'true or false' },
-  preflight: { holds: (value) => typeof value === 'string', is: 'a path' },
-  note: null,
+/** What a key holds, and how a message says it. */
+type Shape = { readonly holds: (value: unknown) => boolean; readonly is: string };
+
+const isString = (value: unknown): boolean => typeof value === 'string';
+
+const TEXT: Shape = { holds: isString, is: 'a string' };
+const STRINGS: Shape = { holds: isStringArray, is: 'a list of strings' };
+const CHECK_NAMES: Shape = { holds: isStringArray, is: 'a list of check names' };
+const FLAG: Shape = { holds: (value) => typeof value === 'boolean', is: 'true or false' };
+
+/** A `timeout`: anything else, such as `"30s"`, would run its checks with no limit at all. */
+const SECONDS: Shape = { holds: (value) => typeof value === 'number' && value >= 0, is: 'a number of seconds, 0 or more' };
+
+/** The problem with the first key of `record` that `shapes` says holds something else, or `null`. `where` starts the key's name in the message. */
+function shapesProblem(record: Record<string, unknown>, shapes: Readonly<Record<string, Shape>>, where: string): string | null {
+  const wrong = Object.entries(shapes).find(([key, shape]) => record[key] !== undefined && !shape.holds(record[key]));
+  if (wrong === undefined) return null;
+  const [key, shape] = wrong;
+  return `${where}${key} must be ${shape.is} (got ${show(record[key])})`;
+}
+
+/** The top-level keys with no rules but their shape. */
+const TOP_SHAPES: Readonly<Record<string, Shape>> = {
+  checks: { holds: isRecord, is: 'an object of check entries' },
+  timeout: SECONDS,
+  requirePins: FLAG,
+  note: TEXT,
 };
+
+/** What a check entry's keys hold, where a value of another kind would crash the run that reads it. */
+const ENTRY_SHAPES: Readonly<Record<string, Shape>> = {
+  use: TEXT,
+  command: { holds: (value) => typeof value === 'string' && value.trim() !== '', is: 'a program to run' },
+  args: STRINGS,
+  changedArgs: STRINGS,
+  fixArgs: STRINGS,
+  detect: STRINGS,
+  timeout: SECONDS,
+};
+
+/** `gate`'s own keys, beside its `note`. */
+const GATE_SHAPES: Readonly<Record<string, Shape>> = { only: CHECK_NAMES, skip: CHECK_NAMES, changed: FLAG, preflight: { holds: isString, is: 'a path' } };
 
 /**
  * `gate`'s shape: an object holding only its own keys, each the kind it
@@ -197,11 +231,7 @@ const GATE_SHAPE: Readonly<Record<string, { holds: (value: unknown) => boolean; 
 function gateProblem(gate: unknown): string | null {
   if (gate === undefined) return null;
   if (!isRecord(gate)) return `gate must be an object (got ${show(gate)})`;
-  const unknown = unknownKeyProblem(gate, 'gate', Object.keys(GATE_SHAPE));
-  if (unknown !== null) return unknown;
-  const wrong = Object.entries(GATE_SHAPE).find(([key, shape]) => shape !== null && gate[key] !== undefined && !shape.holds(gate[key]));
-  if (wrong !== undefined) return `gate.${wrong[0]} must be ${wrong[1]?.is ?? ''} (got ${show(gate[wrong[0]])})`;
-  return noteProblem(gate['note'], 'gate');
+  return unknownKeyProblem(gate, 'gate', [...Object.keys(GATE_SHAPES), 'note']) ?? shapesProblem(gate, GATE_SHAPES, 'gate.') ?? noteProblem(gate['note'], 'gate');
 }
 
 /**
@@ -249,10 +279,25 @@ function staticProblem(entry: Record<string, unknown>, context: string, layer: C
   return typeof entry['static'] === 'boolean' ? null : `'${context}' static must be true or false (got ${show(entry['static'])})`;
 }
 
-/** The V12 keys on one check entry, wherever it sits. */
+/** The V12 keys on one check entry, wherever it sits, and the shape of its others. */
 function entryKeysProblem(entry: unknown, context: string, layer: ConfigLayer): string | null {
   if (!isRecord(entry)) return null;
-  return staticProblem(entry, context, layer) ?? skipExitCodeProblem(entry, context) ?? outputFileProblem(entry, context);
+  return (
+    staticProblem(entry, context, layer) ??
+    skipExitCodeProblem(entry, context) ??
+    outputFileProblem(entry, context) ??
+    shapesProblem(entry, ENTRY_SHAPES, `'${context}' `)
+  );
+}
+
+/**
+ * A check's name starts the names of its raw files, which checkride deletes
+ * and writes as it does an `outputFile`, so a name that led out of the
+ * check's artifact directory is refused as well. `block` holds the check.
+ */
+function checkNameProblem(name: string, block: string): string | null {
+  if (!hasParentSegment(name)) return null;
+  return `${block} has a check named ${show(name)}, and its files, which are named after it, would land outside the output directory: give it a name with no '..' in it`;
 }
 
 /**
@@ -280,7 +325,7 @@ function scopedChecksProblem(checks: unknown, where: string, pack: PackRows, cat
   if (checks === undefined) return null;
   if (!isRecord(checks)) return `${where} must be an object of check entries (got ${show(checks)})`;
   for (const [key, entry] of Object.entries(checks)) {
-    const problem = scopedEntryProblem(key, entry, `${where}.${key}`, pack, cat);
+    const problem = checkNameProblem(key, where) ?? scopedEntryProblem(key, entry, `${where}.${key}`, pack, cat);
     if (problem !== null) return problem;
   }
   return null;
@@ -292,30 +337,33 @@ function scopedBlocks(key: 'targets' | 'packs', blocks: unknown): [string, unkno
   return Object.entries(blocks).map(([name, block]) => [`${key}.${name}.checks`, isRecord(block) ? block['checks'] : undefined]);
 }
 
+/** Every `checks` block of the config, under the path a message names it by: the top level's, then each target's, then each pack's. */
+function checkBlocks(config: Record<string, unknown>): [string, unknown][] {
+  return [['checks', config['checks']], ...scopedBlocks('targets', config['targets']), ...scopedBlocks('packs', config['packs'])];
+}
+
+/** Every entry of every `checks` block of the config, by its check's name. */
+export function checkEntries(config: unknown): [string, unknown][] {
+  if (!isRecord(config)) return [];
+  return checkBlocks(config).flatMap(([, checks]) => (isRecord(checks) ? Object.entries(checks) : []));
+}
+
 /**
- * Every name a `checks` block of the config gives an entry, the top level's,
- * each target's and each pack's, a custom check's among them, which no
- * target's name may be (V2), as discovery and `unclaimed` name them.
+ * Every name a `checks` block of the config gives an entry, a custom check's
+ * among them, which no target's name may be (V2), as discovery and
+ * `unclaimed` name them.
  */
 export function checkKeys(config: unknown): string[] {
-  if (!isRecord(config)) return [];
-  const blocks = [config['checks'], ...[...scopedBlocks('targets', config['targets']), ...scopedBlocks('packs', config['packs'])].map(([, checks]) => checks)];
-  return blocks.flatMap((checks) => (isRecord(checks) ? Object.keys(checks) : []));
+  return checkEntries(config).map(([name]) => name);
 }
 
 /**
  * Where the config declares a check named `name`, as `<block>.<name>`, or
- * `null` when it declares none: the top-level `checks`, then each target's,
- * then each pack's. A target's name is never a slot's, so a check it finds is
- * a custom one.
+ * `null` when it declares none. A target's name is never a slot's, so a
+ * check it finds is a custom one.
  */
 function customHome(name: string, config: Record<string, unknown>): string | null {
-  const blocks: [string, unknown][] = [
-    ['checks', config['checks']],
-    ...scopedBlocks('targets', config['targets']),
-    ...scopedBlocks('packs', config['packs']),
-  ];
-  const home = blocks.find(([, checks]) => isRecord(checks) && Object.hasOwn(checks, name));
+  const home = checkBlocks(config).find(([, checks]) => isRecord(checks) && Object.hasOwn(checks, name));
   return home === undefined ? null : `${home[0]}.${name}`;
 }
 
@@ -349,7 +397,7 @@ export function normalizeRoot(root: string): string {
   return normal === '' ? '.' : normal;
 }
 
-/** V3: a root is a directory inside the repo, given relative to its root. */
+/** V3: a root is a directory inside the repo, given relative to its root, and really there: a link that leads out of the repo names no root. */
 function rootProblem(root: unknown, where: string, cwd: string): string | null {
   if (root === undefined) return `${where} has no root: give its directory relative to the repo root`;
   if (typeof root !== 'string' || root === '') {
@@ -357,9 +405,10 @@ function rootProblem(root: unknown, where: string, cwd: string): string | null {
   }
   if (isAbsoluteForm(root)) return `${where}.root ${show(root)} is absolute: give it relative to the repo root`;
   if (hasParentSegment(root)) return `${where}.root ${show(root)} has a '..' segment: give a directory inside the repo`;
-  const abs = join(cwd, root);
-  if (!existsSync(abs)) return `${where}.root ${show(root)} doesn't exist in the repo`;
-  return statSync(abs).isDirectory() ? null : `${where}.root ${show(root)} is a file, not a directory`;
+  const at = locatedSync(workTree(cwd), resolve(cwd, root));
+  if (at === 'missing') return `${where}.root ${show(root)} doesn't exist in the repo`;
+  if (at === 'outside') return `${where}.root ${show(root)} resolves outside the repository, where checkride checks nothing: give a directory inside the repo`;
+  return statSync(at.inside).isDirectory() ? null : `${where}.root ${show(root)} is a file, not a directory`;
 }
 
 /** True when a pack's checks run over a list of files rather than a root. */
@@ -388,12 +437,6 @@ function langOf(target: Record<string, unknown>, where: string, cat: Catalogue):
   return pack ?? `${where}.lang ${show(lang)} isn't a pack (${packList(cat)})`;
 }
 
-/** A local target's `timeout`, its checks' default in seconds: a number, zero or more. */
-function timeoutProblem(timeout: unknown, where: string): string | null {
-  if (timeout === undefined || (typeof timeout === 'number' && timeout >= 0)) return null;
-  return `${where}.timeout must be a number of seconds, 0 or more (got ${show(timeout)})`;
-}
-
 /** The rules a target's own keys keep, once its name is known to be one. */
 function targetKeysProblem(raw: Record<string, unknown>, where: string, cat: Catalogue): string | null {
   const local = isLocalEntry(raw);
@@ -404,7 +447,7 @@ function targetKeysProblem(raw: Record<string, unknown>, where: string, cat: Cat
     noteProblem(raw['note'], where) ??
     rootProblem(raw['root'], where, cat.cwd) ??
     fileListProblem(raw, where, pack) ??
-    timeoutProblem(raw['timeout'], where) ??
+    shapesProblem(raw, { timeout: SECONDS }, `${where}.`) ??
     scopedChecksProblem(raw['checks'], `${where}.checks`, pack, cat)
   );
 }
@@ -491,6 +534,11 @@ function declaredTargets(targets: unknown): Declared[] {
   );
 }
 
+/** True when `raw`, a config as its file wrote it, declares targets, its own or those of the files it includes. */
+export function declaresTargets(raw: Record<string, unknown>): boolean {
+  return raw['targets'] !== undefined || raw['include'] !== undefined;
+}
+
 /**
  * The targets a config declares, in config order, or `null` when it declares
  * none: implicit mode, where the repo is one unnamed target at its root
@@ -528,11 +576,6 @@ export function implicitPack(atRoot: (marker: string) => boolean): string {
   return markedPack(atRoot) ?? PACKS.ts.name;
 }
 
-/** True when `inner` sits below `outer`. */
-function isWithin(inner: string, outer: string): boolean {
-  return outer === '.' || inner.startsWith(`${outer}/`);
-}
-
 /**
  * V4 for one pair: two targets of one pack never share their roots, and never
  * nest them unless the pack lets its targets nest, as terraform's root modules
@@ -551,7 +594,7 @@ function overlapProblem(a: Declared, b: Declared): string | null {
 
 /** Whether targets of pack `lang` may nest (`Pack.nests`). */
 export function nestingPack(lang: string): boolean {
-  return Object.values(PACKS).some((p) => p.name === lang && p.nests !== undefined);
+  return packNamed(lang)?.nests !== undefined;
 }
 
 function nestingProblem(declared: readonly Declared[]): string | null {
@@ -605,7 +648,7 @@ function liftProblem(slot: string, entry: unknown, declared: readonly Declared[]
 function topChecksProblem(checks: unknown, declared: readonly Declared[], cat: Catalogue): string | null {
   if (!isRecord(checks)) return null;
   for (const [key, entry] of Object.entries(checks)) {
-    const problem = liftProblem(key, entry, declared, cat) ?? entryKeysProblem(entry, key, cat.layer);
+    const problem = checkNameProblem(key, 'checks') ?? liftProblem(key, entry, declared, cat) ?? entryKeysProblem(entry, key, cat.layer);
     if (problem !== null) return problem;
   }
   return null;
@@ -629,10 +672,10 @@ function packsProblem(packs: unknown, cat: Catalogue): string | null {
   return null;
 }
 
-/** The two top-level keys that aren't blocks of targets or checks. */
+/** The shape of the top-level keys, and `unclaimed`'s own. */
 function keysProblem(config: Record<string, unknown>): string | null {
-  const pins = config['requirePins'];
-  if (pins !== undefined && typeof pins !== 'boolean') return `requirePins must be true or false (got ${show(pins)})`;
+  const wrong = shapesProblem(config, TOP_SHAPES, '');
+  if (wrong !== null) return wrong;
   const unclaimed = config['unclaimed'];
   if (unclaimed === undefined) return null;
   if (!isRecord(unclaimed)) return `unclaimed must be an object (got ${show(unclaimed)})`;

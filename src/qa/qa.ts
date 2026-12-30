@@ -27,6 +27,7 @@
 import type { ArtifactFile, SummaryRead } from '../artifacts/index.js';
 import { outLabel, readSummary, runWindowStart } from '../artifacts/index.js';
 import { configuredSlots } from '../config.js';
+import { asFallow3 } from '../findings/index.js';
 import type { SummaryCheck } from '../orchestrator/index.js';
 import { enableCandidates, enableEntry } from '../orchestrator/index.js';
 import type { Suite } from '../suite.js';
@@ -53,13 +54,15 @@ export type LedgerEntry = {
   /** Path within the output directory: `dead.json`, or `web/dead.json` for a target's check. */
   artifact: string;
   /**
-   * Named in `checkride.config.json`; `null` when the repo has no config, and
-   * for a target's check, whose entry may sit in its target's or its pack's
-   * block rather than the top level this reads.
+   * Named in `checkride.config.json`; `null` where that can't say whether a
+   * run fills the slot: a repo with no config, `dead`, which detection fills
+   * by default, and a target's check, which the summary lists by name.
    */
   optedIn: boolean | null;
-  /** Whether the slot has an entry in the summary on disk. */
+  /** Whether the summary on disk says the check ran. */
   ranThisRun: boolean;
+  /** Why the run the summary is of skipped the check, or `null` when it ran or has no entry. */
+  skipReason: string | null;
   /** Measured and freshness-judged; `null` when nothing is on disk. */
   file: ArtifactFile | null;
   problem: LedgerProblem | null;
@@ -70,22 +73,19 @@ export type LedgerEntry = {
 };
 
 export type QaReport = {
-  cwd: string;
   /**
-   * The output directory as the report names it: relative to {@link cwd} when
-   * it sits inside it (`.check` by default), absolute otherwise.
+   * The output directory as the report names it: relative to the repo when it
+   * sits inside it (`.check` by default), absolute otherwise.
    */
   outLabel: string;
   /** The suite the report is of, whose config its lines name. */
   suite: Suite;
   summary: SummaryRead;
-  windowStart: number | null;
   /** Age of the run that wrote the summary, measured from its end. */
   summaryAgeMs: number | null;
   /** Slots the summary says actually ran — the covered list D12 requires. */
   covered: string[];
   skipped: string[];
-  configured: string[] | null;
   ledger: LedgerEntry[];
   /** Each artifact folded, in ledger order: one per ledger entry whose file held the report it should. */
   folds: QaFold[];
@@ -222,8 +222,15 @@ function remedyFor(instance: Instance, suite: Suite): string {
   return `${FALLOW_ONLY}, and ${check.name} ran ${check.adapter}, which writes none: read its raw output, \`${raw}\` in the output directory.`;
 }
 
-/** Fold one artifact's parsed bytes by its slot's extractor, or `null` when they aren't that report. */
-function foldOf(name: string, slot: ArtifactSpec['slot'], value: Record<string, unknown>): QaFold | null {
+/**
+ * Fold one artifact's parsed bytes by its slot's extractor, or `null` when they
+ * aren't that report. The extractors read fallow 3's layout, so a fallow 4
+ * report is laid out as one first.
+ */
+function foldOf(name: string, slot: ArtifactSpec['slot'], parsed: Record<string, unknown>): QaFold | null {
+  const laid = asFallow3(parsed);
+  if (!laid.ok) return null;
+  const value = laid.report;
   switch (slot) {
     case 'mutation': {
       const extract = extractMutation(value);
@@ -244,6 +251,14 @@ function foldOf(name: string, slot: ArtifactSpec['slot'], value: Record<string, 
   }
 }
 
+/** Whether the config names the instance's slot, or `null` where that can't say whether a run fills it. */
+function optedIn({ spec, name }: Instance, { configured, suite }: SlotContext): boolean | null {
+  // Detection fills `dead`, a default slot, whether or not the config names it; a named suite detects nothing.
+  const detected = spec.slot === 'dead' && suite.name === undefined;
+  if (configured === null || detected || name !== spec.slot) return null;
+  return configured.includes(spec.slot);
+}
+
 /**
  * One ledger row. `recognized` is false when the bytes parsed but the fold did
  * not find the report it expected — a distinct state from unreadable, because
@@ -252,13 +267,13 @@ function foldOf(name: string, slot: ArtifactSpec['slot'], value: Record<string, 
 function entryFor(instance: Instance, read: ArtifactRead, context: SlotContext, recognized: boolean): LedgerEntry {
   const { spec, name } = instance;
   const problem = problemOf(read);
-  const targets = name !== spec.slot;
   return {
     slot: spec.slot,
     name,
     artifact: instance.artifact,
-    optedIn: context.configured === null || targets ? null : context.configured.includes(spec.slot),
+    optedIn: optedIn(instance, context),
     ranThisRun: context.ran.has(name),
+    skipReason: instance.check?.skipped === true ? (instance.check.reason ?? 'no reason given') : null,
     file: read.file,
     problem: problem === null && !recognized ? 'unrecognized' : problem,
     detail: detailOf(read),
@@ -307,15 +322,12 @@ export async function qaExtract(cwd: string, now: () => number = Date.now, out: 
   );
 
   return {
-    cwd,
     outLabel: outLabel(cwd, checkDir),
     suite,
     summary,
-    windowStart,
     summaryAgeMs: summaryAge(summary, now()),
     covered,
     skipped,
-    configured: context.configured,
     ledger: read.map(({ instance, artifact, fold }) => entryFor(instance, artifact, context, fold !== null)),
     folds: read.flatMap(({ fold }) => (fold === null ? [] : [fold])),
   };

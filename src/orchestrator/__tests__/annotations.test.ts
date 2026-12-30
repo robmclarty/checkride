@@ -64,6 +64,11 @@ function many(count: number): Finding[] {
   return Array.from({ length: count }, (_, i): Finding => [`src/f${i}.ts`, 'no-x', `bad ${i}`]);
 }
 
+/** A baseline that grandfathers `keys` of the `spell` check. */
+function spellBaseline(...keys: string[]): Baseline {
+  return { schema_version: 1, slots: { spell: keys } };
+}
+
 /** The annotation lines in what a run wrote to stderr. */
 function annotations(stderr: string): string[] {
   return stderr.split('\n').filter((line) => line.startsWith('::'));
@@ -207,6 +212,17 @@ describe('runChecks with annotate', () => {
     const { result, stderr } = await run({ runner: runner([A], { deploy: PASSED }), annotate: 'github', baseline, only: ['lint'] });
     expect(result.exitCode).toBe(0);
     expect(annotations(stderr)).toEqual([]);
+  });
+
+  test('a run its tool stopped short of is annotated with the new findings it lists, and with its reason where it lists none', async () => {
+    const spell: Partial<RunOptions> = {
+      slots: [{ name: 'spell' }], adapters: [fakeAdapter({ name: 'cspell', slot: 'spell' })], config: { checks: { spell: 'cspell' } }, only: ['spell'],
+      runner: () => Promise.resolve({ ok: false, exit_code: 137, stdout: 'src/a.ts:1:2 - Unknown word (teh)\n', stderr: '' }),
+    };
+    expect(await annotated(dir, { ...spell, baseline: spellBaseline() })).toEqual(['::error file=src/a.ts,line=1,col=2,title=spell::Unknown word (teh)']);
+    expect(await annotated(dir, { ...spell, baseline: spellBaseline('src/a.ts::Unknown word (teh)') })).toEqual([
+      '::error title=spell::cspell stopped short: killed by SIGKILL (exit 137), so the baseline neither masked its findings nor pruned its keys',
+    ]);
   });
 
   test('a check that timed out is one annotation naming it, not its partial findings', async () => {

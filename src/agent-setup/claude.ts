@@ -11,8 +11,8 @@
  * optional tool `matcher` and its own list of `{type, command}` hooks. Cursor's
  * is flat, which is why the two writers do not share a merge (see `./cursor.ts`).
  *
- * **Two of the three hooks are configuration here, not code.** `protect` is a
- * pair of `permissions.deny` rules and `dirty` is an inline one-liner, so
+ * **Two of the three hooks are configuration here, not code.** `protect` is
+ * three `permissions.deny` rules and `dirty` is an inline one-liner, so
  * neither puts a file in the consumer's repo. Only the gate keeps a script, and
  * only because it has a branch config cannot express — see {@link GATE_SCRIPT_FILE}.
  */

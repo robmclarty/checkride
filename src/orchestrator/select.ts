@@ -8,7 +8,7 @@
  * `runChecks` and `runFix`.
  */
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
 import type { Adapter } from '../adapters.js';
@@ -31,6 +31,7 @@ import {
   withDependents,
 } from '../launch/index.js';
 import { staticCause } from '../packs/index.js';
+import { readText } from '../read.js';
 import type { Target } from '../targets/index.js';
 import {
   argvBytes,
@@ -166,20 +167,11 @@ export async function withFileLists(
 /** What a Go check runs over: its package patterns, with what it narrowed to under `--changed`, or the reason it sits out. */
 type GoPackages = { patterns: string[]; narrowed?: { units: string[]; total: number } } | { skip: string };
 
-/** The text of the file at `path`, or `null` when it can't be read. */
-function readSource(path: string): string | null {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return null;
-  }
-}
-
 /** The import paths the Go source of the module at `moduleDir` declares, or `null` when a file of it can't be read. */
 function moduleImports(moduleDir: string): string[] | null {
   const paths: string[] = [];
   for (const file of goSourceFiles(moduleDir)) {
-    const text = readSource(join(moduleDir, file));
+    const text = readText(join(moduleDir, file));
     if (text === null) return null;
     paths.push(...goImports(text));
   }
@@ -341,7 +333,7 @@ export async function withStaticOnly(selected: readonly ResolvedCheck[], repo: s
     walked.set(dir, files);
     return files;
   };
-  const read = (path: string): string | null => readSource(join(repo, path));
+  const read = (path: string): string | null => readText(join(repo, path));
   return selected.map((r) => {
     if (r.skip !== null || r.adapter === null) return r;
     const dir = r.root ?? '.';

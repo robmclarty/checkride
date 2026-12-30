@@ -17,9 +17,11 @@
  */
 
 import type { Dirent } from 'node:fs';
-import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
+import type { Root } from '../contain.js';
+import { locatedSync, workTree } from '../contain.js';
 import type { GitRunner } from '../git.js';
 import { realGit } from '../git.js';
 import { PACKS } from '../packs/index.js';
@@ -73,9 +75,10 @@ export function isFileListPack(pack: string): boolean {
   return Object.values(PACKS).some((p) => p.name === pack && p.adapters.some((a) => takesFiles(a.args)));
 }
 
-/** `args` with each `{files}` argument replaced by `files`, one argument each. */
+/** `args` with each `{files}` argument replaced by `files`, one argument each; a name that opens with `-` as `./-name`, so no tool reads it as an option. */
 export function expandFiles(args: readonly string[], files: readonly string[]): string[] {
-  return args.flatMap((arg) => (arg === FILES_PLACEHOLDER ? [...files] : [arg]));
+  const named = files.map((file) => (file.startsWith('-') ? `./${file}` : file));
+  return args.flatMap((arg) => (arg === FILES_PLACEHOLDER ? named : [arg]));
 }
 
 /** The bytes `argv` takes to hand to a process: each argument and its terminating NUL. */
@@ -160,9 +163,9 @@ function globSource(glob: string): string {
   return source;
 }
 
-/** The regex that matches a whole `/`-separated path against `glob`. */
+/** The regex that matches a whole `/`-separated path against `glob`, whose leading `./` and trailing `/` say nothing: `vendor/` is `vendor`. */
 export function globRegExp(glob: string): RegExp {
-  return new RegExp(`^${globSource(glob)}$`);
+  return new RegExp(`^${globSource(glob.replace(/^(?:\.\/+)+/, '').replace(/\/+$/, ''))}$`);
 }
 
 /** {@link DEFAULT_INCLUDE}, compiled once. */
@@ -193,10 +196,17 @@ function hasShellShebang(abs: string): boolean {
   }
 }
 
-/** True when `abs` is a regular file, following a symlink: a deleted or dangling path isn't. */
-function isFile(abs: string): boolean {
+/**
+ * True when `abs` is a regular file, or a symlink to one inside `contain`, the
+ * git work tree. A deleted or dangling path isn't, and neither is a link that
+ * leads out of it, whose file is some other tree's to check (`../contain.ts`).
+ */
+function isRepoFile(contain: Root, abs: string): boolean {
   try {
-    return statSync(abs).isFile();
+    const entry = lstatSync(abs);
+    if (!entry.isSymbolicLink()) return entry.isFile();
+    const at = locatedSync(contain, abs);
+    return typeof at === 'object' && statSync(at.inside).isFile();
   } catch {
     return false;
   }
@@ -293,9 +303,10 @@ function included(path: string, abs: string, include: readonly RegExp[] | null):
   return posix.extname(path) === '' && hasShellShebang(abs);
 }
 
-/** True for a file a bash target keeps with no `include` (R11.2): a `.sh` or `.bash` file, or an extensionless one with a shell shebang, read at `abs`. */
-export function isDefaultShellFile(path: string, abs: string): boolean {
-  return included(path, abs, null);
+/** True for a file a bash target keeps with no `include` (R11.2), by its path from `repo`: a `.sh` or `.bash` file, or an extensionless one with a shell shebang. */
+export function isDefaultShellFile(repo: string, path: string, contain: Root): boolean {
+  const abs = join(repo, path);
+  return isRepoFile(contain, abs) && included(path, abs, null);
 }
 
 /**
@@ -305,11 +316,12 @@ export function isDefaultShellFile(path: string, abs: string): boolean {
  */
 export async function targetFiles(repo: string, target: FileListTarget, git: GitRunner = realGit(repo)): Promise<string[]> {
   const root = join(repo, target.root);
+  const contain = workTree(repo);
   const include = target.include === undefined ? null : target.include.map(globRegExp);
   const exclude = (target.exclude ?? []).map(globRegExp);
   const kept = (await listFiles(repo, target.root, git, `target '${target.name}'`)).filter((path) => {
     const abs = join(root, path);
-    return !excluded(path, exclude) && isFile(abs) && included(path, abs, include);
+    return !excluded(path, exclude) && isRepoFile(contain, abs) && included(path, abs, include);
   });
   return kept.toSorted();
 }

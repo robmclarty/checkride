@@ -1,15 +1,21 @@
 # Security-only: dependencies are exact-pinned (save-exact=true), so routine
 # version-bump PRs would be pure noise. `open-pull-requests-limit: 0` disables
-# version updates while leaving Dependabot's security-update PRs enabled.
+# version updates while leaving Dependabot's security-update PRs enabled. The
+# cooldown is for the day someone turns them on: it holds a new release back a
+# week, and never a security update.
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 0

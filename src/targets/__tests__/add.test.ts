@@ -25,6 +25,12 @@ describe('addTarget for a pack whose targets nest', () => {
     expect(change.changes).toContain('targets.registry: format, lint, security off, since a terraform target above it already checks its files');
   });
 
+  test('and so does one added inside the implicit target, which the conversion names', () => {
+    const change = addTarget({}, { name: 'net', lang: 'terraform', root: 'net' }, { ...rules, implicitPack: 'terraform' });
+    expect(change.config['targets']).toEqual({ app: { lang: 'terraform', root: '.' }, net: { lang: 'terraform', root: 'net', checks: off } });
+    expect(change.changes).toContain('targets.net: format, lint, security off, since a terraform target above it already checks its files');
+  });
+
   test('a target added around one switches the inner one off, and one that names a slot keeps its own', () => {
     const registry = { lang: 'terraform', root: './infra/registry/' };
     expect((addTarget({ targets: { registry } }, { name: 'infra', ...infra }, rules).config['targets'] as Record<string, unknown>)['registry']).toEqual({ ...registry, checks: off });
@@ -95,6 +101,13 @@ describe('addTarget', () => {
     expect(change.config).toEqual({ ...raw, targets: { ...raw.targets, scripts: { lang: 'bash', root: 'scripts' } } });
     expect(change.renames.size).toBe(0);
     expect(change.changes).toEqual(['targets.scripts: a bash target rooted at scripts']);
+  });
+
+  test('a repo whose included files declare its targets gains one, with no implicit target to name', () => {
+    const raw = { include: ['services'], checks: { lint: { timeout: 9 } } };
+    const change = addTarget(raw, { name: 'tools', lang: 'bash', root: 'tools' }, rules);
+    expect(change.config).toEqual({ ...raw, targets: { tools: { lang: 'bash', root: 'tools' } } });
+    expect(change.renames.size).toBe(0);
   });
 
   test('a taken name is an error, including the one the implicit target takes', () => {

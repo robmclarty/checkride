@@ -31,10 +31,12 @@ import {
   shardMap,
   shardOf,
   tally,
+  unwritableShard,
   writeBaseline,
 } from '../baseline/index.js';
 import { runBaseline, runBaselineDiff, runBaselineVersions } from '../baseline-command.js';
 import { runCli } from '../cli.js';
+import type { CheckrideConfig } from '../config.js';
 import type { GitResult, GitRunner } from '../git.js';
 import type { CheckRunner, Out } from '../orchestrator/index.js';
 import { runChecks } from '../orchestrator/index.js';
@@ -91,6 +93,10 @@ const CLEAN: Record<string, string> = { lint: '{"diagnostics":[]}', struct: '[]'
 const GREEN: CheckRunner = (r) => Promise.resolve({ ok: true, exit_code: 0, stdout: CLEAN[r.slot] ?? '', stderr: '' });
 
 const RED = runnerFor({ lint: OXLINT, struct: AST_GREP, spell: CSPELL });
+
+/** {@link RED}, with a custom check, `words`, that skips itself for want of a database. */
+const NO_DATABASE: CheckRunner = (r, ctx) =>
+  r.slot === 'words' ? Promise.resolve({ ok: false, exit_code: 77, stdout: '', stderr: 'no database here\n' }) : RED(r, ctx);
 
 /** Every slot's tool refuses: exit 1 and nothing on stdout, so none reaches a verdict. */
 const EVERY_TOOL_REFUSES: CheckRunner = () => Promise.resolve({ ok: false, exit_code: 1, stdout: '', stderr: 'refused' });
@@ -175,6 +181,51 @@ describe('runBaseline', () => {
     expect(after.slots['spell']).toEqual(before.slots['spell']);
     expect(after.slots['lint']).toEqual(before.slots['lint']);
     expect(warnings.join('')).toContain(`baseline: spell didn't run to a verdict`);
+  });
+
+  test('a check that skipped itself keeps its previous keys, counts and record, and says so', async () => {
+    const config: CheckrideConfig = { checks: { words: { name: 'cspell', command: 'scripts/words', skipExitCode: 77 } } };
+    const words = ['docs/a.md::Unknown word (qwrtz)', 'docs/b.md::Unknown word (zxcv)'];
+    await writeBaseline(dir, { schema_version: 1, slots: { words }, captured_with: { words: { pin_source: 'path' } }, counts: { words: { [words[0] ?? '']: 2 } } });
+    const err = capture();
+    await runBaseline({ cwd: dir, slots, adapters, config, runner: NO_DATABASE, stdout: sink(), stderr: err.out });
+    const written = await readBaseline();
+    expect(written.slots['words']).toEqual(words);
+    expect(written.counts?.['words']).toEqual({ [words[0] ?? '']: 2 });
+    expect(written.captured_with?.['words']).toEqual({ pin_source: 'path' });
+    // The checks that ran are captured as they always were.
+    expect(new Set(written.slots['lint'])).toEqual(fingerprint('oxlint', OXLINT));
+    expect(err.text()).toContain('baseline: words was skipped, so it keeps its 2 previous key(s): no database here (exit 77)\n');
+  });
+
+  test('a check with nothing left to look at drops its keys, as a bash target does with its last script', async () => {
+    const config: CheckrideConfig = { targets: { sh: { lang: 'bash', root: '.', include: ['scripts/**/*.sh'], checks: { lint: { use: 'shellcheck' } } } }, checks: { links: false } };
+    await writeBaseline(dir, { schema_version: 1, slots: { 'sh:lint': ['scripts/x.sh:SC2086:Double quote it.'] } });
+    const err = capture();
+    await runBaseline({ cwd: dir, config, runner: RED, stdout: sink(), stderr: err.out });
+    expect((await readBaseline()).slots).toEqual({});
+    expect(err.text()).toMatch(/sh:lint +skip +no files matched/);
+    expect(err.text()).not.toContain('previous key(s)');
+  });
+
+  test('an opt-in check, which a capture of every check leaves out, keeps its previous keys, and one the config dropped does not', async () => {
+    const config: CheckrideConfig = { checks: { words: { name: 'cspell', command: 'scripts/words', optIn: true } } };
+    const words = ['docs/a.md::Unknown word (qwrtz)'];
+    await writeBaseline(dir, { schema_version: 1, slots: { words, gone: ['docs/b.md::Unknown word (zxcv)'] }, counts: { words: { [words[0] ?? '']: 2 } } });
+    const err = capture();
+    await runBaseline({ cwd: dir, slots, adapters, config, runner: RED, stdout: sink(), stderr: err.out });
+    const written = await readBaseline();
+    expect(Object.keys(written.slots).toSorted()).toEqual(['lint', 'spell', 'struct', 'words']);
+    expect(written.slots['words']).toEqual(words);
+    expect(written.counts?.['words']).toEqual({ [words[0] ?? '']: 2 });
+    expect(err.text()).toContain("baseline: words is opt-in, so it wasn't run and keeps its 1 previous key(s); capture it with `checkride baseline --only words`\n");
+    // With no entry to keep there's nothing to say, and naming it captures it as any other.
+    const quiet = capture();
+    await writeBaseline(dir, { schema_version: 1, slots: {} });
+    await runBaseline({ cwd: dir, slots, adapters, config, runner: RED, stdout: sink(), stderr: quiet.out });
+    expect(quiet.text()).not.toContain('opt-in');
+    await runBaseline({ cwd: dir, slots, adapters, config, runner: runnerFor({ words: 'docs/a.md:1:1 - Unknown word (qwrtz)\n' }), only: ['words'], stdout: sink(), stderr: sink() });
+    expect((await readBaseline()).slots['words']).toEqual(words);
   });
 
   test('a red prose slot is captured, and the capture masks it green', async () => {
@@ -313,6 +364,20 @@ describe('runBaseline', () => {
         "baseline --only: checkride.baseline.json can't be parsed, or comes from a newer checkride, so the checks --only leaves out couldn't keep their keys",
       );
       expect(ran).toBe(false);
+    });
+
+    test('a narrowed capture keeps an entry another one wrote while its own checks ran', async () => {
+      await writeBaseline(dir, counted);
+      const other = ['new.ts:no-class:no classes'];
+      const meanwhile: CheckRunner = async (r, ctx) => {
+        await writeBaseline(dir, { ...counted, slots: { ...counted.slots, struct: other } });
+        return RED(r, ctx);
+      };
+      const result = await runBaseline({ cwd: dir, slots, adapters, config: null, runner: meanwhile, only: ['lint'], stdout: sink(), stderr: sink() });
+      const written = await readBaseline();
+      expect(written.slots['struct']).toEqual(other);
+      expect(new Set(written.slots['lint'])).toEqual(fingerprint('oxlint', OXLINT));
+      expect(result.baseline).toEqual(written);
     });
 
     test('a narrowed capture with no file yet writes the checks it captured', async () => {
@@ -751,6 +816,23 @@ describe('runBaselineVersions', () => {
     });
   });
 
+  test("fallow's keys are read as a run reads them: an earlier release's form, and a file it couldn't read whole", async () => {
+    const dead = ['dead-code:constant_parameters:src/a.ts:3:10', 'dead-code:unused_exports:src/b.ts:hidden', 'dead-code:unused_files:src/fixed.ts'];
+    await writeBaseline(dir, { schema_version: 1, slots: { dead }, captured_with: { dead: { pin_source: 'js-lockfile', tool_version: '3.54.0' } } });
+    const report = JSON.stringify({
+      schema_version: 7,
+      kind: 'dead-code',
+      total_issues: 1,
+      constant_parameters: [{ path: 'src/a.ts', function_name: 'send', parameter_name: 'retries', line: 3, col: 10 }],
+      workspace_diagnostics: [{ path: 'src/b.ts', kind: 'source-parse-degraded' }],
+    });
+    const runner = pinnedBy(runnerFor({ dead: report }), { dead: { pin_source: 'js-lockfile', tool_version: '3.55.0' } });
+    const err = capture();
+    await runBaselineVersions({ cwd: dir, slots: [{ name: 'dead' }], adapters: [fakeAdapter({ name: 'fallow', slot: 'dead' })], config: null, runner, stdout: sink(), stderr: err.out });
+    expect(err.text()).toContain('baseline --versions: dead re-recorded: fallow 3.54.0 (js-lockfile) → 3.55.0 (js-lockfile); 1 key(s) pruned\n');
+    expect(JSON.parse(await readFile(file(), 'utf8'))).toMatchObject({ slots: { dead: dead.slice(0, 2) } });
+  });
+
   test('--only runs just the checks it names, and names only those (#8)', async () => {
     await writeBaseline(dir, committed);
     const err = capture();
@@ -835,6 +917,11 @@ describe('loadBaseline / writeBaseline', () => {
 
   test('returns null when the file is absent', () => {
     expect(loadBaseline(dir)).toBeNull();
+  });
+
+  test('reads a baseline an editor saved with a byte order mark, so it masks what it did', async () => {
+    await writeFile(join(dir, 'checkride.baseline.json'), `\uFEFF${JSON.stringify({ schema_version: 1, slots: { lint: ['a'] } })}`);
+    expect(loadBaseline(dir)?.slots['lint']).toEqual(['a']);
   });
 
   test('coerces a malformed file rather than throwing (never breaks a run)', async () => {
@@ -928,6 +1015,19 @@ describe('parseBaseline reads a key an earlier release wrote as the key it takes
     });
     const current = { schema_version: 1, slots: { health: [INLINE] }, counts: { health: {} } };
     expect(parseBaseline(JSON.stringify(current))).toEqual(current);
+  });
+
+  test('a key holding a place its message names reads without it, and two that differ only there add their counts up', () => {
+    const raw = {
+      schema_version: 1,
+      slots: { lint: ['a.py:F811:Redefinition of unused `os` from line 8', 'a.py:F811:Redefinition of unused `os` from line 12', 'docs/line 8.py:E501:Line too long'] },
+      counts: { lint: { 'a.py:F811:Redefinition of unused `os` from line 12': 2 } },
+    };
+    expect(parseBaseline(JSON.stringify(raw))).toEqual({
+      schema_version: 1,
+      slots: { lint: ['a.py:F811:Redefinition of unused `os` from line …', 'docs/line 8.py:E501:Line too long'] },
+      counts: { lint: { 'a.py:F811:Redefinition of unused `os` from line …': 3 } },
+    });
   });
 
   test('a run grandfathers a component its baseline captured under the old key, and the ratchet keeps it', async () => {
@@ -1173,6 +1273,16 @@ describe('writing baseline shards', () => {
     expect(summed(captureShards(none, { schema_version: 1, slots: {} }))).toEqual([`${FILE}: `]);
   });
 
+  test("a root file that can't be parsed is replaced whole when no other file holds a key, whatever targets are declared", async () => {
+    await writeFile(join(dir, FILE), '<<<<<<< HEAD\n{ mangled\n');
+    const alone = readShards(dir, map);
+    expect(unwritableShard(alone)).toBeUndefined();
+    expect(summed(captureShards(alone, { schema_version: 1, slots: { spell: ['s'], 'docs:lint': ['d'] } }))).toEqual([`${FILE}: spell docs:lint`]);
+    // With a target's file beside it, whose keys belong to the same baseline, it stops every writer.
+    await put(WEB, { schema_version: 1, slots: { 'web:lint': ['w'] } });
+    expect(unwritableShard(readShards(dir, map))).toMatchObject({ file: FILE, state: 'unparseable' });
+  });
+
   test("a capture leaves a baseline file at a target's root that holds none of its checks, and removes one that did", async () => {
     await put(DOCS, { schema_version: 1, slots: { lint: ['a nested repo keeps its own baseline here'] } });
     const next: Baseline = { schema_version: 1, slots: { 'docs:lint': ['d'] } };
@@ -1389,6 +1499,19 @@ describe('runBaselineDiff (unit, injected git)', () => {
     const git = diffGit({ refs: { HEAD: HEAD_SHA }, files: { [HEAD_SHA]: blob({ lint: ['a'] }) } });
     const { diff } = await runBaselineDiff({ cwd: dir, git, stdout: capture().out });
     expect(diff).toMatchObject({ added: {}, removed: { lint: ['a'] }, added_count: 0, removed_count: 1 });
+  });
+
+  test('a key or a check name holding control characters is printed escaped, and given as it is in --json', async () => {
+    const key = 'src/\u001b[31ma.ts:x:m';
+    await writeCurrent({ 'li\u0007nt': [key] });
+    const git = diffGit({ refs: { HEAD: HEAD_SHA }, files: { [HEAD_SHA]: blob({ spell: ['\u001b]0;s\u0007'] }) } });
+    const out = capture();
+    const { diff } = await runBaselineDiff({ cwd: dir, git, stdout: out.out });
+    expect(out.text()).toContain('## li\\u0007nt: 1 added, 0 removed\n\n+ src/\\u001b[31ma.ts:x:m\n');
+    expect(out.text()).toContain('- \\u001b]0;s\\u0007\n');
+    // oxlint-disable-next-line no-control-regex -- the control characters are what must not get through.
+    expect(out.text()).not.toMatch(/[\u0000-\u0009\u000b-\u001f]/);
+    expect(diff.added).toEqual({ 'li\u0007nt': [key] });
   });
 
   test('an unchanged file says so', async () => {

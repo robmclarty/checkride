@@ -142,6 +142,63 @@ describe('$ref', () => {
     expect(compiled).toEqual({ kind: 'remote', refs: [{ file: 'schemas/defs.json', pointer: '/$defs/a/$ref', ref: 'http://example.com/a.json' }] });
   });
 
+  test.each(['main.json', './main.json', '/schemas/main.json', 'Main', 'main.json#'])('and from one whose $id is relative, %s', ($id) => {
+    const files = { 'schemas/name.json': { $id: 'name.json', type: 'string', $defs: { short: { maxLength: 3 } } } };
+    const validate = validator(compile({ $id, properties: { name: { $ref: 'name.json' }, own: { $ref: '#/$defs/n' }, code: { $ref: 'name.json#/$defs/short' } }, $defs: { n: { type: 'integer' } } }, files));
+    expect(validate({ name: 'x', own: 1, code: 'abc' })).toBe(true);
+    expect(validate({ name: 1 })).toBe(false);
+    expect(validate({ own: 'x' })).toBe(false);
+    expect(validate({ code: 'abcd' })).toBe(false);
+  });
+
+  test.each([
+    ['no $id', {}, {}],
+    ['the file name as each $id', { $id: 'main.json' }, { $id: 'line.json' }],
+    ['a path from the repo root as each $id', { $id: 'schemas/main.json' }, { $id: 'schemas/line.json' }],
+    ['a URL as each $id', { $id: 'https://example.com/schemas/main.json' }, { $id: 'https://example.com/schemas/line.json' }],
+    ['URLs in two folders', { $id: 'https://example.com/v1/main.json' }, { $id: 'https://example.com/v2/line.json' }],
+    ['a URL on one alone', {}, { $id: 'https://example.com/schemas/line.json' }],
+  ])('two files that refer to each other are each read once, with %s', (_, main, line) => {
+    const files: Record<string, object> = {
+      'schemas/main.json': { ...main, type: 'object', properties: { lines: { items: { $ref: 'line.json' } }, n: { $ref: '#/$defs/n' } }, $defs: { n: { type: 'integer' } } },
+      'schemas/line.json': { ...line, type: 'object', properties: { bundle: { $ref: 'main.json' }, count: { $ref: 'main.json#/$defs/n' } } },
+    };
+    const validate = validator(compile(files['schemas/main.json'], files));
+    expect(validate({ n: 1, lines: [{ count: 2, bundle: { n: 3, lines: [{}] } }] })).toBe(true);
+    expect(validate({ lines: [{ count: 'x' }] })).toBe(false);
+    expect(validate({ lines: [{ bundle: { n: 'x' } }] })).toBe(false);
+  });
+
+  test("a URL that is another file's own $id is that file, once a relative reference has reached it, in either order", () => {
+    const files = { 'schemas/name.json': { $id: 'https://example.com/schemas/name.json', type: 'string' } };
+    const byUrl = { $ref: 'https://example.com/schemas/name.json' };
+    for (const properties of [{ a: byUrl, b: { $ref: 'name.json' } }, { b: { $ref: 'name.json' }, a: byUrl }]) {
+      const validate = validator(compile({ properties }, files));
+      expect([validate({ a: 'x', b: 'y' }), validate({ a: 1 })]).toEqual([true, false]);
+    }
+    expect(compile({ properties: { a: byUrl } }, files).kind).toBe('remote');
+  });
+
+  test('a copied schema whose $id still names the file it was copied from is read by its path, whichever comes first', () => {
+    const files = { 'schemas/copy.json': { $id: 'main.json', type: 'string' }, 'schemas/other.json': { $id: 'name.json', type: 'integer' }, 'schemas/name.json': { type: 'string' } };
+    const copied = validator(compile({ properties: { a: { $ref: 'copy.json' } } }, files));
+    expect([copied({ a: 'x' }), copied({ a: 1 })]).toEqual([true, false]);
+    const before = validator(compile({ properties: { a: { $ref: 'other.json' }, b: { $ref: 'name.json' } } }, files));
+    expect([before({ a: 1, b: 'x' }), before({ a: 'x' }), before({ b: 1 })]).toEqual([true, false, false]);
+  });
+
+  test('two files at one URL are a refusal naming both: one never takes the place of the other', () => {
+    const files = { 'schemas/a.json': { $id: 'https://example.com/schemas/a.json', type: 'string' }, 'schemas/copy.json': { $id: 'https://example.com/schemas/a.json', type: 'integer' } };
+    expect(refusal(compile({ properties: { a: { $ref: 'a.json' }, b: { $ref: 'copy.json' } } }, files))).toBe(
+      'checkride: the schemas `schemas/a.json` and `schemas/copy.json` are both `https://example.com/schemas/a.json`: give each an `$id` of its own.\n',
+    );
+    // A copy that refers to a file beside it needs its `$id` whole, and that is the first's place, whichever is read first.
+    const relative = { 'schemas/a.json': { type: 'string' }, 'schemas/copy.json': { $id: 'a.json', items: { $ref: 'a.json#' } }, 'schemas/third.json': { $id: 'a.json', items: { $ref: 'b.json' } }, 'schemas/b.json': {} };
+    for (const refs of [['a.json', 'third.json'], ['third.json', 'a.json']]) {
+      expect(refusal(compile({ allOf: refs.map(($ref) => ({ $ref })) }, relative))).toContain(`the schemas ${refs.map((name) => `\`schemas/${name}\``).join(' and ')} are both \`schemas/a.json\`: give each an \`$id\` of its own`);
+    }
+  });
+
   test("a reference to the schema's own $id is no URL to fetch", () => {
     const validate = validator(compile({ $id: 'https://example.com/tree.json', type: 'object', properties: { child: { $ref: 'https://example.com/tree.json' } } }));
     expect(validate({ child: { child: {} } })).toBe(true);

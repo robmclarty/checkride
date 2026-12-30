@@ -20,13 +20,13 @@
  * red and point at slots that never ran. See `../launch/refusal.ts`.
  */
 
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { outDir, readSummary } from '../artifacts/index.js';
+import { asRecord, asStringOrNull, outDir, readSummary, writtenFrom } from '../artifacts/index.js';
 import { CONFIG_ENV, DEFAULTS_ENV } from '../config.js';
-import type { PackageManager } from '../launch/index.js';
+import { parseRecord } from '../json.js';
 import { detectPackageManager, entryArgv, entrySpawn, launchRefusal, resolveEntry } from '../launch/index.js';
+import { readText } from '../read.js';
 import type { SpawnOutcome, TriageEnv } from './env.js';
 
 /** How the gate ended, in the reader's vocabulary. */
@@ -39,7 +39,6 @@ export type GateOutcome = {
   script: string | null;
   /** The command line as run, for the report to quote. */
   command: string;
-  pm: PackageManager;
   exitCode: number | null;
   signal: string | null;
   startedMs: number;
@@ -47,6 +46,8 @@ export type GateOutcome = {
   stdout: string;
   stderr: string;
   spawnError: string | null;
+  /** The run outlasted this reader's own limit, and the reader killed it. */
+  timedOut: boolean;
   /** Why the package manager never started the script, on the `could-not-start` verdict. */
   refusal: string | null;
   /** Selection flags found in the script text: it narrows the run on purpose. */
@@ -57,9 +58,9 @@ export type GateOutcome = {
 const CHECK_SCRIPT = 'check';
 
 /**
- * Flags that make a green run cover less than the repo configures. Detected
- * textually in the script, which is exact and needs no knowledge of the
- * installed checkride's catalogue.
+ * Flags that make a green run cover less than the repo configures, for the
+ * report to name. Read off the script's text, so it can miss one a nested
+ * script passes: whether the run was partial is the summary's own `run` to say.
  */
 const NARROWING_FLAGS: readonly string[] = ['--only', '--skip', '--changed'];
 
@@ -68,12 +69,8 @@ const VERDICT_BY_CODE: Readonly<Record<number, GateVerdict>> = { 0: 'green', 1: 
 
 /** Read `scripts.check` from `cwd`'s package.json, or `null` when there is none. */
 function readCheckScript(cwd: string): string | null {
-  try {
-    const pkg: { scripts?: Record<string, string> } = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'));
-    return pkg.scripts?.[CHECK_SCRIPT] ?? null;
-  } catch {
-    return null;
-  }
+  const pkg = parseRecord(readText(join(cwd, 'package.json')));
+  return asStringOrNull(asRecord(pkg?.['scripts'])[CHECK_SCRIPT]);
 }
 
 /** The flags of a `check` script, and the variables, that a named suite can't run beside, each with the variable that means the same. */
@@ -103,20 +100,13 @@ export function suiteRunConflicts(cwd: string, env: Readonly<Record<string, stri
 }
 
 /**
- * Tolerance for a summary written moments before the gate's own clock reading —
- * mirrors `MTIME_TOLERANCE_MS` in `./triage.ts`, where the same comparison
- * decides whether the summary belongs to this run.
- */
-const MTIME_TOLERANCE_MS = 1000;
-
-/**
  * Did this run write a summary? Proof that the pipeline started, whatever its
  * output happens to contain — the guard that keeps a check which merely
  * *printed* a package-manager error code from being read as a refusal to launch.
  */
 async function wroteSummary(dir: string, startedMs: number): Promise<boolean> {
   const read = await readSummary(dir);
-  return read.state === 'ok' && read.mtimeMs >= startedMs - MTIME_TOLERANCE_MS;
+  return read.state === 'ok' && read.mtimeMs >= writtenFrom(startedMs);
 }
 
 /**
@@ -130,7 +120,7 @@ async function refusalFor(outcome: SpawnOutcome, dir: string, startedMs: number)
 }
 
 function verdictFor(outcome: SpawnOutcome, refusal: string | null): GateVerdict {
-  if (outcome.error !== null || outcome.code === null) return 'off-contract';
+  if (outcome.error !== null || outcome.code === null || outcome.timedOut === true) return 'off-contract';
   if (refusal !== null) return 'could-not-start';
   return VERDICT_BY_CODE[outcome.code] ?? 'off-contract';
 }
@@ -161,12 +151,11 @@ export async function runGate(
     script,
     // The argv as run, quoted the way the report always has for a check script.
     command: entryArgv(entry, flags).join(' '),
-    pm,
     startedMs: env.now(),
-    narrowingFlags: NARROWING_FLAGS.filter((flag) => script?.includes(flag) ?? false),
+    narrowingFlags: NARROWING_FLAGS.filter((flag) => script !== null && passesFlag(script, flag)),
   };
   if (entry.kind === 'script' && script === null) {
-    return { ...base, verdict: 'not-run', exitCode: null, signal: null, durationMs: 0, stdout: '', stderr: '', spawnError: null, refusal: null };
+    return { ...base, verdict: 'not-run', exitCode: null, signal: null, durationMs: 0, stdout: '', stderr: '', spawnError: null, timedOut: false, refusal: null };
   }
   // What's run, where `command` above is what's shown: the standalone binary runs itself for the `checkride` on `PATH`.
   const [command, ...args] = entrySpawn(entry, flags);
@@ -181,6 +170,7 @@ export async function runGate(
     stdout: outcome.stdout,
     stderr: outcome.stderr,
     spawnError: outcome.error,
+    timedOut: outcome.timedOut === true,
     refusal,
   };
 }

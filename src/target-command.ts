@@ -17,14 +17,14 @@
 
 import { join, posix } from 'node:path';
 
-import { ADAPTERS, SLOTS } from './adapters.js';
+import { ADAPTERS, SLOTS, TARGET_SLOTS } from './adapters.js';
 import { loadConfig, resolveChecks } from './config.js';
 import { generatedSchemaUrl, scaffoldSlotConfigs } from './init.js';
 import type { Out } from './orchestrator/index.js';
 import type { Pack } from './packs/index.js';
 import { PACKS } from './packs/index.js';
 import { readRawConfig, writeTargetChange } from './target-files.js';
-import { addTarget, implicitPack, markedPack, markerAt, normalizeRoot } from './targets/index.js';
+import { addTarget, declaresTargets, implicitPack, markedPack, markerAt, normalizeRoot } from './targets/index.js';
 
 export type TargetAddOptions = {
   cwd?: string;
@@ -45,9 +45,6 @@ export type TargetAddResult = { exitCode: number; changes: string[]; written: st
 
 /** The name a converted repo's implicit target takes by default. */
 const DEFAULT_ROOT_NAME = 'app';
-
-/** The slots a target's pack fills, the repo-scope ones being the repo's. */
-const TARGET_SLOTS: ReadonlySet<string> = new Set(SLOTS.filter((s) => s.scope !== 'repo').map((s) => s.name));
 
 /** A pack a target can name: every pack but `repo`, whose slots check the repo as a whole. */
 type TargetPack = Pack & { name: Exclude<Pack['name'], 'repo'> };
@@ -119,7 +116,7 @@ export async function runTargetAdd(options: TargetAddOptions): Promise<TargetAdd
     rootName: options.rootName ?? DEFAULT_ROOT_NAME,
     implicitPack: implicitPack(markerAt(cwd)),
     targetSlots: TARGET_SLOTS,
-    marked: raw['targets'] === undefined && implicitIsMarked(cwd),
+    marked: !declaresTargets(raw) && implicitIsMarked(cwd),
   });
   const files = await writeTargetChange(cwd, change, { dryRun, command: 'target add' });
   // A pack with no blessed configs of its own, such as go, names its tool and scaffolds nothing.

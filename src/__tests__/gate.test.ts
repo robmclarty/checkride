@@ -9,14 +9,14 @@
  */
 
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import type { GateProfile } from '../config.js';
-import { checkArgs, DIRTY_MARKER, type GateSpawn, gatePreflight, gateProfile, runGate } from '../gate.js';
+import { CURSOR_HOOKS_FILE, DIRTY_MARKER, type GateSpawn, gatePreflight, gateProfile, runGate } from '../gate.js';
 import type { PinEnv } from '../node-pin.js';
 import type { Out } from '../orchestrator/index.js';
 import { suiteNamed } from '../suite.js';
@@ -118,16 +118,6 @@ function fakeClock(elapsedMs: number): () => number {
  */
 const terminal = { CLAUDE_CODE_ENTRYPOINT: 'cli' };
 
-describe('checkArgs', () => {
-  test('runs the gate strictly and writes a digest', () => {
-    expect(checkArgs('pnpm')).toEqual(['run', 'check', '--strict', '--digest']);
-  });
-
-  test('npm alone needs `--` to reach the script with flags', () => {
-    expect(checkArgs('npm')).toEqual(['run', 'check', '--', '--strict', '--digest']);
-  });
-});
-
 describe('runGate', () => {
   let dir: string;
   beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-gate-')); });
@@ -161,6 +151,75 @@ describe('runGate', () => {
     };
     await writeFile(join(dir, '.check', 'summary.json'), JSON.stringify(summary));
   }
+
+  test('runs the check strictly, and writes a digest', async () => {
+    const { spawn, args } = capturingArgs();
+    await writeFile(join(dir, 'package.json'), '{}');
+    await runGate({ cwd: dir, pm: 'pnpm', spawn, stdout: capture(), stderr: capture() });
+    expect(args()).toEqual(['run', 'check', '--strict', '--digest']);
+    // npm alone needs `--` to reach the script with flags.
+    await runGate({ cwd: dir, pm: 'npm', spawn, stdout: capture(), stderr: capture() });
+    expect(args()).toEqual(['run', 'check', '--', '--strict', '--digest']);
+  });
+
+  /**
+   * Spawned for real, with a stand-in for npm. A dev server the check script
+   * left running inherits both streams, so waiting for them to close would hold
+   * the turn for as long as the server runs.
+   */
+  test('a process the check script leaves behind does not hold the turn', async () => {
+    const bin = join(dir, 'bin');
+    const pidFile = join(dir, 'server.pid');
+    await mkdir(bin);
+    await writeFile(join(bin, 'npm'), `#!/bin/sh\nsleep 60 &\necho $! > '${pidFile}'\nexit 1\n`);
+    await chmod(join(bin, 'npm'), 0o755);
+    await writeFile(join(dir, 'package.json'), '{}');
+    const started = Date.now();
+    const result = await runGate({ cwd: dir, pm: 'npm', env: { PATH: `${bin}:/usr/bin:/bin` }, stdout: capture(), stderr: capture() });
+    const elapsed = Date.now() - started;
+    process.kill(Number(await readFile(pidFile, 'utf8')), 'SIGKILL');
+    expect(result).toMatchObject({ ran: true, green: false, refusal: null });
+    expect(elapsed).toBeLessThan(30_000);
+  }, 70_000);
+
+  /** Hooks installed in a local target: the check runs from the root above, while they mark their edits beside themselves. */
+  test('the marker and Cursor’s own gate are looked for where the hooks are installed', async () => {
+    const web = join(dir, 'web');
+    const webMarker = join(web, DIRTY_MARKER);
+    await mkdir(join(web, '.check'), { recursive: true });
+    let ranIn = '';
+    const spawn: GateSpawn = (_command, _args, opts) => {
+      ranIn = opts.cwd;
+      return Promise.resolve(0);
+    };
+    const gate = { cwd: dir, hookCwd: web, ifDirty: true, spawn, stdout: capture(), stderr: capture() };
+    await writeFile(webMarker, '');
+    expect(await runGate(gate)).toMatchObject({ ran: true, green: true });
+    expect(ranIn).toBe(dir);
+    expect(existsSync(webMarker)).toBe(false);
+    expect(await runGate(gate)).toMatchObject({ ran: false });
+    // The check covered the whole repo, so it answers for an edit marked at the root too.
+    await touchMarker();
+    expect(await runGate(gate)).toMatchObject({ ran: true });
+    expect(existsSync(marker())).toBe(false);
+
+    await mkdir(join(web, '.cursor'));
+    await writeFile(join(web, CURSOR_HOOKS_FILE), '{ "stop": [{ "command": "sh .cursor/hooks/checkride-gate.sh" }] }');
+    expect(await runGate({ ...gate, ifDirty: false, spawn: never, env: { CURSOR_PROJECT_DIR: web } })).toMatchObject({ ran: false });
+  });
+
+  test('a config above that can’t be read blocks in each harness’s protocol, and runs nothing', async () => {
+    const problem = 'invalid gate key (in ../checkride.config.json, the config above this directory)';
+    const stdout = capture();
+    const claude = await runGate({ cwd: dir, problem, spawn: never, stdout, stderr: capture(), env: {} });
+    expect(claude).toMatchObject({ exitCode: 2, green: false, refusal: "the config above this directory can't be read" });
+    expect(JSON.parse(stdout.text())).toMatchObject({ decision: 'block' });
+
+    const followup = capture();
+    const cursor = await runGate({ cwd: dir, problem, harness: 'cursor', spawn: never, stdout: followup, stderr: capture(), env: {} });
+    expect(cursor.exitCode).toBe(0);
+    expect((JSON.parse(followup.text()) as { followup_message: string }).followup_message).toContain(`the gate could not run — ${problem}. Fix that file. Nothing ran`);
+  });
 
   test('--if-dirty skips entirely when no edit happened this turn', async () => {
     let ran = false;
@@ -642,7 +701,7 @@ describe('runGate — the package manager refused to start the check', () => {
     const stderr = capture();
     await runGate({
       cwd: dir,
-      spawn: printing('ERR_PNPM_NO_SCRIPT'),
+      spawn: printing('ERR_PNPM_NO_SCRIPT  Missing script: check'),
       stdout: capture(),
       stderr,
       pinEnv: pinEnv(),
@@ -1063,9 +1122,10 @@ describe('runGate — the gate profile', () => {
   });
 
   test('npm still gets its `--` before any of them', async () => {
-    expect(checkArgs('npm', { only: ['types'] })).toEqual([
-      'run', 'check', '--', '--strict', '--digest', '--only', 'types',
-    ]);
+    const { spawn, args } = capturingArgs();
+    await writeFile(join(dir, 'package.json'), '{}');
+    await runGate({ cwd: dir, pm: 'npm', spawn, stdout: capture(), stderr: capture(), pinEnv: pinEnv(), profile: { only: ['types'] } });
+    expect(args()).toEqual(['run', 'check', '--', '--strict', '--digest', '--only', 'types']);
   });
 
   /**

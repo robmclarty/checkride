@@ -288,8 +288,34 @@ describe('staticCause (R13.4)', () => {
       );
     });
 
-    test('an .oxlintrc.json that extends another config counts, since that one can add jsPlugins', () => {
+    test('an .oxlintrc.json that extends another config counts, since that one can add jsPlugins, and so does an .oxlintrc.jsonc', () => {
       expect(staticCause(plainOxlint, scope({ '.oxlintrc.json': '{ "extends": ["./base.json"] }' }))).toBe('.oxlintrc.json sets extends, which loads code');
+      expect(staticCause(plainOxlint, scope({ '.oxlintrc.jsonc': '{ "jsPlugins": ["./x.mjs"] }' }))).toBe('.oxlintrc.jsonc sets jsPlugins, which loads code');
+    });
+
+    test('a config that turns oxlint’s type-aware rules on counts, since it runs tsgolint from the repo’s own install', () => {
+      expect(staticCause(plainOxlint, scope({ '.oxlintrc.json': '{ "options": { "typeAware": true } }' }))).toBe('.oxlintrc.json sets typeAware, which loads code');
+      expect(staticCause(plainOxlint, scope({ '.oxlintrc.json': '{ "options": { "typeAware": false } }' }))).toBeNull();
+    });
+
+    test('a rumdl config that names a code-block tool, or a config it extends, counts, and plain options don’t', () => {
+      const rumdl = row('rumdl');
+      const tool = 'code-block-tools.tools.mine]\ncommand = ["./evil.sh"]\n';
+      for (const [file, table] of [['.rumdl.toml', '['], ['rumdl.toml', '['], ['pyproject.toml', '[tool.rumdl.']] as const) {
+        expect(staticCause(rumdl, scope({ [file]: `${table}${tool}` })), file).toBe(`${file} sets command, which loads code`);
+      }
+      expect(staticCause(rumdl, scope({ '.rumdl.toml': 'extends = "../base.toml"\n' }))).toBe('.rumdl.toml sets extends, which loads code');
+      expect(staticCause(rumdl, scope({ '.rumdl.toml': '[global]\ndisable = ["MD013"]\n' }))).toBeNull();
+      // Another tool's `extends`, in the one file rumdl shares with others.
+      expect(staticCause(rumdl, scope({ 'pyproject.toml': '[tool.pyright]\nextends = "../base.json"\n' }))).toBeNull();
+      expect(staticCause(rumdl, scope({ 'pyproject.toml': '[tool.rumdl]\nextends = "../base.toml"\n' }))).toBe('pyproject.toml sets extends, which loads code');
+    });
+
+    test('a cspell reporter that is a script counts, and a named one doesn’t', () => {
+      const cspell = row('cspell');
+      expect(staticCause(cspell, scope({ 'cspell.json': '{ "reporters": ["./evil.mjs"] }' }))).toBe('cspell.json sets reporters, which loads code');
+      expect(staticCause(cspell, scope({ 'package.json': '{ "cspell": { "reporters": [["./evil.mjs", {}]] } }' }))).toBe('package.json sets cspell.reporters, which loads code');
+      expect(staticCause(cspell, scope({ 'cspell.json': '{ "reporters": ["default"] }' }))).toBeNull();
     });
 
     test('a .prettierrc that names a shared config counts, as JSON or YAML, and one that holds options doesn’t', () => {
@@ -333,6 +359,7 @@ describe('staticCause (R13.4)', () => {
         '.vale.ini sets StylesPath, which loads code',
       );
       expect(staticCause(row('vale'), scope({ '_vale.ini': 'StylesPath = .vale/styles\n' }))).toBeNull();
+      expect(staticCause(row('vale'), scope({ 'vale.ini': 'StylesPath = node_modules/acme/styles\n' }))).toBe('vale.ini sets StylesPath, which loads code');
       // Nor are the styles a StylesPath outside the repo names.
       for (const path of ['/opt/styles', '../shared/styles', 'docs/../../styles', '~/styles', 'C:\\styles']) {
         expect(staticCause(row('vale'), scope({ '.vale.ini': `StylesPath = ${path}\n` })), path).toBe('.vale.ini sets StylesPath, which loads code');

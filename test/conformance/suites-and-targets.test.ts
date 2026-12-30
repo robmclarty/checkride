@@ -100,11 +100,7 @@ describe('a target', () => {
     expect(existsSync(join(dir, '.check/web/where.stdout.txt'))).toBe(true);
   });
 
-  // Known defect: only the files right in the target's own folder are deleted.
-  // `web/reports/lint.json` stays, and for good, since no later summary lists
-  // the target. A repair would delete along a path, so it has to see that no
-  // folder on the way is a link, or it deletes outside the output directory.
-  test.fails('that the config no longer has takes a file in a folder with it', async () => {
+  test('that the config no longer has takes a file in a folder with it', async () => {
     const report = sh(`printf '{}'`, { outputFile: 'reports/lint.json' });
     const dir = await project(checks({ unclaimed: false }, { targets: { web: { lang: 'ts', root: 'web', checks: { report } } } }), FOLDERS);
     await run(dir);

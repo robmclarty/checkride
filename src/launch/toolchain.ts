@@ -24,7 +24,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import type { Tool } from '../packs/index.js';
-import { GO_TOOLCHAIN, PACKS, TOOLCHAINS } from '../packs/index.js';
+import { GO_TOOLCHAIN, packNamed, TOOLCHAINS } from '../packs/index.js';
 import { miseCanRun, miseDeclaration, miseVersion } from './mise.js';
 import { nixCopy } from './nix.js';
 import { findOnPath } from './path.js';
@@ -33,7 +33,7 @@ import { launchCheck } from './resolve.js';
 
 /** The toolchain `pack` runs every check on, by its executable, or `undefined` for no pack or a pack that names none. */
 export function packToolchain(pack: string | undefined): string | undefined {
-  return pack === undefined ? undefined : Object.values(PACKS).find((p) => p.name === pack)?.toolchain;
+  return packNamed(pack)?.toolchain;
 }
 
 /**
@@ -75,8 +75,8 @@ type ToolchainQuery = { command: string; toolchain: Tool; cwd: string; repo: str
  * ids say, so the launch's pin is the toolchain's.
  */
 function runsToolchain(command: string, toolchain: Tool): boolean {
-  const ran = TOOLCHAINS.find((t) => t.bin === command);
-  return ran !== undefined && ran.mise?.[0] !== undefined && ran.mise[0] === toolchain.mise?.[0];
+  const id = TOOLCHAINS.find((t) => t.bin === command)?.mise?.[0];
+  return id !== undefined && id === toolchain.mise?.[0];
 }
 
 /** The environment a spawn runs in: the one it launched from, under the variables the launch sets. */

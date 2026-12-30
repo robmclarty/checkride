@@ -15,7 +15,7 @@
 
 import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 
 import { afterEach, describe, expect, test } from 'vitest';
 
@@ -240,6 +240,15 @@ describe('exit code branching', () => {
     expect(text).toContain('exit 127');
   });
 
+  test('a run this reader killed at its own limit is called that, whatever it exited with', async () => {
+    const { report, text } = await run({}, fakeEnv({ gate: { code: 1, timedOut: true } }));
+    expect(report.gate.verdict).toBe('off-contract');
+    expect(text).toContain("stopped at this reader's own limit");
+    expect(text).toContain('**stopped by this reader**');
+    expect(text).toContain('says nothing about the code');
+    expect(text).not.toContain('**off-contract exit**');
+  });
+
   test('a gate that cannot start is an outcome, never an exception', async () => {
     const { report, text } = await run({}, fakeEnv({ gate: { code: null, error: 'spawn pnpm ENOENT' } }));
     expect(report.gate.verdict).toBe('off-contract');
@@ -315,6 +324,35 @@ describe('a red gate that no slot explains', () => {
     expect(text).toContain('error TS2322');
   });
 
+  test('a stale red summary does not become the explanation either', async () => {
+    const { report, text } = await run(
+      {
+        ...COMPOUND,
+        summary: summaryOf([check('lint', { ok: false, exit_code: 1 })]),
+        summaryMtimeMs: STALE_MTIME,
+        artifacts: { 'lint.stdout.txt': { mtimeMs: STALE_MTIME } },
+      },
+      fakeEnv({ gate: { code: 1, stdout: TSC_ERROR, stderr: PNPM_ECHO } }),
+    );
+    expect(report.failing).toEqual([]);
+    expect(text).toContain('**red, but no slot explains it**');
+    expect(text).toContain('wrote no summary');
+    expect(text).toContain('failed before checkride ran');
+    expect(text).not.toContain('executed check(s) failed');
+    // What that run left is as old as it is, not fresh by its own window.
+    expect(report.stale.map((file) => file.file)).toContain('lint.stdout.txt');
+  });
+
+  test('a summary with no failure in it puts the failure after checkride, not before', async () => {
+    const { text } = await run(
+      { script: 'checkride && node contract-test.js', summary: summaryOf([check('links')]) },
+      fakeEnv({ gate: { code: 1, stdout: 'contract broken\n' } }),
+    );
+    expect(text).toContain('**red, but no slot explains it**');
+    expect(text).toContain('failed after checkride ran');
+    expect(text).not.toContain('failed before checkride ran');
+  });
+
   test('with neither stream captured, it says so rather than pointing at an empty section', async () => {
     const { text } = await run({}, fakeEnv({ gate: { code: 1 } }));
     expect(text).toContain('printed nothing on either stream');
@@ -372,6 +410,54 @@ describe('green that is not green', () => {
     expect(text).toContain('**green, but narrow**');
     expect(text).toContain('narrows the run on purpose (--only)');
     expect(text).toContain('2 had no entry in this run: test, types');
+  });
+
+  test('a green exit over a summary with a failure in it is a script that loses the exit code', async () => {
+    const { text } = await run(
+      { script: 'checkride --strict | tee out.txt', summary: summaryOf([check('links'), check('lint', { ok: false, exit_code: 1 })]) },
+      fakeEnv({ gate: { code: 0 } }),
+    );
+    expect(text).toContain('**green, but 1 of 2 executed check(s) failed**');
+    expect(text).toContain("loses checkride's exit code");
+    expect(text).not.toContain('check(s) passed');
+  });
+
+  test("a run the summary calls partial is narrow, even when the script's own text shows no flag", async () => {
+    const { report, text } = await run(
+      { script: 'pnpm run quick', summary: summaryOf([check('links')], { run: { partial: true, only: ['links'] } }) },
+      fakeEnv({ gate: { code: 0 } }),
+    );
+    expect(report.gate.narrowingFlags).toEqual([]);
+    expect(text).toContain('**green, but narrow**');
+    expect(text).toContain('The run was a partial one');
+  });
+
+  test('a full run is not narrow for an opt-in slot it left out, or a flag that only starts like --skip', async () => {
+    const { report, text } = await run(
+      {
+        script: 'checkride && node build.js --skip-cache',
+        config: { checks: { links: 'links', slow: { command: 'true', optIn: true } } },
+        summary: summaryOf([check('links')], { run: { partial: false } }),
+      },
+      fakeEnv({ gate: { code: 0 } }),
+    );
+    expect(report.gate.narrowingFlags).toEqual([]);
+    expect(report.coverage.uncovered).toEqual(['slow']);
+    expect(text).toContain('**green** — 1 check(s) passed');
+    expect(text).not.toContain('narrow');
+  });
+
+  test("a config that names its checks in its targets' blocks is read, not called absent", async () => {
+    const { report, text } = await run(
+      {
+        config: { targets: { web: { lang: 'ts', root: '.', checks: { lint: 'oxlint', dead: false } } }, packs: { ts: { checks: { test: 'vitest' } } } },
+        summary: summaryOf([check('web:lint', { slot: 'lint' })]),
+      },
+      fakeEnv({ gate: { code: 0 } }),
+    );
+    expect(report.coverage.configured).toEqual(['lint', 'test']);
+    expect(report.coverage.uncovered).toEqual(['test']);
+    expect(text).not.toContain('no `checkride.config.json`');
   });
 
   test('a disabled slot is not counted as uncovered', async () => {
@@ -752,6 +838,11 @@ describe('doctor fold-in', () => {
     expect(report.doctor?.state).toBe('unreadable');
   });
 
+  test('a repo named relative to the working directory still finds its checkride, from the repo it runs in', async () => {
+    const dir = await makeRepo({ installCheckride: true });
+    expect(resolveCheckrideCli(relative(process.cwd(), dir))).toBe(join(dir, 'node_modules', 'checkride', 'dist', 'cli.js'));
+  });
+
   test('resolveCheckrideCli prefers the installed copy and never runs a stranger', async () => {
     const bare = await makeRepo({});
     expect(resolveCheckrideCli(bare)).toBeNull();
@@ -995,6 +1086,12 @@ describe('suiteRunConflicts', () => {
   test('names nothing for a plain check script and a clean environment', async () => {
     expect(suiteRunConflicts(await withScript('checkride'), {})).toEqual([]);
     expect(suiteRunConflicts(await withScript('tsc --build && checkride --strict'), { CHECKRIDE_CONFIG: '', CHECKRIDE_OUT: '/x' })).toEqual([]);
+  });
+
+  test('a check script that isn’t text is none', async () => {
+    const dir = await withScript('checkride');
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ scripts: { check: 5 } }));
+    expect(suiteRunConflicts(dir, {})).toEqual([]);
   });
 
   test('names each variable the run would inherit that a suite can’t run beside', async () => {

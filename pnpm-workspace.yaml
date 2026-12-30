@@ -10,11 +10,46 @@ allowBuilds:
   esbuild: false
   fallow: true
 
+# Releases of stryker, oxlint and tar taken on 2026-12-29, a day or so before
+# they passed a two-day minimum release age. pnpm holds the lockfile to that
+# rule on every install, not only when it resolves, so a machine that sets it
+# refuses the lockfile without these lines. They name exact versions, so
+# nothing newer gets through. Delete the list from 2026-12-31 on: by then every
+# release in it is old enough.
+minimumReleaseAgeExclude:
+  - '@stryker-mutator/core@10.3.0'
+  - '@stryker-mutator/vitest-runner@10.3.0'
+  - '@stryker-mutator/api@10.3.0'
+  - '@stryker-mutator/util@10.3.0'
+  - '@stryker-mutator/instrumenter@10.3.0'
+  - 'oxlint@1.100.0'
+  - '@oxlint/binding-darwin-x64@1.100.0'
+  - '@oxlint/binding-freebsd-x64@1.100.0'
+  - '@oxlint/binding-darwin-arm64@1.100.0'
+  - '@oxlint/binding-android-arm64@1.100.0'
+  - '@oxlint/binding-linux-x64-gnu@1.100.0'
+  - '@oxlint/binding-linux-x64-musl@1.100.0'
+  - '@oxlint/binding-win32-x64-msvc@1.100.0'
+  - '@oxlint/binding-linux-arm64-gnu@1.100.0'
+  - '@oxlint/binding-linux-ppc64-gnu@1.100.0'
+  - '@oxlint/binding-linux-s390x-gnu@1.100.0'
+  - '@oxlint/binding-win32-ia32-msvc@1.100.0'
+  - '@oxlint/binding-android-arm-eabi@1.100.0'
+  - '@oxlint/binding-linux-arm64-musl@1.100.0'
+  - '@oxlint/binding-win32-arm64-msvc@1.100.0'
+  - '@oxlint/binding-linux-riscv64-gnu@1.100.0'
+  - '@oxlint/binding-openharmony-arm64@1.100.0'
+  - '@oxlint/binding-linux-riscv64-musl@1.100.0'
+  - '@oxlint/binding-linux-arm-gnueabihf@1.100.0'
+  - '@oxlint/binding-linux-arm-musleabihf@1.100.0'
+  - 'tar@8.2.3'
+
 # Force patched versions of transitive dev dependencies flagged by `pnpm audit`.
 # This package declares no runtime `dependencies` at all, so every entry here is
 # dev-only and none reach the shipped tarball. Each is scoped to its advisory's
 # vulnerable range so only the affected instances are rewritten, and capped to
-# the major the parent expects rather than jumping to a new major.
+# the major the parent expects rather than jumping to a new major. tar is the
+# one exception, and its entry says why.
 #
 # Re-check these on every dependency bump — an entry goes stale in either
 # direction, and both have bitten:
@@ -35,17 +70,26 @@ allowBuilds:
 # where 0.23.3's exact 1.8.0 pin had needed an entry.
 # Those retirements still hold: on 2026-10-08, advisories against fast-uri 3.1.7,
 # brace-expansion 5.0.9 and source-map-js 1.2.1 each cleared with a plain
-# re-resolve (`pnpm update <name>`), no entry needed.
+# re-resolve (`pnpm update <name>`), no entry needed. So did cross-spawn 7.0.6
+# (one critical, two high) and semver 7.8.4 on 2026-12-29.
 overrides:
-  # typed-rest-client 2.3.1, the one @stryker-mutator/core 10.1.1 depends on,
-  # pins qs at exactly 6.15.1, so no
-  # re-resolve can reach a patched line on its own and this entry is
-  # load-bearing, not stale. Its range has had to follow the advisories:
+  # typed-rest-client 2.3.1, the one @stryker-mutator/core 10.3.0 depends on,
+  # pins qs at exactly 6.15.1, so no re-resolve can reach a patched line on its
+  # own and this entry is load-bearing, not stale. Its range has had to follow the advisories:
   # '<6.15.2' on GHSA-q8mj-m7cp-5q26, '<6.16.0' on 2026-09-04 for
   # GHSA-4mjr-xmp4-gh2g and GHSA-x5fp-wj9c-mxmx, and '<6.16.1' on 2026-11-18
   # for GHSA-6pq8-jhm2-2vcw, each time because the old range left the version
   # it had resolved exposed.
   'qs@>=2.2.5 <6.16.1': '^6.16.1' # GHSA-6pq8-jhm2-2vcw (moderate), via typed-rest-client
+  # @vvago/vale unpacks its download with tar and declares ^7.5.15, and most of
+  # the 22 high advisories against tar 7 are fixed only in 8, so no version in
+  # vale's major clears them. tar 8 is a new API, but vale makes one call,
+  # `x()`, with options tar 8 still takes. A new vale can change that call, so
+  # after a bump, prove the pair again: delete node_modules/@vvago/vale/native,
+  # run `node dist/index.cjs` in node_modules/@vvago/vale, and see that
+  # `pnpm exec vale --version` answers. Retire the entry when vale declares a
+  # tar that `pnpm audit` passes.
+  'tar@<8.0.2': '^8.0.2' # GHSA-3wwj-8j6r-q339 and 22 more, via @vvago/vale
 
 # Patched dependencies: fixes upstream hasn't shipped yet.
 # Each entry names the issue it carries and how to tell it's done.
@@ -120,6 +164,12 @@ overrides:
 # `--audit-level=high`, so it never gates, and its fix, 0.18.2, is outside
 # micromark-extension-math's `^0.16.0` range, so an override would hand
 # markdownlint a minor it never declared.
+#
+# minimatch's two moderate advisories (GHSA-g3hv-75wg-m249 and
+# GHSA-c859-jr93-m5j4, minimatch <11.0.8, via @stryker-mutator/core) stay for
+# the same reasons. They never gate, stryker pins `~10.2.4`, and 11 changes
+# which paths a pattern matches. Stryker reaches neither: it passes no
+# `optimizationLevel` and never calls `escape()`.
 patchedDependencies:
   '@vvago/vale@3.25.1': patches/@vvago__vale@3.25.1.patch
   braces@3.0.3: patches/braces@3.0.3.patch

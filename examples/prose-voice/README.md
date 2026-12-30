@@ -30,7 +30,9 @@ Two pieces of setup are worth noticing before anything runs:
 - [`pnpm-workspace.yaml`](./pnpm-workspace.yaml) approves `@vvago/vale`'s
   `postinstall` build — the package downloads its Go binary there, and pnpm
   blocks that until it is allowed. Without the stanza the install "succeeds"
-  and leaves no runnable `vale`.
+  and leaves no runnable `vale`. It also moves the `tar` that unpacks the
+  download to a release with no known advisories, and
+  [patches](./patches/) the download to stay off GitHub's rate-limited API.
 - [`.vale.ini`](./.vale.ini) and [`.vale/styles/Repo/`](./.vale/styles/Repo/)
   are what `checkride init --add prose` scaffolds: six plain-YAML rules the
   repo owns outright. No download, no `vale sync`, no upstream to track.

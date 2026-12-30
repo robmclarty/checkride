@@ -15,7 +15,7 @@ type Run = { code: number; stdout: string; stderr: string };
 
 async function run(bin: string, args: string[]): Promise<Run> {
   try {
-    const { stdout, stderr } = await execFileP('node', [bin, ...args]);
+    const { stdout, stderr } = await execFileP(process.execPath, [bin, ...args]);
     return { code: 0, stdout, stderr };
   } catch (err) {
     const e = err as { code?: number; stdout?: string; stderr?: string };

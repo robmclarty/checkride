@@ -17,12 +17,14 @@
  * ran the binary itself.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 import { asStringOrNull, isRecord, parseJson } from '../artifacts/index.js';
 import { runtime } from '../channel.js';
+import { parseRecord } from '../json.js';
 import { detectPackageManager, entrySpawn, resolveEntry } from '../launch/index.js';
+import { readText } from '../read.js';
 import type { TriageEnv } from './env.js';
 
 /** One required doctor row that is not ok — an environment problem to fix. */
@@ -45,23 +47,19 @@ const DOCTOR_TIMEOUT_MS = 120_000;
 
 /** Read a package.json `name` field, or `null` when it cannot be read. */
 function packageName(cwd: string): string | null {
-  try {
-    const pkg: { name?: string } = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'));
-    return pkg.name ?? null;
-  } catch {
-    return null;
-  }
+  return asStringOrNull(parseRecord(readText(join(cwd, 'package.json')))?.['name']);
 }
 
 /**
  * The checkride CLI this repo would run: its installed copy, or its own build
  * when `cwd` *is* the checkride package (the dogfooding case). Never some other
- * repo's `dist/cli.js` — the package name has to say so.
+ * repo's `dist/cli.js` — the package name has to say so. Absolute, since the
+ * CLI is spawned from `cwd`, which a caller may have named relative to its own.
  */
 export function resolveCheckrideCli(cwd: string): string | null {
-  const installed = join(cwd, 'node_modules', 'checkride', 'dist', 'cli.js');
+  const installed = resolve(cwd, 'node_modules', 'checkride', 'dist', 'cli.js');
   if (existsSync(installed)) return installed;
-  const own = join(cwd, 'dist', 'cli.js');
+  const own = resolve(cwd, 'dist', 'cli.js');
   if (packageName(cwd) === 'checkride' && existsSync(own)) return own;
   return null;
 }

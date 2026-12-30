@@ -28,6 +28,9 @@ const present = (...files: string[]) => (f: string): boolean => files.includes(f
 const web = { lang: 'ts', root: 'apps/web' } as const;
 const api = { lang: 'ts', root: 'apps/api' } as const;
 
+/** A local target's own file, whose one custom check prints `word`. */
+const said = (word: string): Record<string, unknown> => ({ lang: 'ts', checks: { probe: { command: 'echo', args: [word] } } });
+
 /** Resolve `config` against the catalogue, keyed by each check's name. */
 function resolve(config: CheckrideConfig, fileExists: (f: string) => boolean = present()): Map<string, ResolvedCheck> {
   const checks = resolveChecks({ slots: SLOTS, adapters: ADAPTERS, config, fileExists, manifest: NO_MANIFEST });
@@ -153,6 +156,15 @@ describe("targets' custom checks", () => {
     const checks = resolve({ targets: { web: { ...web, checks: { e2e: false } }, api }, packs: { ts: { checks: { e2e: { command: 'node' } } } } });
     expect(checks.has('web:e2e')).toBe(false);
     expect(checks.has('api:e2e')).toBe(true);
+  });
+
+  test("a top-level custom check can't take the name of a target's own check, and one that takes no check's name stands", () => {
+    const e2e = { command: 'node' };
+    expect(() => resolve({ targets: { web }, checks: { 'web:lint': e2e } })).toThrow(
+      "checks.web:lint is a custom check with the name of a target's own check, and a token like --only web:lint has to mean one thing: rename it",
+    );
+    expect(() => resolve({ targets: { web: { ...web, checks: { e2e } } }, checks: { 'web:e2e': e2e } })).toThrow('checks.web:e2e is a custom check');
+    expect(check(resolve({ targets: { web }, checks: { 'web:e2e': e2e } }), 'web:e2e')).toMatchObject({ pack: 'repo', slot: 'web:e2e' });
   });
 
   test("a custom check's detect gate reads its target's root", () => {
@@ -524,6 +536,14 @@ describe('a repo without targets at a Go or Rust root is one target of that pack
     expect(check(checks, 'generate')).toMatchObject({ pack: 'go', origin: 'custom' });
   });
 
+  test('a top-level pick for a slot the pack doesn’t fill is the root’s own check, never dropped, and an entry that picks nothing adds no row', () => {
+    const checks = repoSlots(present('pyproject.toml'), { checks: { dead: { command: 'vulture' }, build: { command: 'python', args: ['-m', 'build'] }, dupes: 'jscpd', pack: false, smoke: { timeout: 5 } } });
+    expect(check(checks, 'dead')).toMatchObject({ pack: 'python', origin: 'config', adapter: { command: 'vulture' } });
+    expect(check(checks, 'build')).toMatchObject({ pack: 'python', adapter: { args: ['-m', 'build'] } });
+    expect(check(checks, 'dupes')).toMatchObject({ adapter: null, skip: "configured adapter 'jscpd' is not in the registry" });
+    for (const slot of ['pack', 'smoke', 'health']) expect(checks.has(slot), slot).toBe(false);
+  });
+
   test('a custom check both blocks name runs once, from the top level over the pack block', () => {
     const checks = resolveChecks({
       slots: SLOTS,
@@ -659,6 +679,24 @@ describe('a local target keeps the rest of itself in the file at its root (D8)',
     expect(() => loadConfig(repo, undefined, suite.configFile)).toThrow(
       'invalid checkride.evals.config.json: targets.web is local, and its file web/checkride.evals.config.json is missing',
     );
+  });
+
+  test('one config object handed in for two repos reads each one’s own file, and again once a file has changed', async () => {
+    const other = await mkdtemp(join(tmpdir(), 'checkride-local-other-'));
+    try {
+      await lay({ 'web/checkride.config.json': said('one') });
+      await mkdir(join(other, 'web'));
+      await writeFile(join(other, 'web', 'checkride.config.json'), JSON.stringify(said('two')));
+      const config: CheckrideConfig = { targets: { web: local } };
+      const args = (cwd: string): readonly string[] | undefined =>
+        resolveChecks({ slots: SLOTS, adapters: ADAPTERS, config, cwd }).find((c) => checkName(c) === 'web:probe')?.adapter?.args;
+      expect(args(repo)).toEqual(['one']);
+      expect(args(other)).toEqual(['two']);
+      await lay({ 'web/checkride.config.json': said('three') });
+      expect(args(repo)).toEqual(['three']);
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
   });
 
   test("its timeout is the default of the target's checks, under an entry's own", async () => {
@@ -820,7 +858,25 @@ describe('a local target keeps the rest of itself in the file at its root (D8)',
 
     test('nor is one under a root that is a link out of the repo', async () => {
       await symlink(outside, join(repo, 'web'));
-      expect(load).toThrow('its file web/checkride.config.json resolves outside the repository');
+      expect(load).toThrow('targets.web.root "web" resolves outside the repository, where checkride checks nothing: give a directory inside the repo');
+    });
+
+    test('nor is any other target rooted at one', async () => {
+      await symlink(outside, join(repo, 'infra'));
+      await lay({ 'checkride.config.json': { targets: { infra: { lang: 'terraform', root: 'infra' } } } });
+      expect(load).toThrow('targets.infra.root "infra" resolves outside the repository');
+      await lay({ 'modules/net/main.tf': '', 'checkride.config.json': { targets: { net: { lang: 'terraform', root: 'net' } } } });
+      await symlink(join(repo, 'modules', 'net'), join(repo, 'net'));
+      expect(load().config).toMatchObject({ targets: { net: { root: 'net' } } });
+    });
+
+    test('a package’s own config may root one elsewhere in the git work tree the package is part of', async () => {
+      await lay({ 'packages/shared/package.json': {}, 'packages/app/checkride.config.json': { targets: { shared: { lang: 'ts', root: 'shared' } } } });
+      const app = join(repo, 'packages', 'app');
+      await symlink('../shared', join(app, 'shared'));
+      expect(() => loadConfig(app)).toThrow('targets.shared.root "shared" resolves outside the repository');
+      await mkdir(join(repo, '.git'));
+      expect(loadConfig(app)).toMatchObject({ targets: { shared: { root: 'shared' } } });
     });
 
     test('a link that stays inside the repo is read where it really is', async () => {
@@ -976,6 +1032,13 @@ describe('a config includes the files that declare more targets (D9)', () => {
     test('files that declare no target between them', async () => {
       await lay({ 'checkride.config.json': { include: ['services'] }, 'services/checkride.config.json': { targets: {} } });
       expect(load).toThrow(invalid('include names services/checkride.config.json, and no file declares a target: declare one, or drop include'));
+      await lay({ 'checkride.config.json': { include: [] } });
+      expect(load).toThrow(invalid('include names no directory, and no file declares a target: declare one, or drop include'));
+    });
+
+    test('a targets of the wrong kind beside an include names the file that holds it, a suite’s for one', async () => {
+      await lay({ 'checkride.evals.config.json': { include: ['services'], targets: 'oops' } });
+      expect(() => loadConfig(repo, undefined, suiteNamed('evals').configFile)).toThrow('invalid checkride.evals.config.json: targets must be an object of named targets (got "oops")');
     });
 
     test('a rule an included target breaks names its file', async () => {
@@ -1083,6 +1146,14 @@ describe('the config that claims a directory (D33)', () => {
     await lay(tree);
     expect(claim('services')).toEqual({ root: repo, file: join(repo, 'checkride.config.json'), targets: ['api', 'billing', 'ledger'] });
     expect(claim('services/billing')).toMatchObject({ root: repo, targets: ['billing', 'ledger'] });
+  });
+
+  test('a root spelled with a slash after it claims as one without does', async () => {
+    for (const root of ['web/', './web/', 'web//']) {
+      await lay({ 'checkride.config.json': { targets: { web: { root, local: true } } }, 'web/checkride.config.json': { lang: 'ts' }, 'web/src/.keep': '' });
+      expect(claim('web')?.targets, root).toEqual(['web']);
+      expect(claim('web/src')?.targets, root).toEqual(['web']);
+    }
   });
 
   test('nothing claims the root, a directory outside every local target, or one inside a target declared whole', async () => {

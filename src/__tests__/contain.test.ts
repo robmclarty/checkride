@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { forget, touched } from '../../test/helpers/fs-spy.js';
 import type { Located, Root } from '../contain.js';
-import { located, locatedSync, repoRoot } from '../contain.js';
+import { locatedAsync, locatedSync, repoRoot } from '../contain.js';
 
 vi.mock('node:fs', async (original) => {
   const { spied } = await import('../../test/helpers/fs-spy.js');
@@ -49,7 +49,7 @@ afterEach(async () => { await rm(parent, { recursive: true, force: true }); });
 async function where(path: string): Promise<{ at: Located; asked: string[] }> {
   forget();
   const sync = locatedSync(root, path);
-  const promised = await located(root, path);
+  const promised = await locatedAsync(root, path);
   expect(promised).toEqual(sync);
   return { at: sync, asked: touched().map((t) => t.path) };
 }

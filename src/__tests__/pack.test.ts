@@ -1,6 +1,6 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -72,6 +72,28 @@ describe('deriveRequired', () => {
     });
     expect([...required].toSorted()).toEqual(['README.md', 'dist/index.js']);
   });
+
+  test.each([
+    ['dist/index', 'dist/index.js'],
+    ['./dist', 'dist/index.js'],
+    ['./dist/', 'dist/index.js'],
+    ['dist/data', 'dist/data.json'],
+    ['dist/index.js', 'dist/index.js'],
+    ['dist/gone', 'dist/gone'],
+  ])('a main of %s is the file Node loads for it, %s', (main, file) => {
+    expect(deriveRequired({ main }, new Set(['dist/index.js', 'dist/index.d.ts', 'dist/data.json']))).toContain(file);
+  });
+
+  test('a main is never completed to a declaration file, nor a types to a module, so each is missing', () => {
+    expect(deriveRequired({ main: 'dist/index' }, new Set(['dist/index.d.ts']))).toEqual(new Set(['dist/index', 'README.md']));
+    expect(deriveRequired({ types: 'dist/index', typings: 'dist' }, new Set(['dist/index.js']))).toEqual(new Set(['dist/index', 'dist', 'README.md']));
+  });
+
+  test('a types without its extension is the declaration file, and an exports target or a bin is read exactly', () => {
+    const packed = new Set(['dist/index.js', 'dist/index.d.ts']);
+    expect(deriveRequired({ types: 'dist/index', typings: 'dist' }, packed)).toEqual(new Set(['dist/index.d.ts', 'README.md']));
+    expect(deriveRequired({ exports: './dist/index', bin: 'dist' }, packed)).toEqual(new Set(['dist/index', 'dist', 'README.md']));
+  });
 });
 
 describe('evaluatePack', () => {
@@ -93,6 +115,12 @@ describe('evaluatePack', () => {
     const required = new Set(['src/index.ts', 'README.md']);
     expect(evaluatePack(['src/index.ts', 'README.md'], required).forbidden).toEqual([]);
   });
+
+  test('a declaration file outside the built directory is forbidden', () => {
+    expect(evaluatePack(['lib/extra.d.ts'], new Set()).forbidden).toMatchObject([{ path: 'lib/extra.d.ts' }]);
+    expect(evaluatePack(['lib/extra.d.ts'], new Set(), 'lib/').forbidden).toEqual([]);
+    expect(evaluatePack(['lib/extra.d.ts'], new Set(), '').forbidden).toEqual([]);
+  });
 });
 
 describe('checkPack', () => {
@@ -106,6 +134,11 @@ describe('checkPack', () => {
 
   async function manifest(pkg: Record<string, unknown>): Promise<void> {
     await writeFile(join(dir, 'package.json'), JSON.stringify(pkg));
+  }
+
+  /** The verdict on `files` under `pm`, as the package manager lists them. */
+  async function verdict(pm: 'npm' | 'pnpm', files: readonly string[]): Promise<unknown> {
+    return JSON.parse((await checkPack({ cwd: dir, pm, spawn: fakePack(files) })).stdout);
   }
 
   test('passes when every required file is present and nothing is forbidden', async () => {
@@ -147,6 +180,73 @@ describe('checkPack', () => {
     const files = ['package.json', 'README.md', 'dist/index.js', 'dist/index.d.ts', 'dist/extra.d.ts'];
     const outcome = await checkPack({ cwd: dir, pm: 'pnpm', spawn: fakePack(files) });
     expect(outcome.ok).toBe(true);
+  });
+
+  describe('publishConfig', () => {
+    test('pnpm publishes the fields it gives in place of the manifest’s own, and npm the manifest’s', async () => {
+      await manifest({ name: 'lib', exports: './src/index.ts', types: './src/index.ts', publishConfig: { exports: './dist/index.js', types: './dist/index.d.ts' } });
+      const built = ['package.json', 'README.md', 'dist/index.js', 'dist/index.d.ts'];
+      expect(await verdict('pnpm', built)).toEqual({ ok: true, files: built });
+      expect(await verdict('npm', built)).toMatchObject({ ok: false, missing: ['src/index.ts'] });
+      expect(await verdict('pnpm', ['package.json', 'README.md', 'src/index.ts'])).toMatchObject({
+        ok: false,
+        missing: ['dist/index.js', 'dist/index.d.ts'],
+        forbidden: [{ path: 'src/index.ts' }],
+      });
+    });
+
+    test('pnpm packs its directory, with the manifest there, and each file is named from the package', async () => {
+      await manifest({ name: 'lib', exports: './build/index.js', publishConfig: { directory: './build/' } });
+      await mkdir(join(dir, 'build'));
+      await writeFile(join(dir, 'build', 'package.json'), JSON.stringify({ name: 'lib', exports: './index.js' }));
+      expect(await verdict('pnpm', ['package.json', 'README.md', 'index.js', 'extra.d.ts'])).toEqual({
+        ok: true,
+        files: ['build/package.json', 'build/README.md', 'build/index.js', 'build/extra.d.ts'],
+      });
+      expect(await verdict('pnpm', ['package.json', 'README.md'])).toMatchObject({ ok: false, missing: ['build/index.js'] });
+    });
+
+    test('a directory called src or docs forbids nothing it holds, and a src in it is still forbidden', async () => {
+      await manifest({ name: 'lib', publishConfig: { directory: 'packages/docs/src' } });
+      await mkdir(join(dir, 'packages', 'docs', 'src'), { recursive: true });
+      await writeFile(join(dir, 'packages', 'docs', 'src', 'package.json'), JSON.stringify({ name: 'lib', main: './index.js' }));
+      expect(await verdict('pnpm', ['package.json', 'README.md', 'index.js', 'util.js'])).toMatchObject({ ok: true });
+      expect(await verdict('pnpm', ['package.json', 'README.md', 'index.js', 'src/util.js'])).toMatchObject({
+        ok: false,
+        missing: [],
+        forbidden: [{ path: 'packages/docs/src/src/util.js' }],
+      });
+    });
+
+    test('a directory that leads out of the repository is refused, and never read', async () => {
+      const outside = await mkdtemp(join(tmpdir(), 'checkride-pack-outside-'));
+      try {
+        await writeFile(join(outside, 'package.json'), JSON.stringify({ exports: './secret.js' }));
+        await symlink(outside, join(dir, 'linked'));
+        await manifest({ name: 'lib', publishConfig: { directory: 'linked' } });
+        const outcome = await checkPack({ cwd: dir, pm: 'pnpm', spawn: fakePack(['package.json']) });
+        expect(outcome.stderr).toContain('publishConfig.directory "linked" leads outside the repository');
+        expect(outcome.stdout + outcome.stderr).not.toContain('secret');
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+
+    test('a package may publish from a directory at the top of its git repo', async () => {
+      await mkdir(join(dir, '.git'));
+      for (const [file, pkg] of [['packages/a', { publishConfig: { directory: '../../dist/a' } }], ['dist/a', { exports: './index.js' }]] as const) {
+        await mkdir(join(dir, file), { recursive: true });
+        await writeFile(join(dir, file, 'package.json'), JSON.stringify(pkg));
+      }
+      const outcome = await checkPack({ cwd: join(dir, 'packages', 'a'), pm: 'pnpm', spawn: fakePack(['README.md', 'index.js']) });
+      expect(JSON.parse(outcome.stdout)).toEqual({ ok: true, files: ['../../dist/a/README.md', '../../dist/a/index.js'] });
+    });
+  });
+
+  test('a pack that never finished reports why, as any check does', async () => {
+    await manifest({ name: 'lib' });
+    const timedOut: CheckOutcome = { ok: false, exit_code: -1, stdout: '', stderr: 'timed out after 5s\n' };
+    expect(await checkPack({ cwd: dir, pm: 'pnpm', spawn: () => Promise.resolve(timedOut) })).toEqual(timedOut);
   });
 
   test('fails when the pack subprocess itself exits non-zero', async () => {

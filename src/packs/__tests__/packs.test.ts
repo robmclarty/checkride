@@ -73,6 +73,16 @@ describe('TOOLS', () => {
       }
     }
   });
+
+  test('a row’s fromMajor arguments run its own tool, and init installs that major, so a new project gets them', () => {
+    const rows = ROWS.flatMap((row) => (row.fromMajor === undefined ? [] : [{ ...row, later: row.fromMajor }]));
+    expect(rows.map((row) => row.slot)).toEqual(['dead', 'dupes']);
+    for (const { args, later, devDeps } of rows) {
+      const [launcher, tool = ''] = args;
+      expect(later.args.slice(0, 2)).toEqual([launcher, tool]);
+      expect(devDeps[tool]).toMatch(new RegExp(`^${later.major}\\.`));
+    }
+  });
 });
 
 /** The go pack's row named `name`. */
@@ -206,8 +216,8 @@ describe('the rust pack (R5.6)', () => {
     expect(PACKS.rust.adapters.filter((a) => a.timeout !== undefined).map((a) => [a.name, a.timeout])).toEqual([['cargo-mutants', 0]]);
   });
 
-  test('fails clippy on warnings, and runs cargo-deny alone with the network', () => {
-    expect(PACKS.rust.adapters.find((a) => a.name === 'clippy')?.args.slice(-3)).toEqual(['--', '-D', 'warnings']);
+  test('leaves each clippy lint a warning, which its report fails the check on, and runs cargo-deny alone with the network', () => {
+    expect(PACKS.rust.adapters.find((a) => a.name === 'clippy')?.args.slice(-3)).toEqual(['--', '-W', 'warnings']);
     expect(PACKS.rust.adapters.filter((a) => a.network === true).map((a) => a.name)).toEqual(['cargo-deny']);
   });
 

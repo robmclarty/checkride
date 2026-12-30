@@ -57,15 +57,16 @@ ignoreDependencies = [
 ]
 
 [rules]
-unused-exports = "error"
-unused-files = "error"
-unused-dependencies = "error"
-circular-dependencies = "error"
+unused-export = "error"
+unused-file = "error"
+unused-dependency = "error"
+circular-dependency = "error"
 boundary-violation = "error"
 
-[duplicates]
-# mild (default): AST-based, catches copy-paste. semantic: catches renamed variables too.
-mode = "mild"
+[duplication]
+# exact (default) catches copy-paste; structural catches renamed variables too.
+# Either leaves test files out, the helpers under test/ included.
+mode = "exact"
 minTokens = 50
 
 [health]
@@ -90,15 +91,29 @@ maxCognitive = 15
 name = "tests"
 patterns = ["src/**/__tests__/**"]
 
+# Next, for the same reason: the two bundled readers' own executables sit in
+# their module's folder, and each runs the CLI's command of that name.
+[[boundaries.zones]]
+name = "entry"
+patterns = [
+  "src/cli.ts",
+  "src/index.ts",
+  "src/triage/cli.ts",
+  "src/qa/cli.ts",
+]
+
 [[boundaries.zones]]
 name = "leaf"
 patterns = [
   "src/atomic.ts",
   "src/contain.ts",
+  "src/errors.ts",
   "src/git.ts",
   "src/json.ts",
   "src/links.ts",
   "src/proc.ts",
+  "src/read.ts",
+  "src/semver.ts",
   "src/tool-json.ts",
   "src/claude-md.ts",
 ]
@@ -151,13 +166,6 @@ patterns = [
   "src/agent-setup/**",
   "src/triage/**",
   "src/qa/**",
-]
-
-[[boundaries.zones]]
-name = "entry"
-patterns = [
-  "src/cli.ts",
-  "src/index.ts",
 ]
 
 [[boundaries.rules]]

@@ -20,6 +20,7 @@ import { posix } from 'node:path';
 import { isRecord } from '../json.js';
 import type { SchemaFormat } from '../adapters.js';
 import { SCHEMA_FORMATS } from '../adapters.js';
+import { errorMessage } from '../errors.js';
 import type { JsoncLibrary, JsoncNode, SchemaLibraries, YamlLibrary } from './library-types.js';
 
 /** The format each extension names when a rule sets none. */
@@ -87,7 +88,7 @@ function parseJson(text: string): Parsed {
     const value: unknown = JSON.parse(text);
     return { ok: true, value, lineOf: () => undefined };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     return failed('parse', message, jsonErrorLine(message, text));
   }
 }

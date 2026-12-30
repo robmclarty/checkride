@@ -6,7 +6,7 @@
  * formatting one. The reporter prints every diagnostic, past
  * `--max-diagnostics` too. Biome calls the format unstable, so the parser
  * checks what it read against the summary's counts before it trusts it.
- * Checked against biome 2.5.6.
+ * Checked against biome 2.5.6 and 2.6.12.
  */
 
 import { isRecord } from '../../json.js';

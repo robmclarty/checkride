@@ -5,27 +5,17 @@
  * sibling still running when another check throws.
  */
 
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { expectGone, isAlive } from '../../../test/helpers/process.js';
 import type { Adapter } from '../../adapters.js';
 import type { CheckRunner, Out } from '../index.js';
 import { runChecks } from '../index.js';
 import { defaultRunner, OUTPUT_CAP_CHARS, spawnCheck } from '../spawn.js';
-
-/** True while `pid` names a live process. A pid that isn't positive fails the test: 0 names this process's own group. */
-function isAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) throw new Error(`no pid to probe: read ${pid}`);
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /** Read the pid a script wrote, once it has written it. */
 async function pidFrom(file: string): Promise<number> {
@@ -92,6 +82,29 @@ describe('one spawned check, at its limits', () => {
     expect(Date.now() - started).toBeLessThan(30_000);
   }, 60_000);
 
+  test("an empty PATH entry, which a shell reads as the working directory, never runs the checkout's own file", async () => {
+    await writeFile(join(dir, 'checkride-tool'), '#!/bin/sh\necho ran the checkout\n', { mode: 0o755 });
+    const outcome = await spawnCheck('checkride-tool', [], dir, 60, { PATH: `:${process.env['PATH'] ?? ''}` });
+    expect(outcome).toMatchObject({ ok: false, exit_code: -1, stdout: '' });
+  });
+
+  test('a stopped check’s child that ignores SIGTERM meets its SIGKILL, though the check itself is gone and its streams are closed', async () => {
+    const pidFile = join(dir, 'stubborn.pid');
+    const stubborn = join(dir, 'stubborn.js');
+    await writeFile(stubborn, `process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
+    // The check goes past its cap once that child is deaf to SIGTERM, and dies of the SIGTERM itself.
+    await writeFile(
+      join(dir, 'lead.js'),
+      [
+        `require('node:child_process').spawn(process.execPath, [${JSON.stringify(stubborn)}], { stdio: 'ignore' });`,
+        `setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(pidFile)})) process.stdout.write('ready'); }, 20);`,
+      ].join('\n'),
+    );
+    const outcome = await spawnCheck('node', [join(dir, 'lead.js')], dir, 60, {}, 4);
+    await expectGone(await pidFrom(pidFile));
+    expect(outcome).toMatchObject({ ok: false, exit_code: -1, stderr: 'output exceeded 4 characters; the check was stopped\n' });
+  }, 30_000);
+
   test('a check that something else killed names the signal, and one that timed out names its timeout alone', async () => {
     expect(await spawnCheck('sh', ['-c', 'echo half; kill -KILL $$'], dir, 20)).toEqual({ ok: false, exit_code: -1, signal: 'SIGKILL', stdout: 'half\n', stderr: '' });
     expect(await spawnCheck('sh', ['-c', 'sleep 30'], dir, 0.2)).toEqual({ ok: false, exit_code: -1, stdout: '', stderr: 'timed out after 0.2s\n' });
@@ -121,6 +134,19 @@ describe('one spawned check, at its limits', () => {
     expect(stderr).toBe('caf\uFFFD!\noutput exceeded 4 characters; the check was stopped');
     expect(raw?.stderr).toEqual(Buffer.from('caf\xE9!\noutput exceeded 4 characters; the check was stopped', 'latin1'));
   }, 30_000);
+
+  test.each(['root', 'link'])("a check's PWD is the real path of the directory it runs in, given as its %s, whatever the run's own says", async (given) => {
+    const link = join(dir, 'link');
+    const root = join(dir, 'root');
+    await mkdir(root);
+    await symlink(root, link);
+    vi.stubEnv('PWD', link);
+    try {
+      expect((await spawnCheck('node', ['-p', 'process.env.PWD'], join(dir, given), 20)).stdout).toBe(`${await realpath(root)}\n`);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 20_000);
 
   test('a timeout too large for a timer is no cap, not a kill a millisecond in', async () => {
     const outcome = await spawnCheck('node', ['-e', "setTimeout(() => { console.log('late'); }, 300)"], dir, 2_147_484);

@@ -24,7 +24,7 @@
  * the `go` it finds, so a Go upgrade can re-key a finding no tool upgrade did.
  *
  * Each row's flags were checked against the versions this repo's `mise.toml`
- * pins (go 1.27.2, golangci-lint 2.14.0) and the latest `go get -tool` copies
+ * pins (go 1.27.5, golangci-lint 2.14.0) and the latest `go get -tool` copies
  * (staticcheck 0.8.2, deadcode from x/tools 0.52.0, govulncheck 1.9.0).
  */
 

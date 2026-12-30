@@ -15,10 +15,10 @@
  */
 
 import type { ArtifactFile, RawOutput, SummaryRead } from '../artifacts/index.js';
-import { artifactStem, listArtifacts, OUT_ENV, outLabel, readSummary, resolveRawOutput, runWindowStart, statArtifact } from '../artifacts/index.js';
+import { artifactStem, listArtifacts, OUT_ENV, outLabel, readSummary, resolveRawOutput, runWindowStart, statArtifact, writtenFrom } from '../artifacts/index.js';
 import { configuredSlots } from '../config.js';
 import { DIGEST_FILE } from '../digest/index.js';
-import type { SummaryCheck } from '../orchestrator/index.js';
+import type { Summary, SummaryCheck } from '../orchestrator/index.js';
 import type { Suite } from '../suite.js';
 import { DEFAULT_SUITE, suiteFlags, suiteOutDir } from '../suite.js';
 import type { DoctorFold } from './doctor-fold.js';
@@ -57,13 +57,19 @@ export type Coverage = {
   configured: string[] | null;
   /** Configured slots with no entry in this run's summary at all. */
   uncovered: string[];
+  /**
+   * Whether the run saw less than the whole pipeline: the summary's own
+   * `run.partial`, or for a summary from before that field, a selection flag
+   * in the script or a configured slot with no entry. A slot the config marks
+   * `optIn` has no entry on a full run, and leaves it full.
+   */
+  narrow: boolean;
 };
 
 export type TriageReport = {
-  cwd: string;
   /**
-   * The output directory as the report names it: relative to {@link cwd} when
-   * it sits inside it (`.check` by default), absolute otherwise.
+   * The output directory as the report names it: relative to the repo when it
+   * sits inside it (`.check` by default), absolute otherwise.
    */
   outLabel: string;
   /** The suite the report is of, whose config and baseline its lines name. */
@@ -77,7 +83,6 @@ export type TriageReport = {
    * there is no readable summary, or no run to compare it against.
    */
   fromThisRun: boolean | null;
-  windowStart: number | null;
   rows: SlotRow[];
   failing: SlotRow[];
   coverage: Coverage;
@@ -96,14 +101,6 @@ export type TriageReport = {
    */
   checkDir: ArtifactFile[] | null;
 };
-
-/**
- * mtime can be second-granular on older filesystems, so a summary written a
- * moment after the gate started could otherwise read as older than it. The
- * tolerance is far smaller than any real gate run, so it cannot launder a
- * genuinely stale summary into a fresh one.
- */
-const MTIME_TOLERANCE_MS = 1000;
 
 function statusOf(check: SummaryCheck): SlotStatus {
   if (check.skipped === true) return 'skipped';
@@ -128,15 +125,19 @@ async function buildRow(checkDir: string, check: SummaryCheck, windowStart: numb
   };
 }
 
-function buildCoverage(cwd: string, rows: readonly SlotRow[], checks: readonly SummaryCheck[], suite: Suite): Coverage {
+function buildCoverage(cwd: string, rows: readonly SlotRow[], summary: SummaryRead, suite: Suite, flags: readonly string[]): Coverage {
   const configured = configuredSlots(cwd, suite.configFile);
+  const run: Partial<Summary> = summary.state === 'ok' ? summary.summary : {};
+  const checks = run.checks ?? [];
   // A slot configured at the top level is covered by any target's check of it.
   const present = new Set([...rows.map((r) => r.slot), ...checks.flatMap((c) => (c.slot === undefined ? [] : [c.slot]))]);
+  const uncovered = (configured ?? []).filter((slot) => !present.has(slot));
   return {
     ran: rows.filter((r) => r.status !== 'skipped').map((r) => r.slot),
     skipped: rows.filter((r) => r.status === 'skipped').map((r) => r.slot),
     configured,
-    uncovered: (configured ?? []).filter((slot) => !present.has(slot)),
+    uncovered,
+    narrow: run.run?.partial ?? (flags.length > 0 || uncovered.length > 0),
   };
 }
 
@@ -144,7 +145,7 @@ function buildCoverage(cwd: string, rows: readonly SlotRow[], checks: readonly S
 function writtenByThisRun(summary: SummaryRead, gate: GateOutcome): boolean | null {
   if (summary.state === 'missing' || summary.state === 'unreadable') return null;
   if (gate.verdict === 'not-run') return null;
-  return summary.mtimeMs >= gate.startedMs - MTIME_TOLERANCE_MS;
+  return summary.mtimeMs >= writtenFrom(gate.startedMs);
 }
 
 /** Every stale file the run measured, deduped — a stale read is the classic wrong answer. */
@@ -159,12 +160,9 @@ function collectStale(rows: readonly SlotRow[], digest: ArtifactFile | null): Ar
 
 type Artifacts = {
   summary: SummaryRead;
-  windowStart: number | null;
   rows: SlotRow[];
   digest: ArtifactFile | null;
   checkDir: ArtifactFile[] | null;
-  /** The summary's checks, which name the slot each target's check fills. */
-  checks: readonly SummaryCheck[];
 };
 
 /**
@@ -176,7 +174,7 @@ type Artifacts = {
  * documented derivation in `../artifacts/freshness.ts` is the contract.
  */
 function gateAnchor(gate: GateOutcome): number | null {
-  return gate.verdict === 'not-run' ? null : gate.startedMs - MTIME_TOLERANCE_MS;
+  return gate.verdict === 'not-run' ? null : writtenFrom(gate.startedMs);
 }
 
 /** Read everything the run left in `checkDir`, measuring and never opening. */
@@ -184,14 +182,15 @@ async function readArtifacts(checkDir: string, gate: GateOutcome): Promise<Artif
   const summary = await readSummary(checkDir);
   const parsed = summary.state === 'ok';
   const windowStart = parsed ? runWindowStart(summary.summary) : null;
-  const anchor = parsed ? windowStart : gateAnchor(gate);
+  // An earlier run's own window would call everything that run left fresh, so it's judged by this run's start.
+  const anchor = parsed && writtenByThisRun(summary, gate) !== false ? windowStart : gateAnchor(gate);
   const checks: readonly SummaryCheck[] = summary.state === 'ok' ? summary.summary.checks : [];
   const [rows, digest, listing] = await Promise.all([
-    Promise.all(checks.map((check) => buildRow(checkDir, check, windowStart))),
+    Promise.all(checks.map((check) => buildRow(checkDir, check, anchor))),
     statArtifact(checkDir, DIGEST_FILE, anchor),
     parsed ? Promise.resolve(null) : listArtifacts(checkDir, anchor),
   ]);
-  return { summary, windowStart, rows, digest, checkDir: listing, checks };
+  return { summary, rows, digest, checkDir: listing };
 }
 
 function isVacuous(summary: SummaryRead): boolean {
@@ -215,19 +214,19 @@ export async function triage(cwd: string, env: TriageEnv, out: string | null = n
   const flags = suiteFlags(suite);
   const gate = await runGate(cwd, env, { dir, vars, flags });
   const doctor = isHarnessProblem(gate.verdict) ? await foldDoctor(cwd, env, vars, flags) : null;
-  const { summary, windowStart, rows, digest, checkDir, checks } = await readArtifacts(dir, gate);
+  const { summary, rows, digest, checkDir } = await readArtifacts(dir, gate);
+  const fromThisRun = writtenByThisRun(summary, gate);
   return {
-    cwd,
     outLabel: outLabel(cwd, dir),
     suite,
     gate,
     doctor,
     summary,
-    fromThisRun: writtenByThisRun(summary, gate),
-    windowStart,
+    fromThisRun,
     rows,
-    failing: rows.filter((r) => r.status === 'fail'),
-    coverage: buildCoverage(cwd, rows, checks, suite),
+    // A summary an earlier run left says nothing of what failed in this one.
+    failing: fromThisRun === false ? [] : rows.filter((r) => r.status === 'fail'),
+    coverage: buildCoverage(cwd, rows, summary, suite, gate.narrowingFlags),
     vacuous: isVacuous(summary),
     digest,
     stale: collectStale(rows, digest),

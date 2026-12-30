@@ -17,7 +17,7 @@ Each pack's table lists its adapters in the pack's order, and the first
 adapter for a slot is its blessed default: it wins detection where several
 tools' configs sit, and it's the one `init` and `target add --add` scaffold
 config for. A slot marked opt-in stays out of the default run until a config
-entry names it or `--include` does.
+entry names its tool or `--include` names it.
 
 ## Pin chains
 
@@ -53,7 +53,7 @@ head of every chain, that one included.
 | Source | Declares a tool when | Runs it as | `tool_version` |
 | --- | --- | --- | --- |
 | `override` | the run's `--pins` file has a `[tools]` key for it, one of the tool's `mise` ids in `TOOLS`, else its executable's name, with a version | `mise exec <id>@<version> -- <tool>`, offline, with installs off and every config file inside the repo ignored, once `mise where <id>@<version>` confirms that version is installed | the release `mise where` resolved the file's version to, such as `2.14.0` for a `2.14` |
-| `js-lockfile` | its package is a dependency in the nearest `package.json` from the check's directory up to the repo root | the project's package manager: `pnpm exec <tool>`, `npx --no-install <tool>`, `yarn <tool>` or `bunx --no-install <tool>` | the `version` in `node_modules/<package>/package.json` nearest the check's directory, for a tool whose package `TOOLS` names |
+| `js-lockfile` | its package is a dependency in the nearest `package.json` from the check's directory up to the repo root | the project's package manager: `pnpm exec <tool>`, `npx --no-install <tool>`, `yarn <tool>` (`yarn exec -- <tool>` where a script has the tool's name) or `bunx --no-install <tool>` | the `version` in `node_modules/<package>/package.json` nearest the check's directory, for a tool whose package `TOOLS` names |
 | `go-mod-tool` | the `go.mod` nearest the check's directory, up to the repo root, names the tool's package in a `tool` directive, one-line or block | `go tool <tool>`, through the `go` a `mise.toml` pins, else the one on `PATH` | the version that `go.mod` requires for the module providing the tool |
 | `rust-toolchain` | a `rust-toolchain.toml` or `rust-toolchain` from the check's directory up to the repo root pins the toolchain, for a rustup component: `cargo` itself, rustfmt and clippy | `cargo`, `cargo fmt` or `cargo clippy` through rustup's `cargo` on `PATH`, which reads the file, or, without rustup, through a Nix dev shell's toolchain at the exact release the file names | the file's channel, when it names an exact release such as `1.85.0` |
 | `uv-lock` | the `uv.lock` nearest the check's directory, up to the repo root, lists the tool's PyPI package, its name compared as PyPI compares names | the tool's executable in the project's environment: `.venv/bin/<tool>` beside the lock, which a workspace's members share, or `bin/<tool>` under the environment `UV_PROJECT_ENVIRONMENT` names, a relative one from the lock's directory; never through `uv` itself | the `version` of the lock's `[[package]]` entry for it, when the lock pins one version; a forked resolution that locks several records none |
@@ -223,13 +223,13 @@ So the Runs column reads as `pnpm exec <tool>` under pnpm,
 | `types` | `tsc` | `tsc --build` | `tsconfig.json` | `types.stdout.txt` |
 | `format` (opt-in) | `prettier` | `prettier --check .`, and `prettier --write .` under `checkride fix` | a `.prettierrc` in any of its forms, a `prettier.config.*`, or the `prettier` dependency | `format.stderr.txt`, with a summary in `format.stdout.txt` |
 | `format` (opt-in) | `biome-format` | `biome format .`, and `biome format --write .` under `checkride fix` | `biome.json`, `biome.jsonc` | `format.stderr.txt`, with a summary in `format.stdout.txt` |
-| `lint` | `oxlint` | `oxlint --type-aware --format=json`, and `--fix` under `checkride fix`, with `--type-aware` only where `oxlint-tsgolint` or `tsrs` is a dependency | `.oxlintrc.json` or the `oxlint` dependency | `lint.json` |
+| `lint` | `oxlint` | `oxlint --type-aware --format=json`, and `--fix` under `checkride fix`, with `--type-aware` only where `oxlint-tsgolint` or `tsrs` is a dependency | an `.oxlintrc.json`, `.oxlintrc.jsonc`, `oxlint.config.ts` or `oxlint.config.mts`, or the `oxlint` dependency | `lint.json` |
 | `lint` | `biome` | `biome check --reporter=json`, and `biome check --write` under `checkride fix` | `biome.json`, `biome.jsonc` | `lint.json` |
 | `lint` | `eslint` | `eslint . --format json`, and `eslint . --fix` under `checkride fix` | an `eslint.config.*`, `.eslintrc.json`, `.eslintrc.cjs` or `.eslintrc.js` | `lint.json` |
-| `dead` | `fallow` | `fallow dead-code --format json --quiet`, and `fallow fix` under `checkride fix` | `fallow.toml` | `dead.json` |
-| `dead` | `knip` | `knip --reporter json`, and `knip --fix` under `checkride fix` | a `knip.json`, `knip.jsonc`, `.knip.json` or `knip.config.*`, or the `knip` dependency | `dead.json` |
-| `dupes` (opt-in) | `fallow` | `fallow dupes --format json --quiet` | `fallow.toml` | `dupes.json` |
-| `health` (opt-in) | `fallow` | `fallow health --format json --quiet` | `fallow.toml` | `health.json` |
+| `dead` | `fallow` | `fallow --only-analyses dead-code,architecture --format json --quiet`, or `fallow dead-code …` on fallow 3, and `fallow fix` under `checkride fix` | a `fallow.toml`, `.fallow.toml`, `.fallowrc.json` or `.fallowrc.jsonc` | `dead.json` |
+| `dead` | `knip` | `knip --reporter json`, and `knip --fix` under `checkride fix` | a `knip.json` or `.knip.json`, or either as `.jsonc`, a `knip.ts` or `.js`, a `knip.config.ts` or `.js`, or the `knip` dependency | `dead.json` |
+| `dupes` (opt-in) | `fallow` | `fallow duplication --format json --quiet`, or `fallow dupes …` on fallow 3 | a `fallow.toml`, `.fallow.toml`, `.fallowrc.json` or `.fallowrc.jsonc` | `dupes.json` |
+| `health` (opt-in) | `fallow` | `fallow health --format json --quiet` | a `fallow.toml`, `.fallow.toml`, `.fallowrc.json` or `.fallowrc.jsonc` | `health.json` |
 | `test` | `vitest` | `vitest run --coverage --reporter=default --reporter=json --outputFile={out}/test.json`, with `--changed {base}` under `--changed` | a `vitest.config.*` or the `vitest` dependency | `test.json`, through vitest's own `--outputFile` |
 | `test` | `jest` | `jest --ci --json --outputFile={out}/test.json`, with `--changedSince {base}` under `--changed` | a `jest.config.*` | `test.json`, through jest's own `--outputFile` |
 | `mutation` (opt-in) | `stryker` | `stryker run`, with no timeout | a `stryker.config.*` or `stryker.conf.*` | `mutation.stdout.txt` |
@@ -293,12 +293,12 @@ It has no root marker.
 | Slot | Adapter | Runs | Detected by | Writes |
 | --- | --- | --- | --- | --- |
 | `struct` | `ast-grep` | `ast-grep scan --json=compact` | `sgconfig.yml`, `sgconfig.yaml` | `struct.json` |
-| `docs` | `markdownlint-cli2` | `markdownlint-cli2`, and `--fix` under `checkride fix` | a `.markdownlint-cli2.*` | `docs.stderr.txt`, with a summary in `docs.stdout.txt` |
+| `docs` | `markdownlint-cli2` | `markdownlint-cli2`, and `--fix` under `checkride fix` | a `.markdownlint-cli2.jsonc`, `.yaml`, `.cjs` or `.mjs` | `docs.stderr.txt`, with a summary in `docs.stdout.txt` |
 | `docs` | `rumdl` | `rumdl check --no-cache --output-format json .`, and `--fix` under `checkride fix` | `.rumdl.toml`, `rumdl.toml` | `docs.json` |
 | `links` | `links` | built-in: relative markdown links resolve on disk | always | `links.json` |
-| `spell` | `cspell` | `cspell --no-progress --no-summary --reporter=default` | a `cspell.json`, `.cspell.json` or `cspell.config.*`, or the `cspell` dependency | `spell.stdout.txt` |
+| `spell` | `cspell` | `cspell --no-progress --no-summary --reporter=default` | a `cspell.json`, `.jsonc`, `.yaml` or `.yml`, or a `cspell.config.*`, each with or without a leading dot, or the `cspell` dependency | `spell.stdout.txt` |
 | `spell` | `typos` | `typos --format brief`, and `typos --write-changes` under `checkride fix` | `_typos.toml`, `typos.toml`, `.typos.toml` | `spell.stdout.txt` |
-| `prose` (opt-in) | `vale` | `vale --no-global --output=JSON .` | `.vale.ini`, `_vale.ini` | `prose.json` |
+| `prose` (opt-in) | `vale` | `vale --no-global --output=JSON .` | `.vale.ini`, `_vale.ini`, `vale.ini` | `prose.json` |
 | `unclaimed` | `unclaimed` | built-in: every toolchain marker sits in a target of its pack | `targets` in the config | `unclaimed.json` |
 | `schema` | `schema` | built-in: the files each `schemas` rule names satisfy its JSON Schema | a `schemas` rule in the config | `schema.json` |
 
@@ -473,7 +473,7 @@ pins Go, in its `mise.toml` or its Nix shell: a `go` from a machine's own
 `go` and `toolchain` lines can't stand in for it: the first is a minimum,
 and `GOTOOLCHAIN=local` ignores the second.
 
-Each row was checked against Go 1.27.2 and golangci-lint 2.14.0, the versions
+Each row was checked against Go 1.27.5 and golangci-lint 2.14.0, the versions
 this repo's `mise.toml` pins, and against staticcheck 0.8.2, deadcode from
 x/tools 0.52.0 and govulncheck 1.9.0. A few flags differ from what a reader
 might expect:
@@ -524,7 +524,7 @@ holds its `Cargo.toml`:
 | --- | --- | --- | --- | --- |
 | `types` | `cargo-check` | `cargo check --workspace --all-targets --message-format=json` | `Cargo.toml` | `types.jsonl` |
 | `format` (opt-in) | `rustfmt` | `cargo fmt --all --check`, and `cargo fmt --all` under `checkride fix` | `Cargo.toml` | `format.stdout.txt` |
-| `lint` | `clippy` | `cargo clippy --workspace --all-targets --message-format=json -- -D warnings`, and `--fix` under `checkride fix` | `Cargo.toml` | `lint.jsonl` |
+| `lint` | `clippy` | `cargo clippy --workspace --all-targets --message-format=json -- -W warnings`, and `--fix` under `checkride fix` | `Cargo.toml` | `lint.jsonl` |
 | `dead` | `cargo-machete` | `cargo machete` | a pin | `dead.stdout.txt` |
 | `test` | `nextest` | `cargo nextest run --workspace --no-fail-fast` | `.config/nextest.toml` | `test.stderr.txt` |
 | `test` | `cargo-test` | `cargo test --workspace --no-fail-fast` | `Cargo.toml` | `test.stdout.txt` |
@@ -540,10 +540,23 @@ cargo-mutants are cargo plugins, each its own binary that a `mise.toml` pins,
 such as `"github:bnjbvr/cargo-machete" = "0.9.2"`, or that `PATH` holds. A
 `ubi:` pin, which mise deprecated and removes in its 2027.1.0 release, still
 counts. cargo-mutants publishes x86_64 builds only, so on an arm64 machine
-pin it through the `cargo:` backend, which builds it. Clippy's
-`-D warnings` fails the check on a warning, rustc's `dead_code` lint among
-them, which is why `dead` looks for unused dependencies instead. nextest
-doesn't run doctests, so a Rust repo names `snippets` to opt the doctests in.
+pin it through the `cargo:` backend, which builds it. nextest doesn't run
+doctests, so a Rust repo names `snippets` to opt the doctests in.
+
+Every lint clippy reports fails `lint`, rustc's own among them, such as
+`dead_code`, which is why `dead` looks for unused dependencies instead. The
+flag is `-W warnings` and not `-D warnings` because cargo checks no crate
+that depends on one with an error: as errors, the lints of one crate would
+hide every lint in the crates above it, and a
+[baseline](./baseline.md) that held the first would pass the rest unseen. As
+warnings, they let cargo reach every crate and exit 0, and checkride fails the
+check on its report. The flag also overrides a `-D warnings` in `RUSTFLAGS`.
+
+A lint the code or its `Cargo.toml` sets to `deny` or `forbid` is still an
+error that stops cargo, as is a crate that doesn't compile. The check is red
+either way, but no baseline masks that run, and its `reason` names the error.
+To grandfather a denied lint, set it to `warn`: under checkride it fails the
+check just the same.
 
 Every row takes the lock `cargo:{root}`, so one target's cargo runs never
 overlap and the one that waits isn't started, while another target's run
@@ -693,7 +706,7 @@ and the sniff reads what sits on disk, so files git ignores and a submodule's
 files count. A terraform-only `.tflint.hcl` with no `.tflint.d/` keeps
 tflint, as the blessed one does.
 
-Each row was checked against OpenTofu 1.13.1, tflint 0.64.0 and trivy 0.76.0.
+Each row was checked against OpenTofu 1.13.13, tflint 0.64.0 and trivy 0.76.0.
 `terraform fmt -check` exits 3 when a file would change, and passes over
 hidden directories, `.terraform/` among them, as `-recursive` walks.
 
@@ -742,7 +755,7 @@ version manager, and records no `tool_version`. With no version file, a
 `mise.toml` pin runs the CLI through mise, and otherwise it comes from `PATH`,
 and a CLI from `PATH` runs even under `requirePins`, as a toolchain does. Both
 CLIs report `terraform_version` from `version -json`, checked against
-Terraform 1.9.8 and OpenTofu 1.13.1.
+Terraform 1.9.8 and OpenTofu 1.13.13.
 
 ## The odin pack
 
@@ -839,7 +852,8 @@ The entry command is how the stop-hook gate, the AGENTS.md stanza and the
 plugin skills run checkride in a repo, chosen from the repo root:
 
 1. A root `package.json` with a `check` script: `<pm> run check`, as every
-   release has run it. `init` writes that script.
+   release has run it. `init` writes that script, except where rule 2 finds the
+   only checkride the repo declares.
 2. Otherwise, a root `mise.toml` or `.mise.toml` whose `[tools]` declares
    `github:robmclarty/checkride` or `npm:checkride`: `mise exec -- checkride`.
    The first id installs the
@@ -875,7 +889,7 @@ language's own, and a toolchain's own executable (`go`, `gofmt`, `cargo`, and
 `terraform`, which runs as `tofu` where the version file names OpenTofu), are
 probed by asking the run's launcher: `ok` names what the run would spawn, with
 the source it resolves through and the version that source names, such as
-`mise 0.11.0` or `tf-version 1.13.1`, and `missing` carries the refusal the
+`mise 0.11.0` or `tf-version 1.13.13`, and `missing` carries the refusal the
 run would fail with, so a version mise pins and hasn't installed reads as
 missing, as it fails a run. A tool from a Nix dev
 shell the repo declares reads as `nix` with its version, as the run records
@@ -926,28 +940,31 @@ custom check's `cargo` all reach the one that reads the file; argv and
 `pin_source` don't change. rustup's proxy is the `cargo` in the first
 directory on `PATH` that holds `rustup` too, so a `rustup` with no `cargo`
 beside it earlier on `PATH`, as GitHub's macOS runners link one into
-`/opt/homebrew/bin`, doesn't stop the check. One gap remains: a `mise.toml` that pins `rust`
-runs its checks through `mise exec`, which sets `RUSTUP_TOOLCHAIN` again
-inside.
+`/opt/homebrew/bin`, doesn't stop the check. A directory that holds both files
+follows `rust-toolchain`, as rustup does. Two gaps remain. A `mise.toml` that
+pins `rust` runs its checks through `mise exec`, which sets
+`RUSTUP_TOOLCHAIN` again inside. And a toolchain set with
+`rustup override set` for the directory runs in place of the file's, while
+`tool_version` names the file's.
 
 Each variable below was checked against the version of its tool that this
 repo's `mise.toml` pins, or against upstream source for a tool it doesn't pin:
-the pack rows and the first mise row on 2026-10-16, and the last three rows on
-2026-10-18.
+the go, python and OpenTofu rows on 2026-12-29, the other pack rows and the
+first mise row on 2026-10-16, and the last three rows on 2026-10-18.
 
 | Applies to | Variable | Value | Purpose | Verified against |
 | --- | --- | --- | --- | --- |
-| go | `GOTOOLCHAIN` | `local` | Fail rather than download the toolchain `go.mod` asks for. | Go 1.27.2: a module that requires `go 1.99` fails with `go.mod requires go >= 1.99 (running go 1.27.2; GOTOOLCHAIN=local)`. |
-| go | `GOPROXY` | `off` | Fail rather than download modules; run `go mod download` first. | Go 1.27.2: with an empty module cache, `module lookup disabled by GOPROXY=off`. |
+| go | `GOTOOLCHAIN` | `local` | Fail rather than download the toolchain `go.mod` asks for. | Go 1.27.5: a module that requires `go 1.99` fails with `go.mod requires go >= 1.99 (running go 1.27.5; GOTOOLCHAIN=local)`. |
+| go | `GOPROXY` | `off` | Fail rather than download modules; run `go mod download` first. | Go 1.27.5: with an empty module cache, `module lookup disabled by GOPROXY=off`. |
 | rust | `CARGO_NET_OFFLINE` | `true` | Fail rather than fetch crates; run `cargo fetch` first. | cargo 1.99.0: an uncached dependency fails in offline mode instead of updating the crates.io index. cargo derives the name from its `net.offline` setting, so its message says `--offline`. |
 | rust | `RUSTUP_AUTO_INSTALL` | `0` | Fail rather than install the toolchain `rust-toolchain.toml` names. | rustup 1.29.1: an uninstalled channel fails with `toolchain '<channel>' is not installed`. rustup reads the variable from 1.28.1 on. |
 | rust | `CARGO_TERM_COLOR` | `never` | Keep captured text free of ANSI codes. | cargo 1.99.0: `always` colors an error, and `never` leaves it plain. |
-| python | `PYTHONDONTWRITEBYTECODE` | `1` | No `__pycache__` writes in the checkout. | Python 3.14.8: `--help-env` lists it, and no `__pycache__` appears. |
-| python | `PIP_NO_INDEX` | `1` | pip never reaches an index. | pip 26.2.1, bundled with Python 3.14.8: pip reads any `PIP_<OPTION>`, and with this one it searches no index. |
-| python | `UV_OFFLINE` | `1` | uv never reaches an index. | uv 0.13.1: `--offline` reads `UV_OFFLINE`, and a resolve fails because the network is disabled. |
-| terraform | `CHECKPOINT_DISABLE` | `1` | No version check call to HashiCorp. | OpenTofu 1.13.1 doesn't read it: OpenTofu removed the version check call, so the variable does nothing there. Terraform reads it, unverified here, since this repo pins OpenTofu. |
-| terraform | `TF_IN_AUTOMATION` | `1` | Automation-friendly output. | OpenTofu 1.13.1: `plan` drops its note about `-out`. |
-| terraform | `TF_INPUT` | `0` | Never prompt. | OpenTofu 1.13.1: a missing variable fails at once instead of prompting. |
+| python | `PYTHONDONTWRITEBYTECODE` | `1` | No `__pycache__` writes in the checkout. | Python 3.14.11: `--help-env` lists it, and no `__pycache__` appears. |
+| python | `PIP_NO_INDEX` | `1` | pip never reaches an index. | pip 26.3.1, bundled with Python 3.14.11: pip reads any `PIP_<OPTION>`, and with this one it searches no index. |
+| python | `UV_OFFLINE` | `1` | uv never reaches an index. | uv 0.13.17: `--offline` reads `UV_OFFLINE`, and a resolve fails because the network is disabled. |
+| terraform | `CHECKPOINT_DISABLE` | `1` | No version check call to HashiCorp. | OpenTofu 1.13.13 doesn't read it: OpenTofu removed the version check call, so the variable does nothing there. Terraform reads it, unverified here, since this repo pins OpenTofu. |
+| terraform | `TF_IN_AUTOMATION` | `1` | Automation-friendly output. | OpenTofu 1.13.13: `plan` drops its note about `-out`. |
+| terraform | `TF_INPUT` | `0` | Never prompt. | OpenTofu 1.13.13: a missing variable fails at once instead of prompting. |
 | terraform | `TFENV_AUTO_INSTALL`, `TOFUENV_AUTO_INSTALL` | `false` | The version manager never downloads a CLI. | Neither manager is pinned. Upstream source: tfenv v3.2.2 (`lib/tfenv-exec.sh`) and tofuenv v1.0.7 (`lib/tofuenv-exec.sh`) install only while the variable is `true`, its default. |
 | terraform | `TRIVY_SKIP_CHECK_UPDATE` | `true` | trivy never downloads its checks bundle. | trivy 0.76.0: maps `--skip-check-update` to the variable, and logs that it loads no downloadable checks. With an empty cache it falls back to its embedded checks, and with a cached bundle it uses that one, which is why the `trivy-config` adapter points `--cache-dir` at a scratch path no scan writes. |
 | any check launched through mise | `MISE_EXEC_AUTO_INSTALL`, `MISE_NOT_FOUND_AUTO_INSTALL` | `false` | mise never installs a missing tool. | mise 2026.10.4: `mise settings get` reads `false` for `exec_auto_install` and `not_found_auto_install`. A pinned version that isn't installed then runs a copy from `PATH`, which is why the `mise` source asks `mise which` first. |

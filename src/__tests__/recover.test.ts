@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import type { Baseline } from '../baseline/index.js';
-import { readShards, recoverShards, shardMap } from '../baseline/index.js';
+import { historicalHint, readShards, recoverShards, shardMap } from '../baseline/index.js';
 import type { GitResult, GitRunner } from '../git.js';
 import type { Out } from '../orchestrator/index.js';
 import { runRecover } from '../recover.js';
@@ -184,6 +184,37 @@ describe('runRecover (unit, injected git)', () => {
     expect((await readWritten()).slots['lint']).toEqual(['mine', 'old']);
   });
 
+  test('a sha prefix of digits alone is a sha, and three digits or fewer are a listing number', async () => {
+    const digits = '1234567'.padEnd(40, '0');
+    const git = (): GitRunner => fakeGit({ log: [{ sha: digits, blob: blob({ lint: ['old'] }) }] });
+    await expect(runRecover({ cwd: dir, git: git(), pick: '123', stdout: sink().out, stderr: sink().out })).rejects.toThrow('--pick 123 is out of range');
+    await runRecover({ cwd: dir, git: git(), pick: '1234567', stdout: sink().out, stderr: sink().out });
+    expect((await readWritten()).slots['lint']).toEqual(['old']);
+  });
+
+  test("history whose every copy can't be read says so, not that the file matches it", async () => {
+    await writeFile(baselinePath(), blob({ lint: ['a'] }));
+    const out = sink();
+    await runRecover({ cwd: dir, git: fakeGit({ log: [{ sha: SHA, blob: '<<<<<<< HEAD\n{ mangled' }] }), stdout: out.out, stderr: sink().out });
+    expect(out.text()).toContain(`skipped 1 unreadable snapshot(s): ${SHA.slice(0, 7)}`);
+    expect(out.text()).toContain('None of those commits holds a baseline that can be read — nothing to recover.');
+    // A copy that reads, and matches, still says it matches.
+    const matching = sink();
+    await runRecover({ cwd: dir, git: fakeGit({ log: [{ sha: SHA, blob: blob({ lint: ['a'] }) }] }), stdout: matching.out, stderr: sink().out });
+    expect(matching.text()).toContain('The current file matches every recent committed state — nothing to recover.');
+  });
+
+  test('a preview prints a control character in a key or a check name escaped', async () => {
+    const out = sink();
+    await runRecover({
+      cwd: dir, git: fakeGit({ log: [{ sha: SHA, blob: blob({ 'li\u0007nt': ['src/\u001b[31ma.ts:x:m'] }) }] }),
+      pick: '1', dryRun: true, stdout: out.out, stderr: sink().out,
+    });
+    expect(out.text()).toContain('## li\\u0007nt — 1 restored');
+    expect(out.text()).toContain('- src/\\u001b[31ma.ts:x:m');
+    expect(out.text()).not.toContain('\u001b');
+  });
+
   test('recovers when the baseline file itself was deleted', async () => {
     const err = sink();
     await runRecover({
@@ -266,6 +297,76 @@ describe.skipIf(!gitAvailable)('runRecover (integration, real git)', () => {
     const [added = '0', removed = '0'] = git(dir, 'diff', '--numstat').trim().split('\t');
     expect(Number(added)).toBeGreaterThanOrEqual(12);
     expect(Number(removed)).toBeLessThanOrEqual(1);
+  });
+
+  test('finds the history of a checkride root below the git root', async () => {
+    const app = join(dir, 'packages', 'app');
+    await mkdir(app, { recursive: true });
+    git(dir, 'init', '-q');
+    await writeFile(join(app, 'checkride.baseline.json'), blob({ lint: ['a', 'b'] }));
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', 'adopt a baseline');
+    await writeFile(join(app, 'checkride.baseline.json'), blob({ lint: ['a'] }));
+    const out = sink();
+    await runRecover({ cwd: app, stdout: out.out, stderr: sink().out });
+    expect(out.text()).toContain('- walked: 1 commit(s)');
+    await runRecover({ cwd: app, pick: '1', stdout: sink().out, stderr: sink().out });
+    expect((JSON.parse(await readFile(join(app, 'checkride.baseline.json'), 'utf8')) as Baseline).slots['lint']).toEqual(['a', 'b']);
+  });
+
+  test('finds the side of a merge that the merge dropped', async () => {
+    const file = join(dir, 'checkride.baseline.json');
+    const commit = async (slots: Record<string, string[]>, message: string): Promise<void> => {
+      await writeFile(file, blob(slots));
+      git(dir, 'add', '.');
+      git(dir, 'commit', '-q', '-m', message);
+    };
+    git(dir, 'init', '-q', '-b', 'main');
+    await commit({ lint: ['a'] }, 'adopt a baseline');
+    git(dir, 'checkout', '-q', '-b', 'theirs');
+    await commit({ lint: ['a', 'from-theirs'] }, 'theirs');
+    git(dir, 'checkout', '-q', 'main');
+    await commit({ lint: ['a', 'from-ours'] }, 'ours');
+    git(dir, 'merge', '-q', '-s', 'ours', '-m', 'merge theirs, keeping ours whole', 'theirs');
+    expect(await historicalHint(dir, ['from-theirs'])).toMatchObject({ matched: 1, total: 1 });
+    await runRecover({ cwd: dir, pick: 'union', stdout: sink().out, stderr: sink().out });
+    expect((JSON.parse(await readFile(file, 'utf8')) as Baseline).slots['lint']).toEqual(['a', 'from-ours', 'from-theirs']);
+  });
+
+  test('merges that change no baseline use up none of the walk', async () => {
+    const file = join(dir, 'checkride.baseline.json');
+    git(dir, 'init', '-q', '-b', 'main');
+    await writeFile(file, blob({ lint: ['a', 'b'] }));
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', 'adopt a baseline');
+    const adopted = git(dir, 'rev-parse', '--short', 'HEAD').trim();
+    const branches = ['one', 'two', 'three', 'four', 'five', 'six'];
+    for (const branch of branches) {
+      git(dir, 'checkout', '-q', '-b', branch, 'main');
+      git(dir, 'commit', '-q', '--allow-empty', '-m', branch);
+    }
+    git(dir, 'checkout', '-q', 'main');
+    await writeFile(file, blob({ lint: ['a'] }));
+    git(dir, 'commit', '-q', '-a', '-m', 'drop an entry');
+    for (const branch of branches) git(dir, 'merge', '-q', '--no-ff', '-m', `merge ${branch}`, branch);
+
+    expect(await historicalHint(dir, ['b'])).toEqual({ matched: 1, total: 1, shortSha: adopted });
+    const out = sink();
+    await runRecover({ cwd: dir, depth: 2, stdout: out.out, stderr: sink().out });
+    expect(out.text()).toContain('- walked: 2 commit(s)');
+    expect(out.text()).toContain('+1 / −0');
+  });
+
+  test('--exact refuses to write over a baseline never committed, whatever status.showUntrackedFiles says', async () => {
+    const file = join(dir, 'checkride.baseline.json');
+    await seedIncident(dir);
+    git(dir, 'rm', '-q', '--cached', 'checkride.baseline.json');
+    git(dir, 'commit', '-q', '-m', 'untrack the baseline');
+    git(dir, 'config', 'status.showUntrackedFiles', 'no');
+    const mine = blob({ lint: ['mine alone'] });
+    await writeFile(file, mine);
+    await expect(runRecover({ cwd: dir, pick: '2', exact: true, stdout: sink().out, stderr: sink().out })).rejects.toThrow('--exact would discard them');
+    expect(await readFile(file, 'utf8')).toBe(mine);
   });
 
   test('--dry-run leaves the working tree byte-identical', async () => {

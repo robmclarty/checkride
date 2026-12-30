@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { GitResult, GitRunner } from '../git.js';
 import { changedPaths, DEFAULT_BASE, gitFailureError, readGitState, realGit, repoTopLevel, resolveChangedBase } from '../git.js';
+import { changedUnder } from '../targets/index.js';
 
 const SHA = 'a'.repeat(40);
 const HEAD_SHA = 'b'.repeat(40);
@@ -47,6 +48,45 @@ describe('gitFailureError', () => {
   });
 });
 
+describe('realGit', () => {
+  let bin: string;
+  /** Puts a stand-in `git` that runs `script` first on PATH. */
+  const standIn = async (script: string): Promise<void> => {
+    await writeFile(join(bin, 'git'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${bin}${delimiter}${process.env['PATH'] ?? ''}`);
+  };
+  beforeEach(async () => { bin = await mkdtemp(join(tmpdir(), 'checkride-git-')); });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(bin, { recursive: true, force: true });
+  });
+
+  test('says there is no git when PATH holds none', async () => {
+    vi.stubEnv('PATH', bin);
+    expect(await realGit(bin)(['status'])).toEqual({ ok: false, error: 'missing', detail: 'git not found on PATH' });
+  });
+
+  test('knows a directory outside a repository whatever language git speaks', async () => {
+    await standIn("[ \"$LC_ALL\" = C ] && echo 'fatal: not a git repository' >&2 || echo 'Schwerwiegend: Kein Git-Repository' >&2; exit 128");
+    vi.stubEnv('LC_ALL', 'de_DE.UTF-8');
+    expect(await realGit(bin)(['status'])).toMatchObject({ ok: false, error: 'not-a-repo' });
+  });
+
+  test('a git that hangs timed out; one that printed too much did not', async () => {
+    await standIn('exec sleep 5');
+    expect(await realGit(bin, 100)(['log'])).toEqual({ ok: false, error: 'timeout', detail: 'git log timed out (>0.1s)' });
+    await standIn('exec head -c 70000000 /dev/zero');
+    expect(await realGit(bin)(['show'])).toEqual({ ok: false, error: 'failed', detail: 'git show printed more than 64 MB' });
+  });
+
+  test('any other failure is what git said, or that it failed without a word', async () => {
+    await standIn("echo 'fatal: bad object' >&2; exit 128");
+    expect(await realGit(bin)(['show'])).toEqual({ ok: false, error: 'failed', detail: 'fatal: bad object' });
+    await standIn('exit 1');
+    expect(await realGit(bin)(['show'])).toEqual({ ok: false, error: 'failed', detail: 'git show failed' });
+  });
+});
+
 describe('resolveChangedBase', () => {
   test('a named base that resolves is used as given, with its sha', async () => {
     const git = revParseGit({ 'origin/develop': SHA });
@@ -71,6 +111,15 @@ describe('resolveChangedBase', () => {
   test('a named base outside a git repository throws the git failure', async () => {
     const git = revParseGit({}, { ok: false, error: 'not-a-repo', detail: 'fatal: not a git repository' });
     await expect(resolveChangedBase(git, { ref: 'main', from: '--base' })).rejects.toThrow('not inside a git repository');
+  });
+
+  test('a base git refuses to read fails with what git said, not with a ref that names nothing', async () => {
+    const dubious = "fatal: detected dubious ownership in repository at '/work/repo'\nTo add an exception for this directory, call:";
+    const git = revParseGit({}, { ok: false, error: 'failed', detail: dubious });
+    await expect(resolveChangedBase(git, { ref: 'origin/main', from: '--base' })).rejects.toThrow(`--changed with --base 'origin/main': ${dubious}`);
+    const unnamed = await resolveChangedBase(git, null);
+    expect(unnamed.base).toEqual({ ref: 'HEAD', sha: null });
+    expect(unnamed.warning).toContain("(HEAD doesn't resolve either: fatal: detected dubious ownership in repository at '/work/repo')");
   });
 
   test('a named base with a leading dash is refused before git sees it', async () => {
@@ -238,5 +287,25 @@ describe.skipIf(!gitAvailable)('changedPaths in a real repository', () => {
     await writeFile(join(dir, 'proj/web/debug.log'), 'ignored\n');
     await writeFile(join(dir, 'outside.md'), 'o2\n');
     expect(await changedPaths(realGit(join(dir, 'proj')), { ref: 'main', sha })).toEqual({ ok: true, paths: ['web/a.ts', 'web/new.ts'] });
+  });
+
+  test('a repository nested in this one is listed by its directory, as a changed submodule is, so a target inside it runs', async () => {
+    gitIn('init', '-q', '-b', 'main');
+    await writeFile(join(dir, 'README.md'), 'r\n');
+    gitIn('add', '.');
+    gitIn('commit', '-q', '-m', 'one');
+    const sha = gitIn('rev-parse', 'HEAD').trim();
+    await mkdir(join(dir, 'vendor/lib/web'), { recursive: true });
+    gitIn('init', '-q', 'vendor/lib');
+    await writeFile(join(dir, 'vendor/lib/web/a.ts'), 'a\n');
+    const changed = await changedPaths(realGit(dir), { ref: 'main', sha });
+    expect(changed).toEqual({ ok: true, paths: ['vendor/lib'] });
+    expect(changed.ok && changedUnder(changed.paths, 'vendor/lib/web')).toBe(true);
+  });
+
+  test('a git that names no commit says so in the words it gives for a ref that resolves to nothing', async () => {
+    gitIn('init', '-q', '-b', 'main');
+    await expect(resolveChangedBase(realGit(dir), { ref: 'nope', from: '--base' })).rejects.toThrow("--base 'nope' doesn't name a commit");
+    expect((await resolveChangedBase(realGit(dir), null)).warning).toContain('the repository has no commits yet');
   });
 });

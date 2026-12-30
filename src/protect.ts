@@ -34,6 +34,7 @@ import { realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import { PROTECT_ALL_ARGS_VERBS, PROTECT_DEST_ONLY_VERBS, PROTECT_PATH_KEYS } from './agent-setup/index.js';
+import { errorMessage } from './errors.js';
 import type { HarnessName } from './gate.js';
 import { isRecord } from './json.js';
 import { SUITE_NAME_SOURCE } from './suite.js';
@@ -62,8 +63,17 @@ const OPERATOR = /^[<>|&;]+$/;
 /** An operator that starts a new command. */
 const SEPARATOR = /^[|&;]+$/;
 
-/** `sed` and `perl` edit in place under a flag cluster holding `i`. */
-const IN_PLACE = /^-[a-zA-Z]*i/;
+/** An operator whose next word is a file or a heredoc's name, and never an argument of the command. */
+const REDIRECT = /^[<>]+$/;
+
+/** `sed` and `perl` edit in place under `--in-place`, or a flag cluster holding `i` ahead of a flag that takes the rest of the word. */
+const IN_PLACE = /^-(?:-in-place|(?:(?![eFIMm])[a-zA-Z0-9])*i)/;
+
+/** A heredoc, through the line that closes it. What closes it is one word, quoted whole, behind a backslash or bare. */
+const HEREDOC = /(?<!<)<<-?[ \t]*(?:(["'])([^"'\n]+)\1|\\?([^\s"'\\<>|&;()]+))([^\n]*)\n(?:[\s\S]*?\n)?[ \t]*\2\3(?=\n|$)/g;
+
+/** A shell among the words of a line, by its name or its path. */
+const SHELL = /(?:^|[\s;|&(/])(?:ba|da|k|z)?sh(?=[\s;|&)]|$)/;
 
 /**
  * `path` with its symlinks resolved, so a symlinked prefix can't make an
@@ -86,23 +96,35 @@ function canon(path: string): string {
   }
 }
 
+/** `command` with each heredoc kept to the line that opens it, since its body is text a command is fed. A body fed to a shell is commands, and stays. */
+function withoutHeredocs(command: string): string {
+  return command.replace(HEREDOC, (heredoc: string, _quote, _quoted, _bare, rest: string, at: number) => {
+    const before = command.slice(command.lastIndexOf('\n', at) + 1, at);
+    return SHELL.test(`${before} ${rest}`) ? heredoc : rest;
+  });
+}
+
 /** A command line being split: the tokens so far, the one under way, and the quote it is inside. */
 type Lexer = { tokens: string[]; current: string; quote: string | null };
 
-/** End the token under way, if there is one. */
+/** End the token under way, if there is one. A quoted operator is a word, so it stays in quotes: `grep ">" f` redirects nothing. */
 function flush(lexer: Lexer): void {
-  if (lexer.current !== '') lexer.tokens.push(lexer.current);
+  const word = lexer.current;
+  if (word !== '') lexer.tokens.push(OPERATOR.test(word) ? `"${word}"` : word);
   lexer.current = '';
 }
 
 /** Read the run of one operator character that starts at `at` as a token of its own; returns where the next character is. */
 function lexOperator(command: string, at: number, lexer: Lexer): number {
-  flush(lexer);
   const char = command.charAt(at);
+  // `2>f`: the number names the stream that moves, and is no word of the command.
+  if (REDIRECT.test(char) && /^\d+$/.test(lexer.current)) lexer.current = '';
+  flush(lexer);
   let end = at + 1;
   while (command[end] === char) end += 1;
   lexer.tokens.push(command.slice(at, end));
-  return end;
+  // `>|` writes a file `noclobber` would keep, and pipes nothing.
+  return char === '>' && command[end] === '|' ? end + 1 : end;
 }
 
 /** Read `char` inside a quote: the quote's own character closes it, and anything else is kept as it is. */
@@ -111,11 +133,17 @@ function lexQuoted(char: string, lexer: Lexer): void {
   else lexer.current += char;
 }
 
-/** Read `char` outside a quote, where it is neither a backslash nor an operator: a quote opens, a space ends the token, anything else joins it. */
+/** Read `char` outside a quote, where it is neither a backslash nor an operator: a quote opens, a space ends the token, a newline ends the command, anything else joins the token. */
 function lexPlain(char: string, lexer: Lexer): void {
   if (/["']/.test(char)) lexer.quote = char;
   else if (/\s/.test(char)) flush(lexer);
   else lexer.current += char;
+  if (char === '\n') lexer.tokens.push(';');
+}
+
+/** Whether the character at `at` starts a comment: a `#` where a word would start. After a quote one already has, as in `''#x`. */
+function startsComment(command: string, at: number, lexer: Lexer): boolean {
+  return command[at] === '#' && lexer.current === '' && !/["']/.test(command[at - 1] ?? '');
 }
 
 /** Read the character at `at`; returns where the next one to read is. */
@@ -126,8 +154,14 @@ function lexChar(command: string, at: number, lexer: Lexer): number {
     return at + 1;
   }
   if (char === '\\') {
-    lexer.current += command.charAt(at + 1);
+    // A backslash that ends a line joins it to the next.
+    if (command[at + 1] !== '\n') lexer.current += command.charAt(at + 1);
     return at + 2;
+  }
+  // A comment runs to the end of its line.
+  if (startsComment(command, at, lexer)) {
+    const end = command.indexOf('\n', at);
+    return end === -1 ? command.length : end;
   }
   if (/[<>|&;]/.test(char)) return lexOperator(command, at, lexer);
   lexPlain(char, lexer);
@@ -138,7 +172,8 @@ function lexChar(command: string, at: number, lexer: Lexer): number {
  * A command line as tokens, quoted spans kept whole and each unquoted
  * operator a token of its own, so `echo x>f` and `echo x > f` split alike.
  */
-function tokenize(command: string): string[] {
+function tokenize(line: string): string[] {
+  const command = withoutHeredocs(line);
   const lexer: Lexer = { tokens: [], current: '', quote: null };
   let at = 0;
   while (at < command.length) at = lexChar(command, at, lexer);
@@ -176,7 +211,8 @@ function writesOf(verb: string, rest: readonly string[]): string[] {
 
 /** What one command's verb writes to. */
 function verbTargets(segment: readonly string[]): string[] {
-  const words = segment.filter((token) => !OPERATOR.test(token));
+  // What a redirect names is not an argument: `cp a b 2>/dev/null` writes `b`, and `tee a < b` reads `b`.
+  const words = segment.filter((token, at) => !OPERATOR.test(token) && !REDIRECT.test(segment[at - 1] ?? ''));
   // Step over any leading `VAR=value` assignments to reach the verb itself.
   const at = words.findIndex((word) => !ASSIGNMENT.test(word));
   const verb = at === -1 ? '' : (words[at]?.split('/').pop() ?? '');
@@ -228,8 +264,8 @@ function payloadTargets(input: Record<string, unknown>): string[] {
  * The decision: the accounting path the hook payload `payload` writes to,
  * from the project root, or `null` for a call to allow. The project is the
  * one `CURSOR_PROJECT_DIR` names in `env`, then `CLAUDE_PROJECT_DIR`, then
- * `cwd`. A shell command's relative path is read from the `cwd` the payload
- * carries; a file tool's, from the project root.
+ * `cwd`. A relative path is read from the `cwd` the payload carries, as a
+ * shell event's does, and from the project root when it carries none.
  *
  * This is `protectScript`'s decision, written a second time: see the note at
  * the top of this file, and the table that holds the two to each other.
@@ -300,7 +336,7 @@ export async function runProtect(opts: ProtectOptions): Promise<{ exitCode: numb
     if (below !== null) opts.stdout.write(denialBody(below));
     return { exitCode: 0 };
   } catch (error) {
-    opts.stderr.write(`checkride protect: the edit guard failed, so this call was not checked: ${error instanceof Error ? error.message : String(error)}\n`);
+    opts.stderr.write(`checkride protect: the edit guard failed, so this call was not checked: ${errorMessage(error)}\n`);
     return { exitCode: FAULT_EXIT };
   }
 }

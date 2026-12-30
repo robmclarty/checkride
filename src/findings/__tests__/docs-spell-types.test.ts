@@ -2,8 +2,10 @@
  * The docs, spell and type-checker parsers, each read against output its
  * tool printed at the pinned version (C9): markdownlint-cli2 0.23.3 and rumdl
  * 0.2.79 over the same two Markdown files, typos 1.51.1 in `--format brief`,
+ * cspell 10.7.0's stderr over a file, a config or a dictionary it couldn't read,
  * tsc 7.0.2 over a project at `web/` and over a solution build there (`lib`,
- * and `app` referencing it), and `go build -json` from Go 1.27.2 over a
+ * and `app` referencing it), whose text 7.1.2 prints the same, tsc 7.1.2 over
+ * a content mapper that failed, and `go build -json` from Go 1.27.2 over a
  * module at `svc/`. The docs and spell parsers and tsc's key the baseline;
  * go build's serves `checkride/findings` alone (D32).
  */
@@ -163,6 +165,76 @@ type Run = { output?: { stdout: string; stderr: string }; toolVersion?: string; 
 /** A reader of the check's files that holds only `files`. */
 const holding = (files: Record<string, string>) => (path: string): string | null => files[path] ?? null;
 
+describe('cspell', () => {
+  const WORD = 'docs/a.md:1:18 - Unknown word (qwrtz)\n';
+  const ARGV = ['pnpm', 'exec', 'cspell', 'lint', '--no-progress'];
+  /** Why cspell's parser reads a run as one that stopped short, or `null` when it reached every word. */
+  const short = (stdout: string, run: Run & { argv?: readonly string[] } = {}): string | null | undefined =>
+    parserFor('cspell')?.stoppedShort?.(attempt('cspell', stdout) ?? [], { argv: ARGV, root: undefined, output: { stdout, stderr: '' }, ...run });
+
+  test.each([
+    // A file whose own config it couldn't load, then that config again.
+    'Failed to process "/repo/packages/api/notes.md" Configuration Loader Error: Failed to resolve configuration file: "@acme/cspell-config/cspell.json" referenced from "./packages/api/cspell.json"',
+    // A file it couldn't read.
+    'Linter Error: Error reading file: "/repo/packages/api/notes.md"',
+    // The run's own config importing one that isn't there.
+    'Configuration Configuration Loader Error: Failed to resolve configuration file: "./nope.json" referenced from "./cspell.json"',
+    // A dictionary it couldn't open, whose words all read as unknown.
+    "Dictionary Error with (mine) Error: ENOENT: no such file or directory, open '/repo/nope.txt'",
+  ])('a file, a config or a dictionary it could not read stopped it short: %s', (line) => {
+    expect(short(WORD, { output: { stdout: WORD, stderr: `${line}\n` } })).toBe(`cspell stopped short: \`${line}\``);
+    // It says so whatever it found elsewhere, nothing included.
+    expect(short('', { output: { stdout: '', stderr: `warming up\n${line}\nmore\n` } })).toBe(`cspell stopped short: \`${line}\``);
+  });
+
+  test('anything else on stderr, or a word its own output reports, leaves the run whole', () => {
+    expect(short(WORD)).toBeNull();
+    expect(short(WORD, { output: { stdout: WORD, stderr: 'CSpell: Files checked: 2, Issues found: 1 in 1 file.\n' } })).toBeNull();
+    expect(short('docs/a.md:1:1 - Unknown word (Linter)\n')).toBeNull();
+  });
+
+  test.each<{ name: string; argv?: readonly string[]; files?: Record<string, string> }>([
+    { name: 'the flag', argv: [...ARGV, '--fail-fast'] },
+    { name: 'the flag over a config that says otherwise', argv: [...ARGV, '--fail-fast'], files: { 'cspell.json': '{ "failFast": false }' } },
+    // What opens a comment in one syntax is a glob in a string, or in the other.
+    { name: 'a JSON config', files: { 'cspell.json': '{ "ignorePaths": ["dist/**", "a/*/b", "http://x"], "failFast": true }' } },
+    { name: 'a YAML config', files: { 'cspell.config.yaml': "ignorePaths:\n  - dist/**\ndescription: it's here\nfailFast: true\nfiles:\n  - a/*/b\n" } },
+    { name: 'a TOML config', files: { 'cspell.config.toml': 'description = "words # here"\nfailFast = true\n' } },
+    { name: 'a JS config', files: { 'cspell.config.mjs': "export default { failFast: process.env.CI === 'true' };\n" } },
+    { name: 'package.json', files: { 'package.json': '{ "cspell": { "failFast": true } }' } },
+    { name: 'the config VS Code keeps', files: { '.vscode/cSpell.json': '{ "failFast": true }' } },
+    { name: 'a config in .config/', files: { '.config/cspell.yaml': 'failFast: true\n' } },
+    { name: 'the config --config names', argv: [...ARGV, '--config', 'tools/words.json'], files: { 'tools/words.json': '{"failFast":true}' } },
+    { name: 'the config -c names', argv: [...ARGV, '-c', 'tools/words.json'], files: { 'tools/words.json': '{"failFast":true}' } },
+  ])('failFast in $name stopped a run with a finding short, and never one with none', ({ argv, files = {} }) => {
+    const run = { read: holding(files), ...(argv === undefined ? {} : { argv }) };
+    expect(short(WORD, run)).toBe('cspell stopped short: `failFast` ends its run at the first file with a finding');
+    expect(short('', run)).toBeNull();
+  });
+
+  test.each<{ name: string; files: Record<string, string> }>([
+    { name: 'commented out in a JSON config', files: { 'cspell.json': '{\n  // "failFast": true,\n  /* "failFast": true, */\n  "language": "en"\n}\n' } },
+    { name: 'commented out in a YAML config', files: { 'cspell.config.yaml': "description: it's here # failFast: true\n# failFast: true\n" } },
+    { name: 'a word the config allows', files: { 'cspell.json': '{ "words": ["failFast"], "language": "en" }' } },
+    { name: "another tool's key in package.json", files: { 'package.json': '{ "ava": { "failFast": true } }', 'cspell.json': '{}' } },
+    { name: 'in a config cspell passes over for another', files: { 'cspell.json': '{}', 'cspell.config.yaml': 'failFast: true\n' } },
+    { name: 'in one in .config/ beside one at the root', files: { 'cspell.yml': 'language: en\n', '.config/cspell.json': '{ "failFast": true }' } },
+    { name: 'in one no cspell reads', files: { '.cspell.toml': 'failFast = true\n' } },
+  ])('failFast $name stopped nothing', ({ files }) => {
+    expect(short(WORD, { read: holding(files) })).toBeNull();
+  });
+
+  test('failFast turned off, or set in a config the run never reads, stopped nothing', () => {
+    const on = { 'cspell.json': '{ "failFast": true }' };
+    expect(short(WORD, { argv: [...ARGV, '--no-fail-fast'], read: holding(on) })).toBeNull();
+    expect(short(WORD, { argv: [...ARGV, '--fail-fast', '--no-fail-fast'], read: holding(on) })).toBeNull();
+    expect(short(WORD, { argv: [...ARGV, '--config', 'tools/words.json'], read: holding(on) })).toBeNull();
+    expect(short(WORD, { read: holding({ 'cspell.json': '{ "failFast": false }' }) })).toBeNull();
+    // With nothing to read a config through, only the argv can say.
+    expect(short(WORD)).toBeNull();
+  });
+});
+
 /** A solution tsconfig, whose build spans its references, and a single project's, whose build doesn't. */
 const SOLUTION = '{ "files": [], "references": [{ "path": "./lib" }, { "path": "./app" }] }';
 const SINGLE = '{\n  // one project\n  "compilerOptions": { "strict": true },\n  "references": []\n}';
@@ -170,6 +242,11 @@ const SINGLE = '{\n  // one project\n  "compilerOptions": { "strict": true },\n 
 /** Why tsc's parser reads `fixture` as a run that stopped short of some errors, or `null` when it reached them all. */
 function stoppedShort(fixture: string, context: Context = {}, run: Run = {}): string | null | undefined {
   return parserFor('tsc')?.stoppedShort?.(parse('tsc', fixture, context), { argv: context.argv, root: context.root, ...run });
+}
+
+/** Why tsc's parser reads `raw` as a run that stopped short, or `null` when it reached every error. */
+function stoppedAt(raw: string): string | null | undefined {
+  return parserFor('tsc')?.stoppedShort?.(attempt('tsc', raw) ?? [], { argv: undefined, root: undefined });
 }
 
 describe('tsc', () => {
@@ -264,6 +341,33 @@ describe('tsc', () => {
     expect(stoppedShort('findings-tsc-missing-project.txt')).toBe("tsc stopped short at `error TS6053: File '/tmp/fixture-repo/api/tsconfig.json' not found.`");
   });
 
+  test("a content mapper's own error is a finding under the mapper's code, and stopped tsc short", () => {
+    const own = 'src/thing.box(3,1): error box42: the box is open\n';
+    expect(attempt('tsc', own, { root: 'web' })).toEqual([
+      { file: 'web/src/thing.box', line: 3, column: 1, rule: 'box42', severity: 'error', message: 'the box is open', gates: true, key: 'web/src/thing.box:box42:the box is open' },
+    ]);
+    expect(stoppedAt(own)).toBe('tsc stopped short at `src/thing.box(3,1): error box42: the box is open`');
+    // A mapper picks its prefix, so one can hold a space, a colon, or `TS` itself.
+    for (const code of ['css modules7', 'vue:sfc7', 'TSbox1']) {
+      expect(attempt('tsc', `src/a.box(1,1): error ${code}: broken: 2: x\n`)?.map((f) => [f.rule, f.message]), code).toEqual([[code, 'broken: 2: x']]);
+      expect(stoppedAt(`src/a.box(1,1): error ${code}: broken\n`), code).not.toBeNull();
+    }
+    // With no place, the line is another tool's.
+    expect(attempt('tsc', 'error box42: the box is open\n')).toEqual([]);
+  });
+
+  test("a content mapper that failed on a file, wasn't let run or couldn't start stopped tsc short", () => {
+    const failed =
+      "src/thing.box(1,1): error TS18069: The content mapper 'fake-mapper' failed to transform this file.\n" +
+      '  The content mapper process failed while handling the transform request.\n';
+    expect(stoppedAt(failed)).toBe("tsc stopped short at `src/thing.box(1,1): error TS18069: The content mapper 'fake-mapper' failed to transform this file.`");
+    expect(stoppedAt("src/thing.box(1,1): error TS18081: The content mapper 'm' produced overlapping or out-of-order position mappings (near virtual offset 4).\n")).not.toBeNull();
+    expect(stoppedAt("tsconfig.json(1,142): error TS18068: Content mappers require the '--runExternalCode' command line flag to be enabled.\n")).not.toBeNull();
+    expect(stoppedAt("error TS18099: The content mapper 'fake-mapper' could not be initialized.\n")).not.toBeNull();
+    // An error in the code a mapper produced is an ordinary one.
+    expect(stoppedAt("src/thing.box(1,1): error TS2322: Type 'string' is not assignable to type 'number'.\n")).toBeNull();
+  });
+
   test('under --stopBuildOnErrors, with one dash or two and in any case, any error stopped the build short, and a clean one did not', () => {
     const argv = ['pnpm', 'exec', 'tsc', '--build', '--stopBuildOnErrors'];
     expect(stoppedShort('findings-tsc-build.txt', { argv })).toBe('tsc stopped short: `--stopBuildOnErrors` skips each project that depends on one with errors');
@@ -313,6 +417,7 @@ describe('tsc', () => {
     );
     const stderrs = [
       'error Command failed with signal "SIGKILL".\n', // yarn 1.22.22
+      'error Command failed.\nExit signal: SIGKILL\nCommand: tsc\nArguments: --build\n', // yarn 1.22.22, for `yarn exec`
       "Error: Command failed: /x/tsc --build\n    at checkExecSyncError (node:child_process:891:11) {\n  status: null,\n  signal: 'SIGKILL',\n", // typescript 7's launcher without process.execve
       "TypeError: Cannot read properties of undefined (reading 'flags')\n    at getTypeOfSymbol (tsc.js:1:2)\n\nNode.js v20.11.1\n", // an uncaught exception
       'panic: runtime error: index out of range [3] with length 3\n\ngoroutine 1 [running]:\n',
@@ -351,6 +456,11 @@ describe('tsc', () => {
   });
 });
 
+/** The event `go build -json` writes for one line `text` the compiler printed. */
+function printed(text: string): string {
+  return JSON.stringify({ ImportPath: 'example.com/many', Action: 'build-output', Output: `${text}\n` });
+}
+
 describe('go build -json', () => {
   test("each package's errors are findings, its header dropped and its paths joined onto the root", () => {
     expect(parse('go-build', 'findings-go-build.jsonl', { root: 'svc' })).toEqual([
@@ -371,6 +481,11 @@ describe('go build -json', () => {
     const [missing] = parse('go-build', 'findings-go-build-missing-module.jsonl', { root: 'svc' });
     expect(missing).toMatchObject({ file: 'svc/internal/remote/remote.go', line: 3, column: 8 });
     expect(missing?.message).toBe('no required module provides package github.com/nope/missing; to add it:\n\tgo get github.com/nope/missing');
+  });
+
+  test("the line that ends a package's errors at ten is no error, placed or not", () => {
+    const raw = ['# example.com/many', 'many/m.go:12:2: undefined: j', 'many/m.go:13:2: too many errors', 'too many errors'].map(printed).join('\n');
+    expect(attempt('go-build', raw)?.map((f) => f.message)).toEqual(['undefined: j']);
   });
 
   test('a clean build prints nothing, and an error with no place is one with no file', () => {

@@ -6,8 +6,8 @@ root as one rust target, `shop`.
 - `rust-toolchain.toml` pins the toolchain, with clippy and rustfmt, so cargo,
   clippy and rustfmt all record `pin_source: "rust-toolchain"` at its channel.
   Only rustup reads that file, so these checks need rustup on `PATH`.
-- `shop:types` runs `cargo check`, and `shop:lint` clippy with `-D warnings`,
-  so a warning fails it.
+- `shop:types` runs `cargo check`, and `shop:lint` clippy, where any lint
+  fails it, in every crate at once.
 - `shop:dead` runs cargo-machete, because `mise.toml` pins it, and fails on a
   dependency no crate uses.
 - `shop:test` runs `cargo test`, and `shop:snippets`, which the config names

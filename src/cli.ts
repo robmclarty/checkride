@@ -3,10 +3,11 @@
  * CLI entry — arg parsing and command dispatch (the package `bin`).
  *
  * Commands: default `run`, plus `init`, `doctor`, `fix`, `baseline`, `recover`,
- * `agent-setup`, `gate`, `protect`, `triage` and `qa`. The command is the first non-flag
- * token; everything after it is parsed against that command's options. The
- * module is import-safe: it only executes when invoked directly, so tests can
- * import {@link runCli} without triggering a process exit.
+ * `target`, `agent-setup`, `hooks`, `gate`, `protect`, `triage` and `qa`. The
+ * command is the first word when that isn't a flag; everything after it is
+ * parsed against that command's options. The module is import-safe: it only
+ * executes when invoked directly, so tests can import {@link runCli} without
+ * triggering a process exit.
  *
  * Exit codes: 0 pass, 1 check/verification failure, 2 orchestrator/usage error.
  * `gate` and `protect` are the documented exceptions — each speaks a harness's
@@ -19,7 +20,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
-import { HOOK_NAMES, type HookName, type HooksOptions, runHooks } from './agent-setup/index.js';
+import { HOOK_NAMES, type HooksOptions, runHooks } from './agent-setup/index.js';
 import { namedOut } from './artifacts/index.js';
 import { runBaseline, runBaselineDiff, runBaselineVersions } from './baseline-command.js';
 import { runtime } from './channel.js';
@@ -27,6 +28,7 @@ import { ADAPTERS, SLOTS } from './adapters.js';
 import type { CheckrideConfig, Claim } from './config.js';
 import { claimingConfig, CONFIG_ENV, DEFAULTS_ENV, loadConfig, loadConfigFile, loadDefaultsFile, resolveChecks } from './config.js';
 import { runDoctor } from './doctor.js';
+import { errorMessage } from './errors.js';
 import { HARNESS_NAMES, type HarnessName, runGate } from './gate.js';
 import { PROTECT_HARNESSES, runProtect } from './protect.js';
 import type { NamedBase } from './git.js';
@@ -39,7 +41,7 @@ import { ANNOTATE_ENV, annotateFormat, killLiveChecks, PROGRESS_ENV, progressIn,
 import { qaExtract, renderQa } from './qa/index.js';
 import { dieCleanOnSignals, exitWhenFlushed, survivePipeClose } from './proc.js';
 import { runRecover } from './recover.js';
-import { readResource } from './resources.js';
+import { packageVersion } from './resources.js';
 import type { Suite } from './suite.js';
 import { DEFAULT_SUITE, flagOrVariable, namedSuite, SUITE_ENV, suiteNamed } from './suite.js';
 import { runTargetAdd } from './target-command.js';
@@ -101,7 +103,18 @@ const BASELINE_DIFF_OPTIONS = {
   config: { type: 'string' },
 } as const;
 
+const AGENT_SETUP_OPTIONS = {
+  'dry-run': { type: 'boolean', default: false },
+  hook: { type: 'string' },
+  'no-hook': { type: 'boolean', default: false },
+  'remove-hook': { type: 'string' },
+  harness: { type: 'string' },
+  force: { type: 'boolean', default: false },
+} as const;
+
+/** `agent-setup`'s flags, and the ones that say what to scaffold. */
 const INIT_OPTIONS = {
+  ...AGENT_SETUP_OPTIONS,
   lang: { type: 'string' },
   shape: { type: 'string' },
   module: { type: 'string' },
@@ -109,14 +122,8 @@ const INIT_OPTIONS = {
   scope: { type: 'string' },
   license: { type: 'string' },
   author: { type: 'string' },
-  'dry-run': { type: 'boolean', default: false },
   add: { type: 'string' },
   baseline: { type: 'boolean', default: false },
-  hook: { type: 'string' },
-  'no-hook': { type: 'boolean', default: false },
-  'remove-hook': { type: 'string' },
-  harness: { type: 'string' },
-  force: { type: 'boolean', default: false },
 } as const;
 
 const HOOKS_OPTIONS = {
@@ -192,7 +199,8 @@ Commands:
                    hook protocol. Invoked by the generated hook scripts.
   protect          Decide whether an agent's edit touches the baseline or .check/
                    and answer in a harness's hook protocol. Invoked by the
-                   generated Cursor hook in a repo with no Node; not run by hand.
+                   generated Cursor hook in a repo that runs checkride from mise
+                   or PATH; not run by hand.
   triage           Triage a red gate: run it, then read .check/ as a bounded
                    report. Takes an optional repo path, --out and --suite.
   qa               Read the quality artifacts (mutation, dead, dupes, health)
@@ -281,10 +289,10 @@ Usage: checkride init [options]
 
 New project: scaffolds a full project. Refuses to overwrite existing files
 unless --force.
-Existing project, whose root holds a package.json, go.mod, go.work,
-Cargo.toml, pyproject.toml, setup.cfg, setup.py, .terraform.lock.hcl, *.tf
-or *.odin file (a tsconfig.json alone doesn't make one): adopts detectable slots
-through the root's pack, and proposes the targets its files suggest;
+Existing project, whose root holds a package.json, tsconfig.json, go.mod,
+go.work, Cargo.toml, pyproject.toml, setup.cfg, setup.py, .terraform.lock.hcl,
+*.tf or *.odin file, or whose projects sit below its root: adopts detectable
+slots through the root's pack, and proposes the targets its files suggest;
 --baseline grandfathers current debt.
 Either mode refuses (exit 2) rather than overwrite an AGENTS.md stanza that has
 been edited since checkride wrote it.
@@ -295,11 +303,13 @@ Options:
                    (default flat), module | workspace for go (default module),
                    crate | workspace for rust (default crate)
   --module <path>  Go module path (new mode, --lang go; default example.com/<name>)
-  --name <n>       Package name (new mode; default: directory name)
+  --name <n>       Package name (new mode; default: directory name). @acme/app
+                   names it app in the scope @acme
   --scope <@s>     npm scope, e.g. @acme (new mode)
   --license <id>   SPDX license id (new mode; default MIT)
   --author <a>     Package author (new mode)
-  --add <a,b>      Scaffold blessed configs for empty slots (existing mode)
+  --add <a,b>      Scaffold blessed configs for empty slots (existing mode). A
+                   slot a tool of the repo's fills already is left alone
   --baseline       Grandfather currently-failing slots into a baseline (existing mode)
   --force          Overwrite instead of refusing: existing files (new mode), or
                    an AGENTS.md stanza carrying local edits (existing mode)
@@ -311,7 +321,8 @@ Options:
                    refreshing the others. Cannot name a hook --hook also names.
   --harness <a,b>  Write hooks for these harnesses (${HARNESS_NAMES.join(' | ')};
                    default: claude, plus cursor when .cursor/ exists)
-  --dry-run        Plan only; write nothing
+  --dry-run        Plan only; write nothing. In an existing project the checks
+                   it adopts still run once, and a tool may write its own output
   -h, --help       Show this help
 
 Docs: https://github.com/robmclarty/checkride#readme
@@ -499,7 +510,8 @@ Options:
                    ./.check (baseline only; or set CHECKRIDE_OUT). The baseline
                    itself is still written at the repo root.
   --json           Print the diff as JSON: ref, sha, added, removed,
-                   added_count, removed_count (baseline diff only)
+                   recounted, added_count, removed_count, recounted_count
+                   (baseline diff only)
   --fail-on-added  Exit 1 on a key added or a count grown since <ref>
                    (baseline diff only); removals alone still exit 0
   --suite <name>   Capture, re-record or diff the named suite's baseline,
@@ -593,10 +605,6 @@ function commandHelp(command: string): string {
   return (Object.hasOwn(COMMAND_HELP, command) ? COMMAND_HELP[command] : undefined) ?? HELP_TEXT;
 }
 
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
 /** The `code` property of an Error-like value (for example Node's `ERR_PARSE_ARGS_*`). */
 function errorCode(err: unknown): string | undefined {
   if (err instanceof Error && 'code' in err && typeof err.code === 'string') {
@@ -609,16 +617,6 @@ function errorCode(err: unknown): string | undefined {
 function firstSentence(message: string): string {
   const head = message.split('. ')[0] ?? message;
   return head.endsWith('.') ? head : `${head}.`;
-}
-
-/** Read the package's own version from its shipped package.json (next to dist/), which the binary embeds. */
-function readVersion(): string {
-  try {
-    const pkg: { version?: string } = JSON.parse(readResource('package.json'));
-    return pkg.version ?? '0.0.0';
-  } catch {
-    return '0.0.0';
-  }
 }
 
 /**
@@ -663,13 +661,25 @@ function parseConcurrency(value: string | undefined): number | undefined {
   return parsePositiveInt(value, 'invalid --concurrency');
 }
 
-/** The command is the first non-flag token; the rest are its arguments. */
+/**
+ * The command is the first word, when that isn't a flag, and `run` when it is;
+ * the rest are its arguments. A bare `--` is neither. No command takes a word that looks like a flag, and pnpm
+ * passes on the `--` that npm needs ahead of a script's flags, so read as the
+ * end of them it would leave `pnpm check -- --suite evals` running the
+ * default suite.
+ */
 function detectCommand(argv: string[]): { command: string; rest: string[] } {
-  const first = argv[0];
+  const args = argv.filter((arg) => arg !== '--');
+  const first = args[0];
   if (first !== undefined && !first.startsWith('-')) {
-    return { command: first, rest: argv.slice(1) };
+    return { command: first, rest: args.slice(1) };
   }
-  return { command: 'run', rest: argv };
+  return { command: 'run', rest: args };
+}
+
+/** Refuse the first word that belongs to no flag, naming `why` its command takes none: dropped, it would leave the command doing something else than it was asked. */
+function refuseWords(words: readonly string[], why: string): void {
+  if (words[0] !== undefined) throw new Error(`unexpected argument '${words[0]}': ${why}`);
 }
 
 /**
@@ -693,7 +703,8 @@ export function parseCliArgs(argv: string[]): {
   progress?: string;
 } {
   const { command, rest } = detectCommand(argv);
-  const { values } = parseArgs({ args: rest, allowPositionals: true, options: RUN_OPTIONS });
+  const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: RUN_OPTIONS });
+  refuseWords(positionals, 'a list of checks takes commas and no spaces, as in --only lint,types, and a file name narrows nothing');
   const concurrency = parseConcurrency(values.concurrency);
   const flags: RunFlags = {
     bail: values.bail,
@@ -741,7 +752,7 @@ function namedConfig(flag: string | undefined, deps: CliDeps): NamedConfig | nul
   return path === null ? null : { path, config: loadConfigFile(path, deps.cwd, warnOn(deps)) };
 }
 
-/** Where a config read reports a key nothing reads: the command's stderr, a line each. */
+/** Where a config read reports a key nothing reads, or a check with nothing to run: the command's stderr, a line each. */
 function warnOn(deps: CliDeps): (message: string) => void {
   return (message) => deps.stderr.write(`${message}\n`);
 }
@@ -809,7 +820,7 @@ function suiteOf(flag: string | undefined, deps: CliDeps, cwd: string = deps.cwd
  */
 function namedDefaults(flag: string | undefined, deps: CliDeps, repo: string = deps.cwd): NamedConfig | null {
   const path = namedFile('--defaults', flag, DEFAULTS_ENV, deps);
-  return path === null ? null : { path, config: loadDefaultsFile(path, repo) };
+  return path === null ? null : { path, config: loadDefaultsFile(path, repo, warnOn(deps)) };
 }
 
 /**
@@ -851,38 +862,21 @@ function asLang(value: string | undefined): Lang | undefined {
 }
 
 /**
- * Parse `--hook <a,b>` / `--remove-hook <a,b>` against the hook registry; an
- * unknown name is a usage error naming the valid set. `flag` is the one being
- * parsed, so the error points at the flag the user actually typed.
+ * Parse `--<flag> <a,b>` against the names `known`, such as the hooks or the
+ * harnesses; an unknown one is a usage error naming the valid set, and the
+ * flag the user actually typed.
  */
-function asHooks(value: string | undefined, flag = 'hook'): HookName[] | undefined {
-  const names = parseList(value, flag);
-  if (!names) return undefined;
-  return names.map((name) => {
-    const hit = HOOK_NAMES.find((h) => h === name);
-    if (hit === undefined) {
-      throw new Error(`invalid --${flag} '${name}' (expected ${HOOK_NAMES.join(' | ')})`);
-    }
-    return hit;
-  });
-}
-
-/** Parse `--harness <a,b>` against the harness registry; an unknown name is a usage error. */
-function asHarnesses(value: string | undefined): HarnessName[] | undefined {
-  const names = parseList(value, 'harness');
-  if (!names) return undefined;
-  return names.map((name) => {
-    const hit = HARNESS_NAMES.find((h) => h === name);
-    if (hit === undefined) {
-      throw new Error(`invalid --harness '${name}' (expected ${HARNESS_NAMES.join(' | ')})`);
-    }
+function asNames<T extends string>(value: string | undefined, flag: string, known: readonly T[]): T[] | undefined {
+  return parseList(value, flag)?.map((name) => {
+    const hit = known.find((k) => k === name);
+    if (hit === undefined) throw new Error(`invalid --${flag} '${name}' (expected ${known.join(' | ')})`);
     return hit;
   });
 }
 
 /** Parse the single-valued `--harness <h>` on `gate`. */
 function asHarness(value: string | undefined): HarnessName | undefined {
-  const names = asHarnesses(value);
+  const names = asNames(value, 'harness', HARNESS_NAMES);
   if (!names) return undefined;
   if (names.length !== 1) {
     throw new Error(`invalid --harness '${value}' (gate answers one harness at a time)`);
@@ -905,32 +899,48 @@ function newProjectArgs(values: { lang?: string; shape?: string; module?: string
   };
 }
 
+/** Which hooks to write and which to tear out, as `--hook`, `--no-hook` and `--remove-hook` say. */
+function hookArgs(values: { hook?: string; 'no-hook': boolean; 'remove-hook'?: string }): Pick<AgentSetupOptions, 'hook' | 'hooks' | 'removeHooks'> {
+  const hooks = asNames(values.hook, 'hook', HOOK_NAMES);
+  const removeHooks = asNames(values['remove-hook'], 'remove-hook', HOOK_NAMES);
+  // Writing and not writing the same hook has no coherent reading, and silently
+  // picking one would leave the user's repo in the state they did not ask for.
+  if (hooks && values['no-hook']) throw new Error("--hook and --no-hook can't go together: one names the hooks to write, the other writes none");
+  const both = removeHooks?.filter((h) => hooks?.includes(h)) ?? [];
+  if (both.length > 0) throw new Error(`'${both.join(', ')}' named by both --hook and --remove-hook`);
+  return {
+    ...(values['no-hook'] ? { hook: false } : {}),
+    ...(hooks ? { hooks } : {}),
+    ...(removeHooks ? { removeHooks } : {}),
+  };
+}
+
+/** The flags `init` and `agent-setup` share, as options: the hooks, the harnesses they're for, and how the write goes. */
+function setupArgs(values: Parameters<typeof hookArgs>[0] & { 'dry-run': boolean; harness?: string; force: boolean }): Omit<AgentSetupOptions, 'cwd' | 'stdout'> {
+  const harnesses = asNames(values.harness, 'harness', HARNESS_NAMES);
+  return {
+    ...hookArgs(values),
+    ...(values['dry-run'] ? { dryRun: true } : {}),
+    ...(harnesses ? { harnesses } : {}),
+    ...(values.force ? { force: true } : {}),
+  };
+}
+
+/** Why `init` and `agent-setup` take no word: a path there reads as the project to write into. */
+const WRITES_HERE = "this command writes into the current directory, so run it from the project it's for";
+
 /** Parse `init` arguments into init options. */
 export function parseInitArgs(argv: string[]): Partial<InitOptions> {
   const { rest } = detectCommand(argv);
-  const { values } = parseArgs({ args: rest, allowPositionals: true, options: INIT_OPTIONS });
-  const opts: Partial<InitOptions> = newProjectArgs(values);
-  if (values['dry-run']) opts.dryRun = true;
-  if (values.baseline) opts.baseline = true;
-  if (values['no-hook']) opts.hook = false;
-  const hooks = asHooks(values.hook);
-  if (hooks) opts.hooks = hooks;
-  const removeHooks = asHooks(values['remove-hook'], 'remove-hook');
-  if (removeHooks) {
-    // Writing and removing the same hook has no coherent reading, and silently
-    // picking one would leave the user's repo in the state they did not ask for.
-    const both = removeHooks.filter((h) => hooks?.includes(h));
-    if (both.length > 0) {
-      throw new Error(`'${both.join(', ')}' named by both --hook and --remove-hook`);
-    }
-    opts.removeHooks = removeHooks;
-  }
-  const harnesses = asHarnesses(values.harness);
-  if (harnesses) opts.harnesses = harnesses;
-  if (values.force) opts.force = true;
+  const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: INIT_OPTIONS });
+  refuseWords(positionals, WRITES_HERE);
   const add = parseList(values.add, 'add');
-  if (add) opts.add = add;
-  return opts;
+  return {
+    ...newProjectArgs(values),
+    ...setupArgs(values),
+    ...(values.baseline ? { baseline: true } : {}),
+    ...(add ? { add } : {}),
+  };
 }
 
 /** The output directory `--out` or `CHECKRIDE_OUT` named, as the option a command takes, or nothing. */
@@ -1297,15 +1307,10 @@ async function dispatchTarget(argv: string[], deps: CliDeps): Promise<number> {
 }
 
 async function dispatchAgentSetup(argv: string[], deps: CliDeps): Promise<number> {
-  const parsed = parseInitArgs(argv);
-  const opts: AgentSetupOptions = { cwd: deps.cwd, stdout: deps.stdout };
-  if (parsed.hook !== undefined) opts.hook = parsed.hook;
-  if (parsed.hooks) opts.hooks = parsed.hooks;
-  if (parsed.removeHooks) opts.removeHooks = parsed.removeHooks;
-  if (parsed.harnesses) opts.harnesses = parsed.harnesses;
-  if (parsed.dryRun) opts.dryRun = true;
-  if (parsed.force) opts.force = true;
-  const result = await runAgentSetup(opts);
+  const { rest } = detectCommand(argv);
+  const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: AGENT_SETUP_OPTIONS });
+  refuseWords(positionals, WRITES_HERE);
+  const result = await runAgentSetup({ ...setupArgs(values), cwd: deps.cwd, stdout: deps.stdout });
   return result.exitCode;
 }
 
@@ -1326,8 +1331,8 @@ export function parseHooksArgs(argv: string[]): HooksOptions {
   }
   // Only parse a list that is actually there: an empty one is not a malformed
   // `--hook`, it is "no names given", which `runHooks` answers per action.
-  const hooks = names.length > 0 ? asHooks(names.join(','), 'hook') : undefined;
-  const harnesses = asHarnesses(values.harness);
+  const hooks = names.length > 0 ? asNames(names.join(','), 'hook', HOOK_NAMES) : undefined;
+  const harnesses = asNames(values.harness, 'harness', HARNESS_NAMES);
   return {
     action,
     ...(hooks ? { hooks } : {}),
@@ -1341,14 +1346,29 @@ async function dispatchHooks(argv: string[], deps: CliDeps): Promise<number> {
   return result.exitCode;
 }
 
+/**
+ * Where the gate runs, or why the config above, which would say, can't be
+ * read. That is a verdict in the hook's protocol, as it is for a config beside
+ * the hook, and never a usage error, which Cursor reads as a broken hook. The
+ * suite is the flag's alone, as it is for the verdict: `CHECKRIDE_SUITE`
+ * doesn't reach it.
+ */
+async function gateHome(deps: CliDeps, flags: { suite?: string | undefined }): Promise<{ cwd: string; problem?: string }> {
+  try {
+    const home = await repoHome('the gate', deps, flags, {});
+    return { cwd: home.deps.cwd };
+  } catch (error) {
+    return { cwd: deps.cwd, problem: errorMessage(error) };
+  }
+}
+
 async function dispatchGate(argv: string[], deps: CliDeps): Promise<number> {
   const { rest } = detectCommand(argv);
   const { values } = parseArgs({ args: rest, allowPositionals: true, options: GATE_OPTIONS });
   const harness = asHarness(values.harness);
-  // The suite is the flag's alone here, as it is for the gate's verdict: CHECKRIDE_SUITE doesn't reach it.
-  const home = await repoHome('the gate', deps, values, {});
   const result = await runGate({
-    cwd: home.deps.cwd,
+    ...(await gateHome(deps, values)),
+    hookCwd: deps.cwd,
     ifDirty: values['if-dirty'],
     stdout: deps.stdout,
     stderr: deps.stderr,
@@ -1376,36 +1396,41 @@ async function dispatchProtect(argv: string[], deps: CliDeps): Promise<number> {
 }
 
 /**
- * The reader commands' arguments: the optional repo-path positional, and the
- * output directory `--out` or `CHECKRIDE_OUT` named, resolved against the
- * working directory (`null` for the repo's own `.check/`), and the suite
- * `--suite` or `CHECKRIDE_SUITE` named, of the repo being read (`null` for
- * the default one, which is the default suite). `startsRun` is true for `triage`, which runs the repo's
- * check: a variable or a `check` script flag a suite can't run beside is then
- * a usage error here, before anything starts.
+ * The reader commands' arguments: the repo to read, which is the optional
+ * path or the directory `command` was typed in, or the root of the repo that
+ * directory belongs to ({@link repoHome}); the output directory `--out` or
+ * `CHECKRIDE_OUT` named, resolved against the working directory (`null` for
+ * the repo's own `.check/`); and the suite `--suite` or `CHECKRIDE_SUITE`
+ * named, of the repo being read (`null` for the default one, which is the
+ * default suite). `triage` runs the repo's check, so a variable or a `check`
+ * script flag a suite can't run beside is a usage error here, before anything
+ * starts.
  */
-function readerArgs(argv: string[], deps: CliDeps, startsRun = false): { cwd: string; out: string | null; suite: Suite } {
+async function readerArgs(command: 'triage' | 'qa', argv: string[], deps: CliDeps): Promise<{ cwd: string; out: string | null; suite: Suite }> {
   const { rest } = detectCommand(argv);
   const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: READER_OPTIONS });
-  const cwd = positionals[0] ?? deps.cwd;
+  refuseWords(positionals.slice(1), 'it reads one repo, named by its path, and the whole of it');
+  const named = positionals[0] ?? deps.cwd;
+  const home = await repoHome(command, { ...deps, cwd: resolve(deps.cwd, named) }, values);
+  const cwd = home.claim?.root ?? named;
   const repo = resolve(deps.cwd, cwd);
   const env = deps.env ?? process.env;
   // A reader that starts a run refuses, itself, what would make that run a usage error beside a suite.
   // Asked only once a suite is named, since only then is there anything to refuse.
   const asked = flagOrVariable('--suite', values.suite, SUITE_ENV, env) !== null;
-  const conflicts = startsRun && asked ? suiteRunConflicts(repo, env) : [];
+  const conflicts = command === 'triage' && asked ? suiteRunConflicts(repo, env) : [];
   return { cwd, out: namedOut(deps.cwd, values.out, env), suite: suiteOf(values.suite, deps, repo, conflicts) };
 }
 
 async function dispatchTriage(argv: string[], deps: CliDeps): Promise<number> {
-  const { cwd, out, suite } = readerArgs(argv, deps, true);
+  const { cwd, out, suite } = await readerArgs('triage', argv, deps);
   const report = await triage(cwd, realEnv, out, suite);
   deps.stdout.write(`${renderTriage(report)}\n`);
   return 0;
 }
 
 async function dispatchQa(argv: string[], deps: CliDeps): Promise<number> {
-  const { cwd, out, suite } = readerArgs(argv, deps);
+  const { cwd, out, suite } = await readerArgs('qa', argv, deps);
   const report = await qaExtract(cwd, Date.now, out, suite);
   deps.stdout.write(`${renderQa(report)}\n`);
   return 0;
@@ -1438,7 +1463,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     return 0;
   }
   if (argv.includes('--version') || argv.includes('-V')) {
-    deps.stdout.write(`${readVersion()}\n`);
+    deps.stdout.write(`${packageVersion()}\n`);
     return 0;
   }
 

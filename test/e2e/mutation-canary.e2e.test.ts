@@ -3,9 +3,10 @@
  *
  * stryker breaks silently. Under vitest 5 its runner's per-test filter matched
  * nothing (stryker-js #6210), so every mutant run executed zero tests and every
- * mutant "survived". Under TypeScript 7 its tsconfig rewrite crashed, but only
- * when a tsconfig was there to rewrite. In both cases the unit suite stayed
- * green, and only a 25-minute mutation run showed the score had collapsed.
+ * mutant "survived". Under TypeScript 7 its tsconfig rewrite crashed until
+ * 10.2.0, but only when a tsconfig was there to rewrite. In both cases the unit
+ * suite stayed green, and only a 25-minute mutation run showed the score had
+ * collapsed.
  *
  * This canary runs the repo's real `stryker.config.mjs`, narrowed to a
  * three-test project, in seconds. Its tests sit inside a `describe`, because

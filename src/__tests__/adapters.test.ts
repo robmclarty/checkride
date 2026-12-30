@@ -101,9 +101,9 @@ describe('registry invariants', () => {
     for (const a of fallow) {
       // The report verdict is keyed by adapter name, not declared on the entry.
       expect(reportVerdict(a.name)).not.toBeNull();
-      expect(a.detect).toEqual(['fallow.toml']);
+      expect(a.detect).toEqual(['fallow.toml', '.fallowrc.json', '.fallowrc.jsonc', '.fallow.toml']);
       expect(a.args).toContain('--format');
-      expect(a.devDeps).toEqual({ fallow: '3.55.0' });
+      expect(a.devDeps).toEqual({ fallow: '4.1.0' });
     }
     // ... and nothing else in the registry claims one: every other adapter's
     // exit code is its verdict.
@@ -198,9 +198,10 @@ describe('registry invariants', () => {
     const vale = ADAPTERS.find((a) => a.name === 'vale');
     expect(vale?.slot).toBe('prose');
     expect(adapterNames('prose')).toEqual(['vale']);
-    // Vale's own discovery names, and nothing else — no detectDeps, because vale
-    // hard-errors with no config file rather than running configless (D4).
-    expect(vale?.detect).toEqual(['.vale.ini', '_vale.ini']);
+    // Vale's own discovery names, but for `.vale` and `_vale`, which are as
+    // often a directory — and no detectDeps, because vale hard-errors with no
+    // config file rather than running configless (D4).
+    expect(vale?.detect).toEqual(['.vale.ini', '_vale.ini', 'vale.ini']);
     expect(vale?.detectDeps).toBeUndefined();
     expect(vale?.outputFile).toBe('prose.json');
     // The exit code is the verdict — vale exits 1 iff error-severity alerts

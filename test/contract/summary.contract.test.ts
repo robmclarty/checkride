@@ -297,6 +297,36 @@ describe('summary.json shape', () => {
   });
 
   /**
+   * Contract: clippy's report is its verdict under `-W warnings`, so a lint
+   * fails it behind a clean exit, as printing fails a `failOnOutput` adapter,
+   * and a run that printed no report can't pass.
+   */
+  test('a clippy run that exits 0 with a lint, or with no report, records ok false, exit_code 0 and a reason', async () => {
+    const clippy: Adapter = {
+      name: 'clippy', slot: 'lint', description: 'Rust lints', detect: [], command: 'cargo', args: ['clippy', '--message-format=json', '--', '-W', 'warnings'],
+      outputFile: 'lint.jsonl', devDeps: {},
+    };
+    const finished = '{"reason":"build-finished","success":true}\n';
+    const lint = JSON.stringify({ reason: 'compiler-message', message: { level: 'warning', message: 'unused variable: `x`', code: { code: 'unused_variables' }, spans: [] } });
+    const run = async (stdout: string): Promise<unknown> => {
+      await runChecks({
+        cwd: dir, slots: [{ name: 'lint' }], adapters: [clippy], json: true, stdout: sink(), stderr: sink(),
+        runner: () => Promise.resolve({ ok: true, exit_code: 0, stdout, stderr: '' }),
+      });
+      const summary = JSON.parse(await readFile(join(dir, '.check', 'summary.json'), 'utf8')) as { checks: unknown[] };
+      const valid = validate(summary);
+      expect(validate.errors ?? []).toEqual([]);
+      expect(valid).toBe(true);
+      return summary.checks[0];
+    };
+    expect(await run(`${lint}\n${finished}`)).toMatchObject({ ok: false, exit_code: 0, reason: 'clippy exited 0 but reported findings on stdout', output_file: 'lint.jsonl' });
+    expect(await run('')).toMatchObject({ ok: false, exit_code: 0, reason: 'clippy exited 0 but printed no report checkride can read' });
+    const clean = await run(finished);
+    expect(clean).toMatchObject({ ok: true, exit_code: 0 });
+    expect(clean).not.toHaveProperty('reason');
+  });
+
+  /**
    * Contract: a check refused before it spawns, failed with exit 1, records
    * why as `reason`, the one-line form of what its stderr holds. A `prose`
    * entry whose `exemplars` directory is missing is refused with no tool

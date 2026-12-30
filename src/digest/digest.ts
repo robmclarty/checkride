@@ -13,8 +13,8 @@
  * It reuses the baseline module's per-adapter fingerprint extractors to list a
  * slot's findings (render the first N of the same items); a slot whose adapter
  * has no extractor falls back to a tail of its raw text, and so does one whose
- * keys leave part of a message out (tsc's) unless a baseline masked it, when
- * its new findings are listed as the tool printed them. A green run has nothing
+ * every key leaves part of a message out (tsc's) unless a baseline masked it,
+ * when its new findings are listed as the tool printed them. A green run has nothing
  * to digest, so {@link writeDigest} removes any stale `.check/digest.md` — the
  * file's presence always means "this run had failures".
  *
@@ -27,7 +27,7 @@ import { join } from 'node:path';
 
 import { CHECK_DIR, SUMMARY_FILE } from '../artifacts/index.js';
 import { writeFileAtomic } from '../atomic.js';
-import { copyNamed, findingText, fingerprint, printedByKey } from '../baseline/index.js';
+import { copyNamed, findingText, printedByKey, tallied, tally } from '../baseline/index.js';
 import { parserFor } from '../findings/index.js';
 import { failureLine, packToolchain } from '../launch/index.js';
 import type { CheckOutcome } from '../links.js';
@@ -82,16 +82,15 @@ function renderSection(run: CheckRun, check: SummaryCheck, maxItems: number, lab
 }
 
 /**
- * What a section lists for the findings `run` reported under `keys`: the keys,
- * or, for a parser whose keys leave part of a message out (tsc's), each
- * finding under them as the tool printed it ({@link printedByKey}), so the
- * agent reads where it is and which name or type it's about. A key none of
- * the run's findings sits under is listed as it is.
+ * What a section lists for the findings `run` reported under `keys`: each
+ * key, by its label, or, for one that leaves part of a message out (tsc's, or
+ * one whose message names a place), each finding under it as the tool printed
+ * it ({@link printedByKey}), so the agent reads where it is and what it's
+ * about. A key none of the run's findings sits under is listed as it is.
  */
-function listed(run: CheckRun, keys: readonly string[], repoRoot: string | undefined): readonly string[] {
-  const { adapter, outcome } = run;
-  const printed = printedByKey(adapter.name, findingText(adapter.name, outcome), [adapter.command, ...adapter.args], run.root, repoRoot);
-  return printed === null ? keys : [...new Set(keys.flatMap((key) => printed.get(key) ?? [key]))];
+function listed({ adapter, outcome, root }: CheckRun, keys: ReadonlyMap<string, string>, repoRoot: string | undefined): readonly string[] {
+  const printed = printedByKey(adapter.name, findingText(adapter.name, outcome), [adapter.command, ...adapter.args], root, repoRoot);
+  return [...new Set([...keys].flatMap(([key, label]) => printed?.get(key) ?? [label]))];
 }
 
 /**
@@ -105,7 +104,7 @@ function listed(run: CheckRun, keys: readonly string[], repoRoot: string | undef
 function newFindingsBody({ run, check, raw, maxItems, repoRoot }: Section): string | null {
   if (check.new === undefined || check.new_count === undefined) return null;
   // `new` holds only the summary's first keys, so the rest are counted there, not here.
-  const shown = listed(run, check.new, repoRoot);
+  const shown = listed(run, new Map(check.new.map((key) => [key, key])), repoRoot);
   const lines = shown.slice(0, maxItems).map((line) => `- ${line}`);
   if (shown.length > maxItems) lines.push(`- … and more: the summary's \`new\` lists ${check.new.length} key(s), and \`${raw}\` every finding`);
   if (shown.length > check.new_count) lines.push('- (a key found more often than the baseline grandfathers lists each of its findings, the grandfathered ones among them)');
@@ -137,22 +136,25 @@ function testCase(verdict: 'FAIL' | 'RUNNING', c: GoTestCase): string {
 
 /**
  * The first N keys of an adapter that can be fingerprinted, keyed as the
- * baseline keys them, or `null` for one that can't, one that found none, or
- * one whose keys leave part of a message out, whose own lines say more.
+ * baseline keys them, each with how many findings share it when more than one
+ * does, or `null` for one that can't, one that found none, or one whose every
+ * key leaves part of a message out, whose own lines say more.
  */
 function findingsBody({ run, check, raw, maxItems, repoRoot }: Section): string | null {
   const { adapter, outcome } = run;
   if (parserFor(adapter.name)?.printed !== undefined) return null;
   // From the stream the baseline reads, a target's paths from the repo root.
-  const keys = fingerprint(adapter.name, findingText(adapter.name, outcome), [adapter.command, ...adapter.args], run.root, repoRoot);
+  const keys = tally(adapter.name, findingText(adapter.name, outcome), [adapter.command, ...adapter.args], run.root, repoRoot);
   if (keys === null || keys.size === 0) return null;
-  const lines = capped([...keys].map((k) => `- ${k}`), maxItems, (more) => `- … ${more} more (see \`${raw}\`)`);
-  return `Raw: \`${raw}\` — ${keys.size} finding(s)\n${stoppedBy(check, outcome)}${driftNote(check, adapter.name)}\n${lines.join('\n')}\n`;
+  const labels = new Map([...keys].map(([key, found]) => [key, found > 1 ? `${key} (${found} found)` : key]));
+  const items = listed(run, labels, repoRoot).map((line) => `- ${line}`);
+  const lines = capped(items, maxItems, (more) => `- … ${more} more (see \`${raw}\`)`);
+  return `Raw: \`${raw}\` — ${tallied(keys)} finding(s)\n${stoppedBy(check, outcome)}${driftNote(check, adapter.name)}\n${lines.join('\n')}\n`;
 }
 
 /**
  * The tail of the raw text, for an adapter with no extractor (vitest, go
- * build, …), one whose keys leave part of a message out (tsc), or a supported one
+ * build, …), one whose every key leaves part of a message out (tsc), or a supported one
  * that failed with no parsed findings — truncation, not normalization —
  * pointing at the file for the rest. It tails the stream that file holds:
  * stdout when it printed anything, except for a tool whose parser reads

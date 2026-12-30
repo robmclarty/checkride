@@ -23,10 +23,10 @@ import { dirname, isAbsolute, relative } from 'node:path';
 
 import { isInside } from '../artifacts/index.js';
 import type { PinSourceName, Tool } from '../packs/index.js';
-import { CARGO_TOOLCHAIN, GO_TOOLCHAIN, PACKS, TERRAFORM_TOOLCHAIN, TOOLCHAINS, TOOLS } from '../packs/index.js';
+import { CARGO_TOOLCHAIN, GO_TOOLCHAIN, packNamed, TERRAFORM_TOOLCHAIN, TOOLCHAINS, TOOLS } from '../packs/index.js';
 import type { GoModDeclaration } from './go-mod.js';
 import { goModDeclaration } from './go-mod.js';
-import { execTool, jsLockfileDeclares, jsLockfileVersion, missingToolRefusal } from './js-lockfile.js';
+import { execTool, jsLockfileDeclares, jsLockfileVersion, missingToolRefusal, scriptShadows, toolSpawn } from './js-lockfile.js';
 import type { MiseAnswer, MiseDeclaration } from './mise.js';
 import { MISE_NO_INSTALL, miseCanRun, miseDeclaration, miseHasInstalled, miseVersion, miseWhereVersion, overrideEnv } from './mise.js';
 import type { NixQuery } from './nix.js';
@@ -114,8 +114,7 @@ const IMPLICIT_CHAIN: readonly PinSourceName[] = ['js-lockfile'];
  * in implicit mode.
  */
 export function pinChain(pack: string | undefined): readonly PinSourceName[] {
-  if (pack === undefined) return IMPLICIT_CHAIN;
-  return Object.values(PACKS).find((p) => p.name === pack)?.pins ?? IMPLICIT_CHAIN;
+  return packNamed(pack)?.pins ?? IMPLICIT_CHAIN;
 }
 
 /** One tool to resolve, with everything a source reads to decide and to run it. */
@@ -210,11 +209,11 @@ type Source = {
 const JS_LOCKFILE: Source = {
   declares: (req) => (jsLockfileDeclares(req.cwd, req.repo, req.tool.bin) ? {} : null),
   run: (req) => {
-    const canonical = ['exec', req.tool.bin, ...req.args];
-    const refusal = missingToolRefusal(req.slot, 'pnpm', canonical, { cwd: req.cwd, pm: req.pm, everyManager: req.staticOnly });
+    const { bin } = req.tool;
+    const refusal = missingToolRefusal(req.slot, bin, { cwd: req.cwd, pm: req.pm, everyManager: req.staticOnly || scriptShadows(bin, req) });
     if (refusal !== null) return { refusal };
-    const version = jsLockfileVersion(req.cwd, req.repo, req.tool.bin);
-    return { ...translateExec('pnpm', canonical, req.pm), pin: { source: 'js-lockfile', ...(version !== undefined ? { version } : {}) } };
+    const version = jsLockfileVersion(req.cwd, req.repo, bin);
+    return { ...toolSpawn(bin, req.args, req), pin: { source: 'js-lockfile', ...(version !== undefined ? { version } : {}) } };
   },
 };
 
@@ -291,16 +290,21 @@ const RUST_TOOLCHAIN: Source = {
     return toolchain === null ? null : { toolchain };
   },
   run: (req, declared) => {
-    if (findOnPath(RUSTUP, req.env) === null) return withoutRustup(req, declared?.toolchain ?? null);
+    const toolchain = declared?.toolchain ?? null;
+    if (findOnPath(RUSTUP, req.env) === null) return withoutRustup(req, toolchain);
     if (findOnPath(CARGO_TOOLCHAIN.bin, req.env) === null) return { refusal: toolchainMissingRefusal(req, CARGO_TOOLCHAIN) };
     // Only rustup's own proxy reads the file, and launchCheck puts it first on PATH.
     if (rustupCargo(req.env) === null) return { refusal: proxyMissingRefusal(req) };
     const [command = CARGO_TOOLCHAIN.bin, ...args] = argvOf(req.tool, req.args);
-    const channel = declared?.toolchain?.channel;
-    const version = channel !== undefined && isExactChannel(channel) ? { version: channel } : {};
-    return { command, args, env: MISE_NO_INSTALL, pin: { source: 'rust-toolchain', ...version } };
+    return { command, args, env: MISE_NO_INSTALL, pin: { source: 'rust-toolchain', ...exactRelease(toolchain) } };
   },
 };
+
+/** The release a toolchain file pins, as a pin's `version`: none where it names a channel that moves, such as `stable`. */
+function exactRelease(declared: RustToolchainDeclaration | null): { version?: string } {
+  const channel = declared?.channel;
+  return channel !== undefined && isExactChannel(channel) ? { version: channel } : {};
+}
 
 /**
  * Run a component a toolchain file pins with no rustup on `PATH` to read the
@@ -396,19 +400,13 @@ const SOURCES: { readonly [K in PinSourceName]?: Source } = {
  * declared the tool.
  */
 function viaToolchain(req: ToolRequest, toolchain: Tool, args: readonly string[]): Launch {
-  const asked = { ...req, tool: toolchain };
-  const pinned = overrideOf(req, toolchain);
-  if (pinned !== null) return runOverride(asked, pinned, [toolchain.bin, ...args]);
-  const declared = miseDeclaration(req.cwd, req.repo, toolchain.mise ?? [toolchain.bin]);
-  if (declared === null) {
-    if (findOnPath(toolchain.bin, req.env) === null) return { refusal: toolchainMissingRefusal(req, toolchain) };
-    return { command: toolchain.bin, args: [...args], env: MISE_NO_INSTALL, pin: { source: 'path' } };
+  const asked: ToolRequest = { ...req, tool: toolchain, args };
+  for (const source of [OVERRIDE, MISE]) {
+    const declared = source.declares(asked);
+    if (declared !== null) return source.run(asked, declared);
   }
-  const mise = findOnPath('mise', req.env);
-  if (mise === null) return { refusal: miseMissingRefusal(asked, declared) };
-  const can = miseCanRun(mise, toolchain.bin, req.cwd, req.env);
-  if (!can.ok) return { refusal: miseInactiveRefusal(asked, declared, can) };
-  return { command: 'mise', args: ['exec', '--', toolchain.bin, ...args], env: MISE_NO_INSTALL, pin: misePin(can) };
+  if (findOnPath(toolchain.bin, req.env) === null) return { refusal: toolchainMissingRefusal(req, toolchain) };
+  return { command: toolchain.bin, args: [...args], env: MISE_NO_INSTALL, pin: { source: 'path' } };
 }
 
 /** True for a pin source the launcher can read, `path` included. */

@@ -88,6 +88,13 @@ describe('auditLevelFromArgs', () => {
     expect(auditLevelFromArgs(['audit', '--audit-level=critical'])).toBe('critical');
     expect(auditLevelFromArgs(['audit', '--json'])).toBe('low');
     expect(auditLevelFromArgs(['audit', '--audit-level=sideways'])).toBe('low');
+    expect(auditLevelFromArgs(['audit', '--audit-level'])).toBe('low');
+  });
+
+  test('reads a level in two words, and the last of several, as pnpm does', () => {
+    expect(auditLevelFromArgs(['audit', '--audit-level', 'high', '--json'])).toBe('high');
+    expect(auditLevelFromArgs(['audit', '--audit-level=low', '--audit-level', 'critical'])).toBe('critical');
+    expect(auditLevelFromArgs(['audit', '--audit-level', 'critical', '--audit-level=low'])).toBe('low');
   });
 });
 
@@ -194,6 +201,11 @@ describe('checkSecurity', () => {
     expect(outcome.exit_code).toBe(-1);
     expect(outcome.stderr).toContain('no readable JSON verdict');
     expect(outcome.stderr).toContain('ECONNREFUSED');
+  });
+
+  test('an audit that never finished reports why, as any check does', async () => {
+    const timedOut = { ok: false, exit_code: -1, stdout: '', stderr: 'timed out after 5s\n' };
+    expect(await checkSecurity({ cwd: '/tmp', command: 'pnpm', args: DEFAULT_ARGS, spawn: () => Promise.resolve(timedOut) })).toEqual(timedOut);
   });
 
   test("pnpm's own error JSON is could-not-verify, with its message as the first-line reason", async () => {

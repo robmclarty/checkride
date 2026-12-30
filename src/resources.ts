@@ -19,6 +19,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { runtime } from './channel.js';
+import { parseRecord } from './json.js';
 
 /**
  * The package root: one level above this module, whether it runs from `src/`
@@ -40,4 +41,10 @@ function packageFile(relPath: string): string {
  */
 export function readResource(relPath: string): string {
   return (runtime().asset ?? packageFile)(relPath);
+}
+
+/** The version of this checkride, which its own `package.json` names. */
+export function packageVersion(): string {
+  const version = parseRecord(readResource('package.json'))?.['version'];
+  return typeof version === 'string' ? version : '0.0.0';
 }

@@ -47,9 +47,13 @@ patterns = ["src/domains/*/reader.ts"]
 name = "schemas"
 patterns = ["src/domains/*/schema.ts"]
 
+# fallow judges an import through a barrel by the file behind it, so without
+# `publicFiles` the app importing a domain's index.ts would count as importing
+# its writer. A direct import of the writer still fails.
 [[boundaries.zones]]
 name = "surfaces"
 patterns = ["src/domains/*/index.ts"]
+publicFiles = ["src/domains/*/index.ts"]
 
 [[boundaries.zones]]
 name = "reports"

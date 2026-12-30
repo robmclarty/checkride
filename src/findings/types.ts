@@ -27,23 +27,23 @@ export type CheckOutput = { readonly stdout: string; readonly stderr: string };
 export type Argv = readonly string[] | undefined;
 
 /**
- * What a parser reads besides the raw text: the argv the check ran with, and
- * the base each path the tool printed is rebased from (R12.4).
+ * What a parser reads besides the raw text: the argv the check ran with, the
+ * base each path the tool printed is rebased from (R12.4), and, where the repo
+ * root is known, `read`, for an answer that turns on the check's own config:
+ * a file by its path from the check's root, or `null` for one it can't read.
+ * `contextOf` in `context.ts` builds one.
  */
-export type ParseContext = PathBase & { readonly argv: Argv };
+export type ParseContext = PathBase & { readonly argv: Argv; readonly read?: (path: string) => string | null };
 
 /**
  * What `stoppedShort` reads besides the findings: their context, and, from a
- * run, both streams the check printed, the version its tool's pin named when
- * the run recorded one, and `read`, which reads a file of the check's from
- * its root, `null` for one it can't, for a hook whose answer turns on the
- * check's own config. A reader with no run leaves those out, and a hook then
- * judges by the findings and the argv alone.
+ * run, both streams the check printed, and the version its tool's pin named
+ * when the run recorded one. A reader with no run leaves those out, and a hook
+ * then judges by the findings and the argv alone.
  */
 export type RunContext = ParseContext & {
   readonly output?: CheckOutput;
   readonly toolVersion?: string | undefined;
-  readonly read?: (path: string) => string | null;
 };
 
 /**
@@ -89,6 +89,10 @@ export type KeyedFinding = {
  * would read as fixed, while `checkride/findings` serves every finding it
  * read, as it does a run that timed out.
  *
+ * `reportDecides` is for a tool that exits 0 over findings that gate, as
+ * clippy does under `-W warnings`: whether a run under `argv` is one, so its
+ * report says whether the check passed and its exit code doesn't.
+ *
  * `printed` is for a parser whose key leaves part of a finding's message out,
  * as tsc's writes each quoted span `'…'`, so the key no longer says which name
  * or type the finding is about: the finding as its tool printed it, which a
@@ -100,6 +104,7 @@ export type Parser = {
   readonly parse: (raw: string, context: ParseContext) => readonly KeyedFinding[] | null;
   readonly parseOnly?: true;
   readonly stoppedShort?: (findings: readonly KeyedFinding[], context: RunContext) => string | null;
+  readonly reportDecides?: (argv: Argv) => boolean;
   readonly printed?: (finding: KeyedFinding) => string;
 };
 

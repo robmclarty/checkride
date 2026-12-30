@@ -50,6 +50,29 @@ function classMembers(members: { path: string; line?: number; col?: number }[]):
   });
 }
 
+/** `raw` with `rest` beside its findings, as fallow 3.55.0 reports its gates and its diagnostics. */
+function withRest(raw: string, rest: Record<string, unknown>): string {
+  return JSON.stringify({ ...(JSON.parse(raw) as Record<string, unknown>), ...rest });
+}
+
+/** What fallow reports of `src/b.ts`, which doesn't parse, with its `parse-error` gate failed, enforced or not. */
+function unparsed(enforced: boolean): Record<string, unknown> {
+  return {
+    gate_outcomes: { 'parse-error': { status: 'fail', enforced, observed: 1, files: [{ path: 'src/b.ts', error_count: 1, panicked: true }] } },
+    workspace_diagnostics: [{ path: 'src/b.ts', kind: 'source-parse-degraded', error_count: 1, panicked: true }],
+  };
+}
+
+/** A report of one name exported under two others at `line`. */
+function alias(line: number): string {
+  return JSON.stringify({
+    schema_version: 12,
+    kind: 'dead-code',
+    total_issues: 1,
+    duplicate_export_aliases: [{ path: 'src/index.tsx', local_name: 'shared', aliases: ['one', 'two'], line, col: 13 }],
+  });
+}
+
 /** Capture a baseline entry the way `checkride baseline` does: the slot's keys, each counted. */
 function capture(raw: string): BaselineEntry {
   const { findings } = fallowVerdict(raw, null);
@@ -117,6 +140,20 @@ describe('fallowVerdict (unreadable report → loud failure, never a silent pass
     expect(v.reason).toBe('unsupported fallow schema_version 4; checkride reads schema_version 7 and later. Upgrade fallow: `pnpm up fallow`.');
   });
 
+  test('what fallow 4 took from fallow 3, a command or a table of its config, is told in its own words, which name what to run instead', () => {
+    // Both verbatim from fallow 4.1.0, but for the folder: `fallow dupes`, and a fallow.toml written for fallow 3.
+    const removed = { protocol_version: 1, schema_version: 1, error: true, message: 'error: `fallow dupes` was removed. Use `fallow duplication --format json --quiet`.', exit_code: 2 };
+    const config = { protocol_version: 1, schema_version: 1, error: true, message: 'Failed to parse /repo/fallow.toml: duplicates was removed in v4. Use duplication. Run `fallow migrate v4` to preview, then `fallow migrate v4 --write`.', exit_code: 2 };
+    for (const report of [removed, config]) {
+      expect(fallowVerdict(JSON.stringify(report), null)).toMatchObject({ ok: false, observed: false, stopped: true, reason: `fallow could not run: ${report.message}` });
+    }
+  });
+
+  test('a format later than fallow 4 fails, with the pin that works', () => {
+    const report = { kind: 'dead-code', protocol_version: 2, schema_version: 1, version: '5.0.0', total_findings: 0, findings: [] };
+    expect(fallowVerdict(JSON.stringify(report), null)).toMatchObject({ ok: false, observed: false, reason: expect.stringMatching(/^unsupported fallow 5\.0\.0; .*`pnpm add -D fallow@4`\.$/) });
+  });
+
   test("fallow's own error report says why fallow couldn't run, and marks the check as stopped, not as findings (#8)", () => {
     const bad = JSON.stringify({ error: true, message: 'invalid value: integer `1000000`, expected u16 in /repo/fallow.toml', exit_code: 2 });
     const v = fallowVerdict(bad, null);
@@ -154,6 +191,15 @@ describe('fallowVerdict (unreadable report → loud failure, never a silent pass
     const v = fallowVerdict(JSON.stringify({ schema_version: 7, kind: 'dead-code', summary: {} }), null);
     expect(v.ok).toBe(false);
     expect(v.reason).toContain('total_issues');
+  });
+
+  test.each([
+    ['a dupes report with no clone_groups', { schema_version: 7, kind: 'dupes' }, 'fallow dupes JSON missing clone_groups'],
+    ['a health report with no findings', { schema_version: 7, kind: 'health' }, 'fallow health JSON missing findings'],
+    ['a report that names no schema', { kind: 'health', findings: [] }, 'fallow JSON has no schema_version'],
+    ['JSON that is no object', [], 'fallow output was not a JSON object'],
+  ])('%s fails rather than reading clean', (_, report, reason) => {
+    expect(fallowVerdict(JSON.stringify(report), null)).toMatchObject({ ok: false, observed: false, reason });
   });
 });
 
@@ -281,6 +327,18 @@ describe('fallowVerdict (with baseline)', () => {
     expect(v.ok).toBe(false); // cannot be masked green: one finding is untracked
     expect(v.reason).toBe("2 finding(s), 1 checkride can't key (unused_store_members), so the baseline can't mask the check");
   });
+
+  test.each([
+    ['a clone group with no fingerprint', { kind: 'dupes', clone_groups: [{ fingerprint: 'dup:aaaa' }, {}] }, 'clone_groups'],
+    ['a health finding that is no object', { kind: 'health', findings: [{ path: 'src/x.ts', name: 'tangled' }, null] }, 'findings'],
+  ])('%s is counted, and blocks masking to green', (_, report, list) => {
+    const raw = JSON.stringify({ schema_version: 7, ...report });
+    expect(fallowVerdict(raw, capture(raw))).toMatchObject({
+      ok: false,
+      baselined: 1,
+      reason: `2 finding(s), 1 checkride can't key (${list}), so the baseline can't mask the check`,
+    });
+  });
 });
 
 describe('fallowVerdict (boundary and package findings key, so a baseline masks them, #23)', () => {
@@ -320,11 +378,85 @@ describe('fallowVerdict (boundary and package findings key, so a baseline masks 
   });
 });
 
+describe("fallowVerdict (a gate of fallow's own fails the check, and a file it couldn't read keeps its keys)", () => {
+  const ONE = deadCode([['unused_files', 'src/a.ts']]);
+
+  test('a failed gate is red with no finding at all, and its reason names it', () => {
+    const gate = 'a failed `parse-error` gate (src/b.ts)';
+    expect(fallowVerdict(withRest(deadCode([]), unparsed(true)), null)).toMatchObject({ ok: false, reason: gate, untracked: gate, gated: true, observed: true });
+    expect(fallowVerdict(withRest(ONE, unparsed(true)), null).reason).toBe(`1 finding(s), and ${gate}`);
+  });
+
+  test('a baseline that holds every finding masks none of it', () => {
+    const v = fallowVerdict(withRest(ONE, unparsed(true)), capture(ONE));
+    expect(v).toMatchObject({ ok: false, baselined: 1, newKeys: [], reason: "a failed `parse-error` gate (src/b.ts), so the baseline can't mask the check" });
+  });
+
+  test("a gate that isn't enforced fails nothing", () => {
+    expect(fallowVerdict(withRest(deadCode([]), unparsed(false)), null)).toMatchObject({ ok: true, reason: null });
+    expect(fallowVerdict(withRest(ONE, unparsed(false)), capture(ONE))).toMatchObject({ ok: true, baselined: 1 });
+    expect(fallowVerdict(withRest(deadCode([]), unparsed(false)), null)).not.toHaveProperty('gated');
+  });
+
+  test("a file fallow couldn't read keeps each key that names it, at its count, and a fixed key elsewhere goes", () => {
+    const entry = { keys: ['dead-code:unused_exports:src/b.ts:held', 'dead-code:unused_files:src/a.ts', 'dead-code:unused_files:src/gone.ts'], counts: { 'dead-code:unused_exports:src/b.ts:held': 2 } };
+    const v = fallowVerdict(withRest(ONE, unparsed(false)), entry);
+    expect([...v.findings]).toEqual([['dead-code:unused_files:src/a.ts', 1], ['dead-code:unused_exports:src/b.ts:held', 2]]);
+    expect(v).toMatchObject({ ok: true, baselined: 1 }); // What the report shows, not what it may hide.
+  });
+
+  test("each of two files it couldn't read keeps its keys", () => {
+    const [b, c] = ['src/b.ts', 'src/c.ts'].map((path) => ({ path, kind: 'source-parse-degraded' }));
+    const entry = { keys: ['dead-code:unused_exports:src/b.ts:held', 'dead-code:unused_exports:src/c.ts:held'] };
+    expect([...fallowVerdict(withRest(deadCode([]), { workspace_diagnostics: [b, c] }), entry).findings.keys()]).toEqual(entry.keys);
+  });
+
+  test("a baseline captured before a finding's name was read still masks it, under the position it was keyed on", () => {
+    const old = { keys: ['dead-code:duplicate_export_aliases:src/index.tsx:3:13'] };
+    expect(fallowVerdict(alias(3), old)).toMatchObject({ ok: true, baselined: 1, newKeys: [] });
+    // Moved, the old key no longer finds it, as it never did; a capture now keys the name, which an edit above leaves alone.
+    expect(fallowVerdict(alias(4), old).newKeys).toEqual(['dead-code:duplicate_export_aliases:src/index.tsx:shared']);
+    expect(fallowVerdict(alias(4), capture(alias(3)))).toMatchObject({ ok: true, baselined: 1 });
+    // A finding fallow gave a line and no column was keyed on its line alone.
+    const override = JSON.stringify({
+      schema_version: 12,
+      kind: 'dead-code',
+      total_issues: 1,
+      unused_dependency_overrides: [{ path: 'package.json', raw_key: 'lodash', line: 9 }],
+    });
+    expect(fallowVerdict(override, { keys: ['dead-code:unused_dependency_overrides:package.json:9'] })).toMatchObject({ ok: true, baselined: 1 });
+  });
+});
+
 // ---------------------------------------------------------------------------
 // A key collision must only COARSEN the baseline, never disable it. Regression
 // for the bug where a single duplicate fingerprint tripped a size-comparison
 // guard and left the whole slot permanently red after `checkride baseline`.
 // ---------------------------------------------------------------------------
+
+describe('fallowVerdict (a baseline captured under fallow 3 holds under fallow 4)', () => {
+  const three = JSON.parse(fixture('findings-fallow-3.json')) as Record<string, Record<string, unknown>>;
+  const four = JSON.parse(fixture('findings-fallow-4.json')) as Record<string, Record<string, unknown>>;
+
+  test.each([['dead', 26], ['dupes', 1], ['health', 3]])('%s: every finding stays grandfathered, and none is new', (slot, count) => {
+    const entry = capture(JSON.stringify(three[slot]));
+    expect(fallowVerdict(JSON.stringify(four[slot]), null)).toMatchObject({ ok: false, reason: `${count} finding(s)` });
+    expect(fallowVerdict(JSON.stringify(four[slot]), entry)).toMatchObject({ ok: true, baselined: count, newKeys: [], excess: [] });
+  });
+
+  test('an upgrade masks nothing new: one finding more is one new key', () => {
+    const { findings, ...rest } = four['dupes'] ?? {};
+    const more = { rule: 'code-duplication', details: { instances: [], fingerprint: 'dup:00000000deadbeef' } };
+    const raw = JSON.stringify({ ...rest, findings: [...(findings as unknown[]), more] });
+    expect(fallowVerdict(raw, capture(JSON.stringify(three['dupes'])))).toMatchObject({ ok: false, baselined: 1, newKeys: ['dupes:dup:deadbeef'] });
+  });
+
+  test("a gate fallow 4 couldn't judge fails the check, and no baseline masks it", () => {
+    const raw = JSON.stringify({ kind: 'health', protocol_version: 1, findings: [], exit_code: 2, gate_outcomes: { 'health-min-score': { status: 'skipped', enforced: true } } });
+    expect(fallowVerdict(raw, null)).toMatchObject({ ok: false, observed: true, reason: 'an unmeasured `health-min-score` gate' });
+    expect(fallowVerdict(raw, { keys: [] })).toMatchObject({ ok: false, reason: "an unmeasured `health-min-score` gate, so the baseline can't mask the check" });
+  });
+});
 
 describe("fallowVerdict (a target's keys name files from the repo root, D50)", () => {
   test("a baseline of repo-root-relative keys masks the same findings run from the target's root", () => {
@@ -493,6 +625,21 @@ describe('runChecks — the fallow (dead) slot gates on findings, not the exit c
     expect(lines.join('')).toContain("2 finding(s), 1 checkride can't key (future_cycles), so the baseline can't mask the check");
   });
 
+  test("a gate of fallow's own that failed is the entry's reason, whatever fallow's exit code", async () => {
+    const stdout = JSON.stringify({
+      schema_version: 12,
+      kind: 'dead-code',
+      total_issues: 1,
+      unused_files: [{ path: 'src/a.ts' }],
+      gate_outcomes: { 'parse-error': { status: 'fail', enforced: true, observed: 1, files: [{ path: 'src/b.ts' }] } },
+    });
+    const reasonOf = async (baseline: Baseline | null): Promise<unknown> => (await run(staticRunner({ ok: false, exit_code: 1, stdout }), baseline)).summary.checks[0];
+    expect(await reasonOf(null)).toMatchObject({ ok: false, exit_code: 1, reason: '1 finding(s), and a failed `parse-error` gate (src/b.ts)' });
+    expect(await reasonOf({ schema_version: 1, slots: { dead: ['dead-code:unused_files:src/a.ts'] } })).toMatchObject({
+      ok: false, baselined: 1, reason: "a failed `parse-error` gate (src/b.ts), so the baseline can't mask the check",
+    });
+  });
+
   test('a report it never got says what stopped fallow beneath the status line: the install pnpm needs, or a timeout', async () => {
     const lines: string[] = [];
     const stderr = { write: (text: string) => { lines.push(text); return true; } };
@@ -506,6 +653,20 @@ describe('runChecks — the fallow (dead) slot gates on findings, not the exit c
     expect(missing).not.toContain('did not emit valid JSON');
     const timedOut = await said(() => Promise.resolve({ ok: false, exit_code: -1, stdout: '', stderr: 'timed out after 600s\n' }));
     expect(timedOut).toContain('timed out after 600s');
+  });
+
+  test('a run that timed out or was killed is red for that, whatever report it had printed', async () => {
+    const grandfathered: Baseline = { schema_version: 1, slots: { dead: ['dead-code:unused_files:src/a.ts'] } };
+    const printed = deadCode([['unused_files', 'src/a.ts']]);
+    for (const stdout of [deadCode([]), printed]) {
+      const timedOut: CheckRunner = () => Promise.resolve({ ok: false, exit_code: -1, stdout, stderr: 'timed out after 60s\n' });
+      // oxlint-disable-next-line no-await-in-loop -- both runs write the one directory.
+      expect((await run(timedOut, grandfathered)).summary.checks[0]).toMatchObject({ ok: false, exit_code: -1, reason: 'timed out after 60s' });
+    }
+    const killed: CheckRunner = () => Promise.resolve({ ok: false, exit_code: -1, signal: 'SIGKILL', stdout: printed, stderr: '' });
+    const dead = (await run(killed, grandfathered)).summary.checks[0];
+    expect(dead).toMatchObject({ ok: false, exit_code: -1, reason: 'killed by SIGKILL' });
+    expect(dead?.baselined).toBeUndefined();
   });
 
   test("fallow's own error report records could-not-verify, exit -1, with fallow's message as the reason (#8)", async () => {

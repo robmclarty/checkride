@@ -14,40 +14,43 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync, lstatSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
 import type { Adapter, Slot } from './adapters.js';
-import { ADAPTERS, SLOTS } from './adapters.js';
-import type { DocInput } from './snippets.js';
-import { planSnippets, selectDocFiles } from './snippets.js';
+import { ADAPTERS, SLOTS, TARGET_SLOTS } from './adapters.js';
+import { discoverDocs, planSnippets } from './snippets.js';
 import type { HookFile, HookName } from './agent-setup/index.js';
 import { detectHarnesses, writeCursorSkills, writeHooks } from './agent-setup/index.js';
 import type { HarnessName } from './gate.js';
 import { writeFileAtomic } from './atomic.js';
 import type { Tally } from './baseline/index.js';
-import { BASELINE_FILE, isFingerprintable, stoppedShortReason, tallied } from './baseline/index.js';
-import { observedChecks, runBaseline } from './baseline-command.js';
+import { BASELINE_FILE, isFingerprintable, tallied } from './baseline/index.js';
+import { observedChecks, runBaseline, stoppedShort } from './baseline-command.js';
 import type { Host } from './channel.js';
 import { currentHost, hasBinary, hostName, MISE_IDS } from './channel.js';
 import { claudeMd, claudeMdEdit, STANZA_BEGIN_PREFIX } from './claude-md.js';
-import type { CheckrideConfig, CustomCheck, SlotConfig } from './config.js';
+import type { CheckrideConfig, CustomCheck, ResolvedCheck, SlotConfig } from './config.js';
 import { configSchemaUrl, configuredBy, loadConfig, resolveChecks, tsTargets, validateConfigObject } from './config.js';
-import { isRecord } from './json.js';
+import { errorMessage } from './errors.js';
+import type { JsonRecord } from './json.js';
+import { inStyleOf, isRecord, keysOf, withoutMark } from './json.js';
 import type { CheckOutcome } from './links.js';
 import type { CheckRun, Out, SummaryCheck } from './orchestrator/index.js';
-import { runChecks, selectChecks } from './orchestrator/index.js';
+import { NULL_OUT, runChecks, selectChecks } from './orchestrator/index.js';
 import type { EntryLike, PackageManager } from './launch/index.js';
-import { detectPackageManager, entryCheckride, entryText, entryTextWith, failureLine, resolveEntry, setupHint } from './launch/index.js';
-import { PACKS } from './packs/index.js';
-import { readResource } from './resources.js';
+import { detectPackageManager, entryCheckride, entryText, entryTextWith, failureLine, jsLockfileDeclares, resolveEntry, setupHint } from './launch/index.js';
+import { packNamed, PACKS } from './packs/index.js';
+import { readTextAsync } from './read.js';
+import { packageVersion, readResource } from './resources.js';
 import { readRawConfig, writeTargetChange } from './target-files.js';
 import type { ProposedTarget, TargetChange, Unreached } from './targets/index.js';
 import {
   addTarget,
   checkName,
+  declaresTargets,
   discoverTargets,
   findUnreached,
   ignoreToolsRoot,
@@ -154,6 +157,8 @@ export type InitResult = {
   removed: string[];
   skipped: string[];
   disabled: string[];
+  /** Existing mode: failing slots the repo's own config runs, which `init` leaves on, since it edits no entry it didn't write. */
+  kept: string[];
   /** Slots whose failing debt was grandfathered into the baseline (`--baseline`). */
   grandfathered: string[];
   /**
@@ -181,8 +186,6 @@ export type InitResult = {
  * reaches a verdict once that's fixed, rather than once the repo is set up.
  */
 export type ProbeFailure = { slot: string; kind: 'setup' | 'findings' | 'failed'; cause: string; stopped?: true };
-
-const NULL_OUT: Out = { write: () => true };
 
 /**
  * Run the adopted checks once, under `config`, which may not be on disk yet;
@@ -215,9 +218,7 @@ export type Probed = { outcome: CheckOutcome; keyed: boolean; keys: Tally | null
 /** The probe's failure for one check, from its run and the keys a capture would observe of it. */
 function failureOf(check: SummaryCheck, run: CheckRun | undefined, keyed: ReadonlyMap<string, Tally | null>, cwd: string): ProbeFailure {
   const outcome = run?.outcome ?? { ok: false, exit_code: check.exit_code ?? 1, stdout: '', stderr: '' };
-  const stopped = run !== undefined && outcome.exit_code !== -1
-    ? stoppedShortReason(run.adapter.name, run.outcome, [run.adapter.command, ...run.adapter.args], run.root, cwd)
-    : null;
+  const stopped = stoppedShort(run, cwd);
   const probed: Probed = { outcome, keyed: keyed.has(check.name), keys: keyed.get(check.name) ?? null, reason: check.reason };
   return classifyProbe(check.name, stopped === null ? probed : { ...probed, stopped });
 }
@@ -227,40 +228,31 @@ function firstLine(text: string): string | null {
   return text.split('\n').map((line) => line.trim()).find((line) => line !== '') ?? null;
 }
 
-/** How a probe names an exit it can say nothing more about. */
-const exited = (outcome: CheckOutcome): string => `exited ${outcome.exit_code}`;
-
 /**
- * How a failing probe is classed, the first that matches: a refusal, a
- * missing piece of setup its output names, a run whose tool stopped short of
- * some errors (marked `stopped`, named by why), or a run that reached no
- * verdict (exit -1, or keyed output its parser couldn't read) is `setup`;
- * findings its parser keyed are `findings`; anything else, `failed`. Each
- * names its cause as the run's own status line would.
+ * Class one failing probe, the first that matches: a refusal, a missing piece
+ * of setup its output names, a run whose tool stopped short of some errors
+ * (marked `stopped`, named by why), or a run that reached no verdict (exit -1,
+ * or keyed output its parser couldn't read) is `setup`; findings its parser
+ * keyed are `findings`; anything else, `failed`. Each names its cause as the
+ * run's own status line would.
  */
-const PROBE_CLASSES: readonly { kind: ProbeFailure['kind']; stopped?: true; matches: (p: Probed) => boolean; cause: (p: Probed) => string }[] = [
-  { kind: 'setup', matches: (p) => p.outcome.refusal !== undefined, cause: (p) => p.outcome.refusal ?? exited(p.outcome) },
-  { kind: 'setup', matches: (p) => setupHint(p.outcome) !== null, cause: (p) => setupHint(p.outcome) ?? exited(p.outcome) },
-  { kind: 'setup', stopped: true, matches: (p) => p.stopped !== undefined, cause: (p) => p.stopped ?? exited(p.outcome) },
-  {
-    kind: 'setup',
-    matches: (p) => p.outcome.exit_code === -1 || (p.keyed && p.keys === null),
-    cause: (p) => failureLine(p.outcome) ?? firstLine(p.outcome.stderr) ?? exited(p.outcome),
-  },
-  { kind: 'findings', matches: (p) => p.keys !== null && p.keys.size > 0, cause: (p) => `${p.keys === null ? 0 : tallied(p.keys)} finding(s)` },
-];
-
-/** Class one failing probe ({@link PROBE_CLASSES}), `failed` with its reason or its exit when no other class matches. */
-export function classifyProbe(slot: string, probed: Probed): ProbeFailure {
-  const match = PROBE_CLASSES.find((c) => c.matches(probed));
-  if (match === undefined) return { slot, kind: 'failed', cause: probed.reason ?? exited(probed.outcome) };
-  return { slot, kind: match.kind, cause: match.cause(probed), ...(match.stopped === true ? { stopped: true } : {}) };
+export function classifyProbe(slot: string, { outcome, keyed, keys, reason, stopped }: Probed): ProbeFailure {
+  const exited = `exited ${outcome.exit_code}`;
+  const setup = outcome.refusal ?? setupHint(outcome);
+  if (setup !== null) return { slot, kind: 'setup', cause: setup };
+  if (stopped !== undefined) return { slot, kind: 'setup', cause: stopped, stopped: true };
+  if (outcome.exit_code === -1 || (keyed && keys === null)) return { slot, kind: 'setup', cause: failureLine(outcome) ?? firstLine(outcome.stderr) ?? exited };
+  if (keys !== null && keys.size > 0) return { slot, kind: 'findings', cause: `${tallied(keys)} finding(s)` };
+  return { slot, kind: 'failed', cause: reason ?? exited };
 }
 
 /** The probe's answers as failures, a bare name read as a check that `failed` for no cause given. */
 function probeAnswers(answers: readonly (string | ProbeFailure)[]): ProbeFailure[] {
   return answers.map((a) => (typeof a === 'string' ? { slot: a, kind: 'failed', cause: '' } : a));
 }
+
+/** The config file `init` writes and reads. */
+const CONFIG_FILE = 'checkride.config.json';
 
 export type InventoryEntry = { slot: string; status: 'adopted' | 'empty'; adapter: string | null };
 
@@ -564,19 +556,16 @@ function render(text: string, vars: Record<string, string>): string {
   return text.replace(/\{\{(\w+)\}\}/g, (_m, key: string) => vars[key] ?? '');
 }
 
+/** `name` as a constant's name, which can't open with a digit. */
 function constName(name: string): string {
   const id = name.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-  return id.length > 0 ? id : 'APP';
+  if (id === '') return 'APP';
+  return /^\d/.test(id) ? `APP_${id}` : id;
 }
 
-function productVersion(): string {
-  try {
-    const raw = readResource('package.json');
-    const pkg: { version?: string } = JSON.parse(raw);
-    return pkg.version ?? '0.1.0';
-  } catch {
-    return '0.1.0';
-  }
+/** `value` as a single-quoted TypeScript string. */
+function quoted(value: string): string {
+  return `'${value.replaceAll(/[\\']/g, '\\$&')}'`;
 }
 
 /**
@@ -592,7 +581,7 @@ function packageSpec(version: string): string {
 
 /** The version-pinned `$schema` URL a generated `checkride.config.json` names. */
 export function generatedSchemaUrl(): string {
-  return configSchemaUrl(productVersion());
+  return configSchemaUrl(packageVersion());
 }
 
 /** A generated `checkride.config.json`, in either mode: the version-pinned `$schema` pointer, then `checks`. */
@@ -673,8 +662,7 @@ function moduleStem(value: string): string {
 }
 
 function sourceModule(value: string): string {
-  const id = constName(value);
-  return `export const ${id} = '${value}';\n`;
+  return `export const ${constName(value)} = ${quoted(value)};\n`;
 }
 
 function barrel(value: string): string {
@@ -686,23 +674,24 @@ function smokeTest(value: string): string {
   return [
     "import { expect, test } from 'vitest';",
     '',
-    "import { " + id + " } from '../index.js';",
+    `import { ${id} } from '../index.js';`,
     '',
-    `test('${value} smoke', () => {`,
-    `  expect(${id}).toBe('${value}');`,
+    `test(${quoted(`${value} smoke`)}, () => {`,
+    `  expect(${id}).toBe(${quoted(value)});`,
     '});',
     '',
   ].join('\n');
 }
 
-function readme(name: string): string {
+/** A scaffold's README, which names the `command` the gate runs, padded to where its comment starts. */
+function readme(name: string, language: string, command: string): string {
   return [
     `# ${name}`,
     '',
-    'A TypeScript project verified by checkride.',
+    `A ${language} project verified by checkride.`,
     '',
     '```bash',
-    'pnpm check        # run the full pipeline; exit 0 = done',
+    `${command}# run the full pipeline; exit 0 = done`,
     '```',
     '',
     'See [AGENTS.md](./AGENTS.md) for the contract agents follow in this repository.',
@@ -710,9 +699,9 @@ function readme(name: string): string {
   ].join('\n');
 }
 
-function agentsMd(activeSlots: readonly string[]): string {
+function agentsMd(activeSlots: readonly string[], entry: EntryLike): string {
   const intro = ['# AGENTS.md', '', 'Instructions for any coding agent working in this repository.', ''].join('\n');
-  return applyStanza(intro, buildStanza(activeSlots));
+  return applyStanza(intro, buildStanza(activeSlots, entry));
 }
 
 const MIT = (year: number, holder: string): string =>
@@ -825,6 +814,9 @@ async function writePackage(w: Writer, dir: string, pkgName: string, value: stri
   await put(w, join(dir, 'tsconfig.json'), PACKAGE_TSCONFIG);
   await writeStarter(w, dir, value);
 }
+
+/** The slots and adapters a command resolves checks from. */
+type Catalogue = { slots: readonly Slot[]; adapters: readonly Adapter[] };
 
 /** The hook-writing slice of the init/agent-setup options. */
 type HookSelection = {
@@ -955,10 +947,10 @@ async function writeNewScaffold(w: Writer, s: NewScaffold): Promise<void> {
 
   await put(w, 'cspell.json', cspellWithName(s.name, s.scope));
   await put(w, 'package.json', rootPackageJson(s.fullName, s.license, s.author, collectDevDeps(scaffolded, s.checkrideSpec), s.shape !== 'flat'));
-  await put(w, 'checkride.config.json', configFile(checks));
+  await put(w, CONFIG_FILE, configFile(checks));
   await put(w, 'LICENSE', licenseText(s.license, s.author ?? s.fullName));
-  await put(w, 'README.md', readme(s.name));
-  await put(w, 'AGENTS.md', agentsMd(Object.keys(checks)));
+  await put(w, 'README.md', readme(s.name, 'TypeScript', 'pnpm check        '));
+  await put(w, 'AGENTS.md', agentsMd(Object.keys(checks), 'pnpm'));
   await put(w, 'CLAUDE.md', claudeMd());
 
   if (s.shape === 'flat') {
@@ -973,23 +965,19 @@ async function writeNewScaffold(w: Writer, s: NewScaffold): Promise<void> {
 }
 
 /**
- * Plan the scaffold on a dry writer and return the paths that already exist on
- * disk — the files `init` would clobber. The Stop hook is excluded: it merges
- * into `.claude/settings.json` idempotently rather than overwriting.
+ * Resolve the project name, scope, and derived scoped `fullName` for a new
+ * project. `--name @acme/app` reads as npm reads a package's name, as
+ * `--scope @acme --name app`, and a scope may leave off its `@`.
  */
-async function planCollisions(s: NewScaffold, cwd: string): Promise<string[]> {
-  const plan: Writer = { cwd, dryRun: true, written: [], removed: [] };
-  await writeNewScaffold(plan, s);
-  return plan.written.filter((rel) => existsSync(join(cwd, rel)));
-}
-
-/** Resolve the project name, scope, and derived scoped `fullName` for a new project. */
 function resolveProjectName(
   options: InitOptions,
   cwd: string,
 ): { name: string; scope: string | null; fullName: string } {
-  const name = options.name ?? (basename(cwd) || 'app');
-  const scope = options.scope ?? null;
+  const given = options.name ?? (basename(cwd) || 'app');
+  const [, own, bare] = /^(@[^/]+)\/(.+)$/.exec(given) ?? [];
+  const name = bare ?? given;
+  const owner = options.scope ?? own;
+  const scope = owner ? `@${owner.replace(/^@/, '')}` : null;
   return { name, scope, fullName: scope ? `${scope}/${name}` : name };
 }
 
@@ -1005,23 +993,23 @@ function resolveNewScaffold(options: InitOptions, cwd: string): NewScaffold {
     fullName,
     adapters: options.adapters ?? ADAPTERS,
     slots: options.slots ?? SLOTS,
-    checkrideSpec: options.checkrideSpec ?? packageSpec(productVersion()),
+    checkrideSpec: options.checkrideSpec ?? packageSpec(packageVersion()),
   };
 }
 
 /**
  * Overwrite protection: unless `force`, refuse rather than clobber any file
- * the scaffold would write. Planning on a dry writer first means a collision
- * bails before a single real byte is written — the refusal writes nothing.
+ * the scaffold would write. `write` runs on a dry writer first, so a collision
+ * bails before a single real byte is written. The agent hooks aren't in it:
+ * they merge into `.claude/settings.json` idempotently rather than overwriting.
  */
-async function assertNoCollisions(scaffold: NewScaffold, cwd: string, force: boolean): Promise<void> {
+async function assertNoCollisions(cwd: string, force: boolean, write: (plan: Writer) => Promise<unknown>): Promise<void> {
   if (force) return;
-  const collisions = await planCollisions(scaffold, cwd);
+  const plan: Writer = { cwd, dryRun: true, written: [], removed: [] };
+  await write(plan);
+  const collisions = plan.written.filter((rel) => existsSync(join(cwd, rel)));
   if (collisions.length > 0) {
-    throw new Error(
-      `init: refusing to overwrite ${collisions.length} existing file(s) (pass --force to overwrite):\n` +
-        collisions.map((c) => `  ${c}`).join('\n'),
-    );
+    throw new Error(`init: refusing to overwrite ${collisions.length} existing file(s) (pass --force to overwrite):\n${collisions.map((c) => `  ${c}`).join('\n')}`);
   }
 }
 
@@ -1036,9 +1024,14 @@ function reportNew(stdout: Out, shape: Shape, w: Writer, cwd: string): void {
   stdout.write(`  next: ${pm} install && ${pm} run check\n`);
 }
 
+/** What either new mode returns: a scaffold adopts nothing, so it leaves nothing off, on or grandfathered. */
+function newResult(shape: Shape, w: Writer): InitResult {
+  return { mode: 'new', shape, written: w.written, removed: w.removed, skipped: [], disabled: [], kept: [], grandfathered: [], setup: [], exitCode: 0 };
+}
+
 async function initNew(options: InitOptions, cwd: string): Promise<InitResult> {
   const scaffold = resolveNewScaffold(options, cwd);
-  await assertNoCollisions(scaffold, cwd, options.force ?? false);
+  await assertNoCollisions(cwd, options.force ?? false, (plan) => writeNewScaffold(plan, scaffold));
 
   const w: Writer = { cwd, dryRun: options.dryRun ?? false, written: [], removed: [] };
   await writeNewScaffold(w, scaffold);
@@ -1049,17 +1042,7 @@ async function initNew(options: InitOptions, cwd: string): Promise<InitResult> {
   await writeSkills(w, options);
 
   if (options.stdout) reportNew(options.stdout, scaffold.shape, w, cwd);
-  return {
-    mode: 'new',
-    shape: scaffold.shape,
-    written: w.written,
-    removed: w.removed,
-    skipped: [],
-    disabled: [],
-    grandfathered: [],
-    setup: [],
-    exitCode: 0,
-  };
+  return newResult(scaffold.shape, w);
 }
 
 // ----------------------------------------------------------------------------
@@ -1098,7 +1081,7 @@ type CheckridePin = { tools: string; setup: readonly string[]; note: string | nu
  * loads only from a file it trusts, so `mise trust` comes first there.
  */
 function checkridePin(host: Host): CheckridePin {
-  const version = productVersion();
+  const version = packageVersion();
   if (hasBinary(host)) return { tools: `"${MISE_IDS.binary}" = "${version}"\n`, setup: ['mise install'], note: null };
   return {
     tools: `node = "22.18.0"\n"${MISE_IDS.npm}" = { version = "${version}", allow_low_downloads = true }\n`,
@@ -1192,36 +1175,13 @@ function langMiseToml(lang: Exclude<Lang, 'ts'>, pin: CheckridePin): string {
  * repo slots beside it, and `requirePins`, since a new project starts pinned
  * (D41).
  */
-function langConfigFile(lang: Exclude<Lang, 'ts'>, checks: Record<string, SlotConfig>): string {
-  const config = {
+function langConfig(lang: Exclude<Lang, 'ts'>, checks: Record<string, SlotConfig>): Record<string, unknown> {
+  return {
     $schema: generatedSchemaUrl(),
     requirePins: true,
     targets: { [LANG_TARGET]: { lang, root: '.', checks } },
     checks: NODE_FREE_REPO_CHECKS,
   };
-  return `${JSON.stringify(config, null, 2)}\n`;
-}
-
-/** The names a language scaffold's checks run under: the target's, then the repo's. */
-function langCheckNames(checks: Record<string, SlotConfig>): string[] {
-  return [...Object.keys(checks).map((slot) => `${LANG_TARGET}:${slot}`), ...Object.keys(NODE_FREE_REPO_CHECKS)];
-}
-
-/** A language scaffold's README, which names the command the gate runs. */
-function langReadme(name: string, lang: Exclude<Lang, 'ts'>): string {
-  const language = lang === 'go' ? 'Go' : 'Rust';
-  return [
-    `# ${name}`,
-    '',
-    `A ${language} project verified by checkride.`,
-    '',
-    '```bash',
-    'mise exec -- checkride   # run the full pipeline; exit 0 = done',
-    '```',
-    '',
-    'See [AGENTS.md](./AGENTS.md) for the contract agents follow in this repository.',
-    '',
-  ].join('\n');
 }
 
 /** The derived inputs a language scaffold is generated from. */
@@ -1250,11 +1210,12 @@ async function writeLangScaffold(w: Writer, s: LangScaffold): Promise<string[]> 
   await put(w, '.rumdl.toml', readTemplate('repo/shared/rumdl.toml'));
   await put(w, '_typos.toml', readTemplate('repo/shared/typos.toml'));
   await put(w, 'mise.toml', langMiseToml(s.lang, s.pin));
-  await put(w, 'checkride.config.json', langConfigFile(s.lang, plan.checks));
+  const config = langConfig(s.lang, plan.checks);
+  await put(w, CONFIG_FILE, `${JSON.stringify(config, null, 2)}\n`);
   await put(w, 'LICENSE', licenseText(s.license, s.author ?? s.name));
-  await put(w, 'README.md', langReadme(s.name, s.lang));
-  const intro = ['# AGENTS.md', '', 'Instructions for any coding agent working in this repository.', ''].join('\n');
-  await put(w, 'AGENTS.md', applyStanza(intro, buildStanza(langCheckNames(plan.checks), { kind: 'mise' })));
+  await put(w, 'README.md', readme(s.name, s.lang === 'go' ? 'Go' : 'Rust', 'mise exec -- checkride   '));
+  const active = activeCheckSlots(w.cwd, SLOTS, ADAPTERS, validateConfigObject(config, join(w.cwd, CONFIG_FILE), w.cwd));
+  await put(w, 'AGENTS.md', agentsMd(active, { kind: 'mise' }));
   await put(w, 'CLAUDE.md', claudeMd());
   return [...s.pin.setup, ...plan.setup, 'mise exec -- checkride'];
 }
@@ -1279,33 +1240,18 @@ function langReport(scaffold: LangScaffold, w: Writer, next: readonly string[]):
  */
 async function initNewLang(options: InitOptions, cwd: string): Promise<InitResult> {
   const scaffold = resolveLangScaffold(options, cwd);
-  if (!(options.force ?? false)) {
-    const plan: Writer = { cwd, dryRun: true, written: [], removed: [] };
-    await writeLangScaffold(plan, scaffold);
-    const collisions = plan.written.filter((rel) => existsSync(join(cwd, rel)));
-    if (collisions.length > 0) {
-      throw new Error(`init: refusing to overwrite ${collisions.length} existing file(s) (pass --force to overwrite):\n${collisions.map((c) => `  ${c}`).join('\n')}`);
-    }
-  }
+  await assertNoCollisions(cwd, options.force ?? false, (plan) => writeLangScaffold(plan, scaffold));
   const w: Writer = { cwd, dryRun: options.dryRun ?? false, written: [], removed: [] };
   const next = await writeLangScaffold(w, scaffold);
   await writeHook(w, options);
   await writeSkills(w, options);
   if (options.stdout) options.stdout.write(langReport(scaffold, w, next));
-  return { mode: 'new', shape: scaffold.shape, written: w.written, removed: w.removed, skipped: [], disabled: [], grandfathered: [], setup: [], exitCode: 0 };
+  return newResult(scaffold.shape, w);
 }
 
 // ----------------------------------------------------------------------------
 // Existing-project mode
 // ----------------------------------------------------------------------------
-
-async function readIfExists(path: string): Promise<string | null> {
-  try {
-    return await readFile(path, 'utf8');
-  } catch {
-    return null;
-  }
-}
 
 // ----------------------------------------------------------------------------
 // Publish-ready bundle: the library path scaffolds the opt-in artifact
@@ -1329,43 +1275,24 @@ const SNIPPETS_POINTER =
   'snippets-dist: no tagged fences found — add a `<!-- snippet: check -->` marker above a ' +
   'ts/typescript fence in README.md or docs/*.md to enable the doc-snippet typecheck';
 
-type InitManifest = { scripts: ReadonlySet<string>; isLibrary: boolean };
+/** What the publish bundle asks of `package.json`: whether it has a `build` script, and whether it's a library that has one. */
+type InitManifest = { hasBuild: boolean; buildsLibrary: boolean };
 
-/**
- * Read package.json for the library path: its script names, and whether it is a
- * publishable library (declares an `exports`/`main` entry and is not private).
- */
-function readInitManifest(cwd: string): InitManifest {
-  try {
-    const pkg: { scripts?: Record<string, string>; exports?: unknown; main?: unknown; private?: boolean } =
-      JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'));
-    const hasEntry = pkg.exports !== undefined || (typeof pkg.main === 'string' && pkg.main.length > 0);
-    return { scripts: new Set(Object.keys(pkg.scripts ?? {})), isLibrary: hasEntry && pkg.private !== true };
-  } catch {
-    return { scripts: new Set(), isLibrary: false };
-  }
+/** The root `package.json` as the bundle reads it: a publishable library declares an `exports`/`main` entry and isn't private. */
+function initManifest(root: RootPackage | null): InitManifest {
+  const pkg = root?.pkg ?? {};
+  const hasEntry = pkg['exports'] !== undefined || (typeof pkg['main'] === 'string' && pkg['main'].length > 0);
+  const hasBuild = keysOf(pkg['scripts']).includes('build');
+  return { hasBuild, buildsLibrary: hasBuild && hasEntry && pkg['private'] !== true };
 }
 
 /**
  * True when README.md or a non-recursive docs/*.md carries at least one tagged
- * snippet fence — the signal that gates scaffolding `snippets-dist`.
- * Reuses the snippets module's pure discovery/plan primitives so the detection
- * matches what the slot itself checks.
+ * snippet fence — the signal that gates scaffolding `snippets-dist`. It reads
+ * and plans the docs as the slot itself does.
  */
 async function hasTaggedSnippets(cwd: string): Promise<boolean> {
-  let docsEntries: string[] = [];
-  try {
-    docsEntries = await readdir(join(cwd, 'docs'));
-  } catch {
-    // No docs/ directory — README.md alone can still carry a tagged fence.
-  }
-  const docs: DocInput[] = [];
-  for (const relPath of selectDocFiles(docsEntries)) {
-    // oxlint-disable-next-line no-await-in-loop -- a handful of docs; sequential keeps it simple.
-    const text = await readIfExists(join(cwd, relPath));
-    if (text !== null) docs.push({ relPath, text });
-  }
-  return planSnippets(docs).checked > 0;
+  return planSnippets(await discoverDocs(cwd)).checked > 0;
 }
 
 type PublishBundle = {
@@ -1374,6 +1301,9 @@ type PublishBundle = {
   /** The pointer to surface when snippets was requested but no tagged fence exists. */
   snippetsPointer: string | null;
 };
+
+/** The bundle as existing mode plans it, with the entries `--add` asked for that a repo's own config lacks and `init` leaves to it. */
+type InitBundle = PublishBundle & { unwritten: Record<string, string> };
 
 /**
  * Fold the requested publish slots into config entries, gating `build` on a
@@ -1403,28 +1333,20 @@ function planPublishBundle(
 }
 
 /**
- * Partition the `--add` list and the library signal into (a) the publish slots
- * to scaffold into `checks` and (b) the file-scaffold `--add` names left for
- * {@link addConfigs}. The library path — a buildable, publishable package —
- * requests the whole bundle; `--add` requests a named publish slot, or the
- * whole bundle via the `publish`/`bundle` alias.
+ * Partition the `--add` list into (a) the publish slots to scaffold into
+ * `checks`, each by name or the whole bundle by its `publish`/`bundle` alias,
+ * and (b) the file-scaffold names left for {@link addConfigs}.
  */
-function splitAdd(add: readonly string[], manifest: InitManifest): {
-  publishRequested: Set<string>;
-  fileAdds: string[];
-} {
-  const publishRequested = new Set<string>();
+function splitAdd(add: readonly string[]): { publishAdds: Set<string>; fileAdds: string[] } {
+  const publishAdds = new Set<string>();
   const fileAdds: string[] = [];
-  if (manifest.isLibrary && manifest.scripts.has('build')) {
-    for (const slot of PUBLISH_BUNDLE_SLOTS) publishRequested.add(slot);
-  }
   const bundleNames: ReadonlySet<string> = new Set(PUBLISH_BUNDLE_SLOTS);
   for (const name of add) {
-    if (PUBLISH_BUNDLE_ALIASES.has(name)) for (const slot of PUBLISH_BUNDLE_SLOTS) publishRequested.add(slot);
-    else if (bundleNames.has(name)) publishRequested.add(name);
+    if (PUBLISH_BUNDLE_ALIASES.has(name)) for (const slot of PUBLISH_BUNDLE_SLOTS) publishAdds.add(slot);
+    else if (bundleNames.has(name)) publishAdds.add(name);
     else fileAdds.push(name);
   }
-  return { publishRequested, fileAdds };
+  return { publishAdds, fileAdds };
 }
 
 /**
@@ -1439,18 +1361,21 @@ async function unreachedChecks(cwd: string, slots: readonly Slot[], adapters: re
 
 /**
  * The stanza's active-check list: the selection a default `checkride` run
- * makes, resolved config-aware from disk. `inventory()` is the wrong input
+ * makes, resolved config-aware, from disk unless `config` is one a scaffold
+ * is about to write. `inventory()` is the wrong input
  * here — it has detection semantics and never reads checkride.config.json, so
  * it under-reports the gate (opt-in slots the config opts in, custom checks)
  * to the exact audience the stanza exists to inform. Mirrors `doctor`'s
  * `defaultActive` derivation.
  */
-function activeCheckSlots(cwd: string, slots: readonly Slot[], adapters: readonly Adapter[]): string[] {
-  const resolved = resolveChecks({ slots, adapters, config: loadConfig(cwd), cwd });
+function activeCheckSlots(cwd: string, slots: readonly Slot[], adapters: readonly Adapter[], config: CheckrideConfig | null = loadConfig(cwd)): string[] {
   // A target's check is named `<target>:<slot>`, as `--only` takes it.
-  return selectChecks(resolved, {})
-    .filter((r) => r.adapter !== null)
-    .map(checkName);
+  return activeChecks(resolveChecks({ slots, adapters, config, cwd })).map(checkName);
+}
+
+/** The checks among `resolved` a default run runs. */
+function activeChecks(resolved: readonly ResolvedCheck[]): ResolvedCheck[] {
+  return selectChecks(resolved, {}).filter((r) => r.adapter !== null);
 }
 
 /**
@@ -1491,7 +1416,7 @@ const STANZA_REFUSALS: Record<'edited' | 'unstamped', string> = {
  */
 async function assertStanzaUnedited(cwd: string, body: string, opts: { force?: boolean }): Promise<void> {
   if (opts.force === true) return;
-  const existing = await readIfExists(join(cwd, 'AGENTS.md'));
+  const existing = await readTextAsync(join(cwd, 'AGENTS.md'));
   if (existing === null) return;
   const state = inspectStanza(existing, body);
   if (state === 'absent' || state === 'pristine') return;
@@ -1507,21 +1432,15 @@ async function assertStanzaUnedited(cwd: string, body: string, opts: { force?: b
 /**
  * Write (or refresh) the AGENTS.md stanza for `slots`, idempotently: it writes
  * only when the applied stanza differs from the current file, records the outcome
- * on `w`/`skipped`, and honours dry-run. Shared by `initExisting` and
- * `runAgentSetup` (both create-or-refresh the same stanza).
+ * on `w`/`skipped`, and honours dry-run.
  *
  * It rewrites the marked region unconditionally; whether that is allowed is
  * {@link assertStanzaUnedited}'s call, made before either caller writes anything.
  */
-async function writeAgentsStanza(
-  w: Writer,
-  cwd: string,
-  catalogue: { slots: readonly Slot[]; adapters: readonly Adapter[] },
-  pm: PackageManager,
-  skipped: string[],
-): Promise<void> {
+async function writeAgentsStanza(w: Writer, catalogue: Catalogue, pm: PackageManager, skipped: string[]): Promise<void> {
+  const { cwd } = w;
   const agentsPath = join(cwd, 'AGENTS.md');
-  const existing = await readIfExists(agentsPath);
+  const existing = await readTextAsync(agentsPath);
   const active = activeCheckSlots(cwd, catalogue.slots, catalogue.adapters);
   const notCovered = (await unreachedChecks(cwd, catalogue.slots, catalogue.adapters, loadConfig(cwd))).map(unreachedNote);
   const nextAgents = applyStanza(existing ?? '', buildStanza(active, resolveEntry(cwd, pm), proseExemplarsDir(cwd), notCovered));
@@ -1601,111 +1520,133 @@ const PACK_ADD_CONFIGS: Readonly<Record<string, Record<string, [string, string][
   },
 };
 
-/** The files `--add <slot>` scaffolds in a root of `pack`, and whether they're that pack's own, or `undefined` when there are none. */
-function addConfigsFor(pack: string, slot: string): { files: [string, string][]; own: boolean } | undefined {
+/** The files `--add <slot>` scaffolds in a root of `pack`, each with the template it comes from, or none when the pack has no blessed config for it. */
+function addFiles(pack: string, slot: string): readonly [string, string][] {
   const own = PACK_ADD_CONFIGS[pack]?.[slot];
-  if (own !== undefined) return { files: own, own: true };
-  const shared = ADD_CONFIGS[slot];
-  return shared === undefined || (pack !== PACKS.ts.name && addsTsOnly(slot)) ? undefined : { files: shared, own: false };
+  if (own !== undefined) return own;
+  return pack !== PACKS.ts.name && addsTsOnly(slot) ? [] : (ADD_CONFIGS[slot] ?? []);
+}
+
+/** The adapter whose config `--add <slot>` scaffolds in a root of `pack`: the first its pack fills the slot with, else the repo pack's. */
+function blessedAdapter(pack: string, slot: string): Adapter | undefined {
+  return [...(packNamed(pack)?.adapters ?? []), ...PACKS.repo.adapters].find((a) => a.slot === slot);
 }
 
 /**
- * The config that already configures `slot`'s blessed tool in a root of
- * `pack` at `dir`, such as `pyproject.toml: [tool.ruff]`, or `null`. A new
- * file there would hide that config, as a `ruff.toml` hides the table.
+ * The slots a tool other than the blessed one fills at the repo root, in a
+ * root of `pack`, each with that tool's name: `lint`, say, where a
+ * `biome.json` is, or the config names eslint. A config for the blessed tool
+ * would take the slot from it.
  */
-function configuredAt(dir: string, pack: string, slot: string): string | null {
-  const blessed = Object.values(PACKS).find((p) => p.name === pack)?.adapters.find((a) => a.slot === slot);
-  return blessed === undefined ? null : configuredBy(blessed, dir);
+function takenSlots(resolved: readonly ResolvedCheck[], pack: string): Map<string, string> {
+  const here = resolved.filter((r) => (r.root ?? '.') === '.' && [undefined, pack, PACKS.repo.name].includes(r.pack));
+  return new Map(here.flatMap(({ slot, adapter }) => (adapter === null || adapter.name === blessedAdapter(pack, slot)?.name ? [] : [[slot, adapter.name]])));
 }
 
 /**
- * What `--add <slot>` does in a root of `pack` at `dir`: the files to write,
- * or why it writes none, `configured` when that's because the root
- * configures the slot's tool already. A pack's own configs stand down there.
+ * Why `--add <slot>` leaves a root of `pack` at `dir` as it is, or `null`
+ * when the slot is empty: `taken` names the tool that fills it, or the root
+ * configures the blessed tool already, in a file a new one would hide, as a
+ * `ruff.toml` hides `pyproject.toml`'s `[tool.ruff]`.
  */
-function slotPlan(dir: string, pack: string, slot: string): { files: [string, string][]; own: boolean } | { skip: string; configured: boolean } {
-  const configs = addConfigsFor(pack, slot);
-  if (configs === undefined) return { skip: `--add ${slot} (no blessed config to scaffold)`, configured: false };
-  const by = configs.own ? configuredAt(dir, pack, slot) : null;
-  return by === null ? configs : { skip: `--add ${slot} (${by} configures it already)`, configured: true };
-}
-
-/** Write one slot's files, never over one that's there, and a pack's own file once however many slots share it. */
-async function writeSlotFiles(w: Writer, configs: { files: [string, string][]; own: boolean }, skipped: string[]): Promise<void> {
-  for (const [from, to] of configs.files) {
-    if (configs.own && w.written.includes(to)) continue;
-    if (existsSync(join(w.cwd, to))) skipped.push(`${to} (exists)`);
-    // oxlint-disable-next-line no-await-in-loop -- one-shot `--add` scaffolding: writes are independent and perf-irrelevant, kept sequential for a deterministic progress list.
-    else await put(w, to, readTemplate(from));
-  }
+function leftAlone(dir: string, pack: string, slot: string, taken: string | undefined): string | null {
+  if (taken !== undefined) return `--add ${slot} (${taken} fills it already)`;
+  const blessed = blessedAdapter(pack, slot);
+  const by = blessed === undefined || addFiles(pack, slot).length === 0 ? null : configuredBy(blessed, dir);
+  return by === null ? null : `--add ${slot} (${by} configures it already)`;
 }
 
 /**
  * `--add <slots>`: scaffold blessed-default configs for the named empty slots
- * in a root of `pack`, adding to `configured` each slot left because the root
- * configures its tool already.
+ * into `w`'s directory, a root of `pack`, never over a file that's there.
+ * `taken` names the tool that fills a slot already. Returns a line for each
+ * slot it left alone. Every slot is read before the first write, so a file
+ * two of them share is written once and counts for both.
  */
-async function addConfigs(
-  w: Writer,
-  add: readonly string[],
-  skipped: string[],
-  opts: { pack?: string; configured?: string[] } = {},
-): Promise<void> {
-  const pack = opts.pack ?? PACKS.ts.name;
-  for (const slot of add) {
-    const plan = slotPlan(w.cwd, pack, slot);
-    if ('skip' in plan) {
-      skipped.push(plan.skip);
-      if (plan.configured) opts.configured?.push(plan.skip);
-      continue;
-    }
-    // oxlint-disable-next-line no-await-in-loop -- one-shot `--add` scaffolding, kept sequential so a file two slots share is written once.
-    await writeSlotFiles(w, plan, skipped);
+async function addConfigs(w: Writer, add: readonly string[], skipped: string[], opts: { pack: string; taken?: ReadonlyMap<string, string> }): Promise<string[]> {
+  const plans = add.map((slot) => ({ slot, left: leftAlone(w.cwd, opts.pack, slot, opts.taken?.get(slot)) }));
+  const files = new Map(plans.filter(({ left }) => left === null).flatMap(({ slot }) => addFiles(opts.pack, slot).map(([from, to]) => [to, from])));
+  for (const [to, from] of files) {
+    if (existsSync(join(w.cwd, to))) skipped.push(`${to} (exists)`);
+    // oxlint-disable-next-line no-await-in-loop -- one-shot `--add` scaffolding: writes are independent and perf-irrelevant, kept sequential for a deterministic progress list.
+    else await put(w, to, readTemplate(from));
   }
+  const left = plans.flatMap((plan) => plan.left ?? []);
+  skipped.push(...left);
+  return left;
 }
 
 /**
  * Scaffold `--add`'s blessed-default configs for `slots` into `dir`, a
- * target's root as well as the repo's, for a root of `pack`, never over a
- * file that's there. Returns what it wrote and what it left, each relative
- * to `dir`, and, of what it left, the slots whose tool the root configures
- * already.
+ * target's root of `pack` ({@link addConfigs}). Returns the files it wrote,
+ * relative to `dir`, and a line for each slot whose tool the root configures
+ * already. The target's config names the blessed tool, so another tool's
+ * config there doesn't stop it.
  */
-export async function scaffoldSlotConfigs(
-  dir: string,
-  slots: readonly string[],
-  opts: { dryRun: boolean; pack?: string },
-): Promise<{ written: string[]; skipped: string[]; configured: string[] }> {
+export async function scaffoldSlotConfigs(dir: string, slots: readonly string[], opts: { dryRun: boolean; pack: string }): Promise<{ written: string[]; configured: string[] }> {
   const w: Writer = { cwd: dir, dryRun: opts.dryRun, written: [], removed: [] };
-  const skipped: string[] = [];
-  const configured: string[] = [];
-  await addConfigs(w, slots, skipped, { ...(opts.pack !== undefined ? { pack: opts.pack } : {}), configured });
-  return { written: w.written, skipped, configured };
+  const configured = await addConfigs(w, slots, [], { pack: opts.pack });
+  return { written: w.written, configured };
 }
 
-/** Add the `check: checkride` alias to an existing package.json (never overwrites). */
-async function addCheckAlias(w: Writer, skipped: string[]): Promise<void> {
-  const pkgPath = join(w.cwd, 'package.json');
-  const raw = await readIfExists(pkgPath);
-  if (raw === null) return;
-  let pkg: { scripts?: Record<string, string> };
+/** The root `package.json`: its text, and the object it holds. */
+type RootPackage = { raw: string; pkg: JsonRecord };
+
+/**
+ * The root `package.json`, or `null` when there is none. One that isn't a
+ * JSON object throws, its file named, as `invalidConfig` in `config.ts`
+ * names a config, so `init` reads it before its first write.
+ */
+async function readRootPackage(cwd: string): Promise<RootPackage | null> {
+  const raw = await readTextAsync(join(cwd, 'package.json'));
+  if (raw === null) return null;
+  let pkg: unknown;
   try {
-    pkg = JSON.parse(raw);
+    pkg = JSON.parse(withoutMark(raw));
   } catch (err) {
-    // Name the file so a malformed consumer package.json reads as
-    // `invalid package.json: <reason>`, not a bare SyntaxError stack
-    // (mirrors `invalidConfig` in `config.ts`).
-    const reason = err instanceof Error ? err.message : String(err);
-    throw new Error(`invalid package.json: ${reason}`, { cause: err });
+    throw new Error(`invalid package.json: ${errorMessage(err)}`, { cause: err });
   }
-  if (pkg.scripts?.['check']) {
+  if (!isRecord(pkg)) throw new Error('invalid package.json: not a JSON object');
+  return { raw, pkg };
+}
+
+/**
+ * What the report says of `check`, the repo's own script of that name among
+ * `scripts`, when it doesn't name checkride: the stanza calls that script the
+ * whole check, and the gate runs it. `null` when it does, itself or through
+ * a script it names.
+ */
+function checkScriptNote(check: unknown, scripts: JsonRecord): string | null {
+  if (typeof check !== 'string') return null;
+  const named = Object.entries(scripts).filter(([name]) => check.includes(name)).map(([, text]) => text);
+  if ([check, ...named].some((text) => typeof text === 'string' && text.includes('checkride'))) return null;
+  return `kept its own check script, \`${check}\`, which doesn't name checkride. The stanza and the gate run that script, so make sure it runs \`checkride\`.`;
+}
+
+/**
+ * Add the `check: checkride` alias to an existing package.json (never
+ * overwrites). Where `mise.toml` pins the only checkride the repo declares,
+ * it adds none, since the script would name a command nothing installs, and
+ * the stanza and the hooks run mise's copy instead (R6.6). Returns
+ * {@link checkScriptNote}'s line for a script it keeps.
+ */
+async function addCheckAlias(w: Writer, pm: PackageManager, skipped: string[]): Promise<string | null> {
+  const found = await readRootPackage(w.cwd);
+  if (found === null) return null;
+  const { raw, pkg } = found;
+  const scripts = recordAt(pkg, 'scripts');
+  if (scripts['check']) {
     skipped.push('package.json (check script exists)');
-    return;
+    return checkScriptNote(scripts['check'], scripts);
   }
-  pkg.scripts = { ...pkg.scripts, check: 'checkride' };
-  if (!w.dryRun) await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+  if (resolveEntry(w.cwd, pm).kind === 'mise' && !jsLockfileDeclares(w.cwd, w.cwd, 'checkride')) {
+    skipped.push('package.json (mise.toml pins checkride)');
+    return null;
+  }
+  pkg['scripts'] = { ...scripts, check: 'checkride' };
+  if (!w.dryRun) await writeFile(join(w.cwd, 'package.json'), inStyleOf(raw, pkg));
   w.written.push('package.json (added check script)');
+  return null;
 }
 
 /**
@@ -1716,13 +1657,16 @@ async function addCheckAlias(w: Writer, skipped: string[]): Promise<void> {
  * enabled; the baseline masks its debt and the ratchet carries the cleanup);
  * a failing slot with no extractor can't be grandfathered, so it still falls
  * back to a `false` disable. Without `--baseline`, every other failing slot is
- * disabled (re-enable as you fix).
+ * disabled (re-enable as you fix). Either way only a check whose entry `init`
+ * writes, as `writes` says, is disabled: one a repo's own config runs is
+ * `kept` on.
  */
 function resolveAdoptionPlan(
   adopted: readonly InventoryEntry[],
   failures: readonly ProbeFailure[],
   useBaseline: boolean,
-): { grandfathered: string[]; disabled: string[]; setup: string[] } {
+  writes: (check: string) => boolean,
+): { grandfathered: string[]; disabled: string[]; kept: string[]; setup: string[] } {
   const needsSetup = new Set(failures.filter((f) => f.kind === 'setup').map((f) => f.slot));
   const failing = new Set(failures.filter((f) => f.kind !== 'setup').map((f) => f.slot));
   const grandfathered = useBaseline
@@ -1731,10 +1675,13 @@ function resolveAdoptionPlan(
         .map((i) => i.slot)
     : [];
   const grandfatheredSet = new Set(grandfathered);
-  const disabled = adopted
-    .filter((i) => failing.has(i.slot) && !grandfatheredSet.has(i.slot))
-    .map((i) => i.slot);
-  return { grandfathered, disabled, setup: adopted.filter((i) => needsSetup.has(i.slot)).map((i) => i.slot) };
+  const rest = adopted.filter((i) => failing.has(i.slot) && !grandfatheredSet.has(i.slot)).map((i) => i.slot);
+  return {
+    grandfathered,
+    disabled: rest.filter(writes),
+    kept: rest.filter((check) => !writes(check)),
+    setup: adopted.filter((i) => needsSetup.has(i.slot)).map((i) => i.slot),
+  };
 }
 
 /** Capture a fresh baseline when any slot was grandfathered (a no-op on dry-run). */
@@ -1748,9 +1695,6 @@ async function captureBaselineIfNeeded(
   const capture = options.captureBaseline ?? ((at: string) => runBaseline({ cwd: at }).then(() => undefined));
   await capture(cwd);
 }
-
-/** The config file existing mode writes and reads. */
-const CONFIG_FILE = 'checkride.config.json';
 
 /**
  * What existing mode would write, held in memory until the probe has run:
@@ -1801,6 +1745,11 @@ function adoptedChecks(cwd: string, slots: readonly Slot[], adapters: readonly A
   return selectChecks(resolved, {}).flatMap((r) => (r.adapter === null || r.skip !== null || !probed.has(r.slot) ? [] : [{ slot: checkName(r), status: 'adopted' as const, adapter: r.adapter.name }]));
 }
 
+/** Whether `init` writes the config entry of the check `name` under `plan`: every one in a config of its own, and in a repo's, those of the targets it declares there. */
+function writesEntry(plan: AdoptionPlan, name: string): boolean {
+  return plan.fresh !== null || (plan.discovery?.proposed.some((t) => name.startsWith(`${t.name}:`)) ?? false);
+}
+
 /**
  * Write the planned config: the fresh one with each disabled check `false`,
  * a target's under its own `checks`, or, when the repo has one, nothing but
@@ -1809,13 +1758,11 @@ function adoptedChecks(cwd: string, slots: readonly Slot[], adapters: readonly A
  */
 async function writeAdoptedConfig(w: Writer, cwd: string, plan: AdoptionPlan, disabled: readonly string[], skipped: string[]): Promise<Discovery | null> {
   if (plan.fresh === null) skipped.push(`${CONFIG_FILE} (exists)`);
-  const discovered = new Set(plan.discovery?.proposed.map((t) => t.name) ?? []);
-  const config = withDisabled(plan.raw, plan.fresh === null ? disabled.filter((name) => discovered.has(name.split(':')[0] ?? '')) : disabled);
+  const config = withDisabled(plan.raw, disabled);
   if (plan.discovery === null) {
     if (plan.fresh !== null) await put(w, CONFIG_FILE, `${JSON.stringify(config, null, 2)}\n`);
     return null;
   }
-  if (plan.fresh !== null) w.written.push(CONFIG_FILE);
   const files = await writeTargetChange(cwd, { ...plan.discovery.change, config }, { dryRun: w.dryRun, command: 'init' });
   w.written.push(...files.files.map((file) => `${file} (targets)`));
   return { proposed: plan.discovery.proposed, changes: [...plan.discovery.change.changes, ...files.changes] };
@@ -1845,7 +1792,7 @@ function recordAt(parent: Record<string, unknown>, key: string): Record<string, 
 /** Ensure `.check/` is gitignored: create the file, append to it, or note it's already there. */
 async function ensureGitignore(w: Writer, cwd: string, skipped: string[]): Promise<void> {
   const gitignorePath = join(cwd, '.gitignore');
-  const gi = await readIfExists(gitignorePath);
+  const gi = await readTextAsync(gitignorePath);
   if (gi === null) {
     await put(w, '.gitignore', '.check/\n');
   } else if (!/^\.check\/?\s*$/m.test(gi)) {
@@ -1865,8 +1812,8 @@ async function ensureGitignore(w: Writer, cwd: string, skipped: string[]): Promi
  * file rather than writing through a symlink. Returns the line the report
  * prints for an edit.
  */
-async function ensureClaudeImport(w: Writer, cwd: string, skipped: string[]): Promise<string | null> {
-  const path = join(cwd, 'CLAUDE.md');
+async function ensureClaudeImport(w: Writer, skipped: string[]): Promise<string | null> {
+  const path = join(w.cwd, 'CLAUDE.md');
   if (!existsSync(path) && !isSymlink(path)) {
     await put(w, 'CLAUDE.md', claudeMd());
     return null;
@@ -1890,8 +1837,26 @@ async function ensureClaudeImport(w: Writer, cwd: string, skipped: string[]): Pr
  */
 async function claudeEditFor(path: string): Promise<ReturnType<typeof claudeMdEdit>> {
   if (isSymlink(path)) return null;
-  const existing = await readIfExists(path);
+  const existing = await readTextAsync(path);
   return existing === null ? null : claudeMdEdit(existing);
+}
+
+/**
+ * Wire the agent contract into an existing repo, as `init` and
+ * `agent-setup` both do: the `check` alias the hooks run, unless they run
+ * the checkride `mise.toml` pins, the AGENTS.md
+ * stanza for the checks the config on disk runs, the CLAUDE.md import that
+ * loads it in Claude Code, the agent hooks (the stop gate only when asked for
+ * or already installed), and the skills a harness can't get from the bundled
+ * plugin. Returns what the report says of the repo's own files.
+ */
+async function writeAgentContract({ w, pm, skipped, slots, adapters }: ExistingRepo, options: HookSelection): Promise<FileNotes> {
+  const checkNote = await addCheckAlias(w, pm, skipped);
+  await writeAgentsStanza(w, { slots, adapters }, pm, skipped);
+  const claudeNote = await ensureClaudeImport(w, skipped);
+  await writeHook(w, options, skipped);
+  await writeSkills(w, options, skipped);
+  return { checkNote, claudeNote };
 }
 
 /** Whether `path` is a symlink itself, dangling or not. */
@@ -1906,8 +1871,9 @@ function isSymlink(path: string): boolean {
 /**
  * Print the existing-repo adoption summary: the adopted count, the package
  * manager the alias/stanza/hooks were spelled for (`doctor`'s wording, so one
- * string to pin), the grandfathered/disabled slots, and what was done to the
- * repo's own CLAUDE.md, the one file of its own `init` edits.
+ * string to pin), what became of each failing slot, the slots `--add` left
+ * alone, and what there is to say of the repo's own `package.json` and
+ * CLAUDE.md.
  */
 function reportExisting(
   stdout: Out,
@@ -1924,22 +1890,29 @@ function reportExisting(
   if (existsSync(join(w.cwd, 'package.json'))) stdout.write(`  package manager: ${pm} (detected)\n`);
   writeSlotLine(stdout, `grandfathered failing slots into ${BASELINE_FILE}`, outcome.grandfathered, outcome.causes);
   writeSlotLine(stdout, 'disabled failing slots (enable as you fix)', outcome.disabled, outcome.causes);
+  writeSlotLine(stdout, `failing, left on as ${CONFIG_FILE} has them`, outcome.kept, outcome.causes);
   const [stopped, unset] = [outcome.setup.filter((slot) => outcome.stopped.has(slot)), outcome.setup.filter((slot) => !outcome.stopped.has(slot))];
   writeSlotLine(stdout, "left on, can't run until set up (then `checkride baseline` grandfathers what it finds)", unset, outcome.causes);
   writeSlotLine(stdout, 'left on, stopped short of some errors (fix what stopped it, then `checkride baseline` grandfathers the rest)', stopped, outcome.causes);
-  writeClaudeNote(stdout, outcome.claudeNote);
+  for (const line of outcome.left) stdout.write(`  not scaffolded: ${line}\n`);
+  writeNotes(stdout, outcome);
 }
 
-/** What adoption did with each failing slot, why each failed, and the CLAUDE.md edit, as the report prints them. */
-type AdoptionOutcome = {
+/** What the report says of the repo's own files, when there's something to say: its `check` script, and an edit to its CLAUDE.md. */
+type FileNotes = { checkNote: string | null; claudeNote: string | null };
+
+/** What adoption did with each failing slot, why each failed, and what `--add` left alone, as the report prints them. */
+type AdoptionOutcome = FileNotes & {
   grandfathered: readonly string[];
   disabled: readonly string[];
+  kept: readonly string[];
   setup: readonly string[];
+  /** A line for each `--add` slot a tool or a config of the repo's fills already. */
+  left: readonly string[];
   /** The `setup` slots whose tool ran but stopped short of some errors. */
   stopped: ReadonlySet<string>;
   /** Each failing slot's cause, by slot, where the probe gave one. */
   causes: ReadonlyMap<string, string>;
-  claudeNote: string | null;
 };
 
 /** One report line naming `slots` after `label`, each with its cause, or nothing when there are none. */
@@ -1952,16 +1925,14 @@ function writeSlotLine(stdout: Out, label: string, slots: readonly string[], cau
   stdout.write(`  ${label}: ${named.join(', ')}\n`);
 }
 
-/** The report's line for an edit to the repo's own CLAUDE.md, when there was one. */
-function writeClaudeNote(stdout: Out, note: string | null): void {
-  if (note !== null) stdout.write(`  CLAUDE.md: ${note}\n`);
+/** The report's lines about the repo's own files. */
+function writeNotes(stdout: Out, notes: FileNotes): void {
+  if (notes.checkNote !== null) stdout.write(`  package.json: ${notes.checkNote}\n`);
+  if (notes.claudeNote !== null) stdout.write(`  CLAUDE.md: ${notes.claudeNote}\n`);
 }
 
 /** What existing-mode discovery proposed and changed, or `null` when the repo stays as it is. */
 type Discovery = { proposed: ProposedTarget[]; changes: string[] };
-
-/** The target-scope slots, whose top-level entries a converted repo's root target takes. */
-const TARGET_SLOTS: ReadonlySet<string> = new Set(SLOTS.filter((s) => s.scope !== 'repo').map((s) => s.name));
 
 /**
  * `raw` with `proposed` declared one by one, as `target add` declares each:
@@ -2018,7 +1989,7 @@ function nestsImplicit(proposed: readonly ProposedTarget[], pack: string): boole
  * that already declares targets has made its choice, and is left alone.
  */
 async function planDiscovery(cwd: string, options: InitOptions, raw: Record<string, unknown>): Promise<AdoptionPlan['discovery']> {
-  if (raw['targets'] !== undefined) return null;
+  if (declaresTargets(raw)) return null;
   const proposed = await (options.discoverTargets ?? ((dir: string) => discoverTargets(dir, undefined, raw)))(cwd);
   const pack = implicitPack(markerAt(cwd));
   if (isImplicit(proposed, pack)) return null;
@@ -2045,60 +2016,77 @@ function reportDiscovery(stdout: Out, discovery: Discovery | null, dryRun: boole
 }
 
 /**
- * Plan the publish-ready bundle for existing-repo init. Only meaningful
- * when a config will actually be written: `writeExistingConfig` never clobbers an
- * existing `checkride.config.json`, so an existing config means the bundle has
- * nowhere to land. The bundle is scaffolded *enabled* — not probed/disabled like
- * adopted tools ({@link adoptedChecks} leaves opt-in slots out) — because it is
- * an ordered pipeline (build → artifacts) the user opts into by naming it.
+ * Plan the publish-ready bundle for existing-repo init: the whole of it for a
+ * library that builds, and otherwise the slots `--add` names. It's scaffolded
+ * *enabled* — not probed/disabled like adopted tools ({@link adoptedChecks}
+ * leaves opt-in slots out) — because it is an ordered pipeline (build →
+ * artifacts) the user opts into by naming it. `writeAdoptedConfig` never
+ * edits an entry of a repo's own config, so there nothing is enabled, and
+ * what `--add` asked for beyond the slots in `active` is `unwritten`.
  */
 async function planInitBundle(
-  publishRequested: ReadonlySet<string>,
-  manifest: InitManifest,
   cwd: string,
-): Promise<PublishBundle> {
-  if (existsSync(join(cwd, 'checkride.config.json'))) return { checks: {}, snippetsPointer: null };
-  const wantsSnippets = publishRequested.has('snippets');
-  return planPublishBundle(
-    publishRequested,
-    manifest.scripts.has('build'),
-    wantsSnippets ? await hasTaggedSnippets(cwd) : false,
-  );
+  publishAdds: ReadonlySet<string>,
+  manifest: InitManifest,
+  active: ReadonlySet<string>,
+): Promise<InitBundle> {
+  const own = existsSync(join(cwd, CONFIG_FILE));
+  const requested = manifest.buildsLibrary && !own ? new Set<string>(PUBLISH_BUNDLE_SLOTS) : publishAdds;
+  const plan = planPublishBundle(requested, manifest.hasBuild, requested.has('snippets') && (await hasTaggedSnippets(cwd)));
+  if (!own) return { ...plan, unwritten: {} };
+  return { ...plan, checks: {}, unwritten: Object.fromEntries(Object.entries(plan.checks).filter(([slot]) => !active.has(slot))) };
 }
 
-/** Append the enabled publish-bundle slots (and any snippets pointer) to the summary. */
-function reportInitBundle(stdout: Out, bundle: PublishBundle): void {
+/** Append the enabled publish-bundle slots, the ones left to a repo's own config, and any snippets pointer to the summary. */
+function reportInitBundle(stdout: Out, bundle: InitBundle): void {
   const enabled = Object.keys(bundle.checks);
   if (enabled.length > 0) stdout.write(`  enabled publish bundle: ${enabled.join(', ')}\n`);
+  const unwritten = Object.entries(bundle.unwritten).map(([slot, adapter]) => `"${slot}": "${adapter}"`);
+  if (unwritten.length > 0) stdout.write(`  not enabled, since ${CONFIG_FILE} is the repo's own: add ${unwritten.join(', ')} to its checks\n`);
   if (bundle.snippetsPointer) stdout.write(`  ${bundle.snippetsPointer}\n`);
 }
 
-async function initExisting(options: InitOptions, cwd: string): Promise<InitResult> {
-  const adapters = options.adapters ?? ADAPTERS;
-  const slots = options.slots ?? SLOTS;
-  const manifest = readInitManifest(cwd);
-  const w: Writer = { cwd, dryRun: options.dryRun ?? false, written: [], removed: [] };
-  const skipped: string[] = [];
-  const pm = detectPackageManager({ cwd });
+/** An existing repo as `init` and `agent-setup` work on it: what it holds, and what the command has written, removed and skipped so far. */
+type ExistingRepo = Catalogue & {
+  w: Writer;
+  skipped: string[];
+  pm: PackageManager;
+  root: RootPackage | null;
+  /** Every check the config on disk resolves, and the ones a default run runs. */
+  resolved: readonly ResolvedCheck[];
+  active: readonly ResolvedCheck[];
+};
 
-  // Before the first write: a stanza this repo has customized stops the run
-  // rather than being clobbered by the refresh below.
-  await assertStanzaUnedited(
-    cwd,
-    buildStanza(activeCheckSlots(cwd, slots, adapters), resolveEntry(cwd, pm), proseExemplarsDir(cwd)),
-    options,
-  );
+/**
+ * Read the repo at `cwd` before anything is written to it: a `package.json`
+ * that isn't one stops the command, and so does a stanza this repo has
+ * customized, rather than being clobbered by the refresh to come.
+ */
+async function openRepo(cwd: string, options: Partial<Catalogue> & { dryRun?: boolean; force?: boolean }): Promise<ExistingRepo> {
+  const slots = options.slots ?? SLOTS;
+  const adapters = options.adapters ?? ADAPTERS;
+  const root = await readRootPackage(cwd);
+  const pm = detectPackageManager({ cwd });
+  const resolved = resolveChecks({ slots, adapters, config: loadConfig(cwd), cwd });
+  const active = activeChecks(resolved);
+  await assertStanzaUnedited(cwd, buildStanza(active.map(checkName), resolveEntry(cwd, pm), proseExemplarsDir(cwd)), options);
+  return { slots, adapters, w: { cwd, dryRun: options.dryRun ?? false, written: [], removed: [] }, skipped: [], pm, root, resolved, active };
+}
+
+async function initExisting(options: InitOptions, cwd: string): Promise<InitResult> {
+  const repo = await openRepo(cwd, options);
+  const { slots, adapters, w, skipped, resolved, active } = repo;
 
   // Route --add: publish slots (and the library path) opt into the bundle; the
   // rest scaffold blessed configs before inventory, so they're detected this run.
-  const { publishRequested, fileAdds } = splitAdd(options.add ?? [], manifest);
-  await addConfigs(w, fileAdds, skipped, { pack: implicitPack(markerAt(cwd)) });
+  const { publishAdds, fileAdds } = splitAdd(options.add ?? []);
+  const pack = implicitPack(markerAt(cwd));
+  const left = await addConfigs(w, fileAdds, skipped, { pack, taken: takenSlots(resolved, pack) });
 
   const items = inventory({ cwd, slots, adapters });
   const adopted = items.filter((i) => i.status === 'adopted');
 
-  // Publish-ready bundle: planned only when a config will be written.
-  const bundle = await planInitBundle(publishRequested, manifest, cwd);
+  const bundle = await planInitBundle(cwd, publishAdds, initManifest(repo.root), new Set(active.map((r) => r.slot)));
   if (bundle.snippetsPointer) skipped.push(bundle.snippetsPointer);
 
   // The config init would write and the targets discovery would declare in
@@ -2109,24 +2097,17 @@ async function initExisting(options: InitOptions, cwd: string): Promise<InitResu
   const probe = options.probeFailures ?? defaultProbe;
   const failures = probeAnswers(await probe(checks.map((c) => c.slot), cwd, plan.config));
 
-  const { grandfathered, disabled, setup } = resolveAdoptionPlan(checks, failures, options.baseline ?? false);
+  const { grandfathered, disabled, kept, setup } = resolveAdoptionPlan(checks, failures, options.baseline ?? false, (name) => writesEntry(plan, name));
   const discovery = await writeAdoptedConfig(w, cwd, plan, disabled, skipped);
   // Captured once the config declares every target, so each one's keys are.
   await captureBaselineIfNeeded(options, cwd, grandfathered, w.dryRun);
   await ensureGitignore(w, cwd, skipped);
-  // package.json: add the `check: checkride` alias if missing.
-  await addCheckAlias(w, skipped);
-  // AGENTS.md stanza (create or refresh, idempotent), derived from the config
-  // written above so it reports the gate as configured, not as detected.
-  await writeAgentsStanza(w, cwd, { slots, adapters }, pm, skipped);
-  const claudeNote = await ensureClaudeImport(w, cwd, skipped);
-  // Agent hooks (the gate only if asked for, or already there), using the repo's detected PM.
-  await writeHook(w, options, skipped);
-  await writeSkills(w, options, skipped);
+  // After the config above, which the stanza reads its checks from.
+  const notes = await writeAgentContract(repo, options);
 
   if (options.stdout) {
     const stopped = new Set(failures.filter((f) => f.stopped === true).map((f) => f.slot));
-    reportExisting(options.stdout, pm, adopted, w, { grandfathered, disabled, setup, stopped, causes: new Map(failures.map((f) => [f.slot, f.cause])), claudeNote });
+    reportExisting(options.stdout, repo.pm, adopted, w, { grandfathered, disabled, kept, setup, stopped, causes: new Map(failures.map((f) => [f.slot, f.cause])), left, ...notes });
     reportDiscovery(options.stdout, discovery, w.dryRun);
     reportUnreached(options.stdout, await unreachedChecks(cwd, slots, adapters, plan.config));
     reportInitBundle(options.stdout, bundle);
@@ -2138,6 +2119,7 @@ async function initExisting(options: InitOptions, cwd: string): Promise<InitResu
     removed: w.removed,
     skipped,
     disabled,
+    kept,
     grandfathered,
     setup,
     exitCode: 0,
@@ -2213,33 +2195,67 @@ function langProblem(options: InitOptions, marker: string | null): string | null
   return null;
 }
 
+/**
+ * The names a scaffold can take, by language: a ts one names a directory
+ * under `apps/`, a Go one is the last element of a module's path, and a Rust
+ * one is a crate's, in the snake or kebab case clippy asks for.
+ */
+const NAMES: Readonly<Record<Lang, RegExp>> = { ts: /^[^/]+$/, go: /^[A-Za-z0-9](?:[\w.~-]*[\w~-])?$/, rust: /^[a-z][a-z0-9_-]*$/ };
+
+/** What a Go module's path can't end in: the directory vendored packages go in, a device name Windows reserves, and the end of one of its short file names. */
+const GO_RESERVED = /^vendor$|^(?:aux|con|nul|prn|com[1-9]|lpt[1-9])(?:\.|$)|~\d+$/i;
+
+/** The directories cargo builds in, whose names it lets no binary take. */
+const CARGO_RESERVED = /^(?:build|deps|examples|incremental)$/;
+
+/** What a crate the scaffold's own code names can't be called: a keyword, or a crate that comes with Rust and shadows it. */
+const CRATE_RESERVED =
+  /^(?:abstract|as|async|await|become|box|break|const|continue|crate|do|dyn|else|enum|extern|false|final|fn|for|gen|if|impl|in|let|loop|macro|match|mod|move|mut|override|priv|pub|ref|return|self|static|struct|super|trait|true|try|type|typeof|unsafe|unsized|use|virtual|where|while|yield|std|test)$/;
+
+/** Whether `name`, of a form `lang` takes, is one it keeps for itself. A Rust workspace's crates add to the name, so only its binary takes it whole. */
+function reservedName(name: string, lang: Lang, shape: Shape | undefined): boolean {
+  if (lang === 'go') return GO_RESERVED.test(name);
+  return lang === 'rust' && (CARGO_RESERVED.test(name) || (shape !== 'workspace' && CRATE_RESERVED.test(name)));
+}
+
+/** The usage error for a new project whose name, given or its directory's, the language can't take, or `null` when it can. */
+function nameProblem(options: InitOptions, cwd: string): string | null {
+  const lang = options.lang ?? 'ts';
+  const { name } = resolveProjectName(options, cwd);
+  return NAMES[lang].test(name) && !reservedName(name, lang, options.shape) ? null : `init: '${name}' can't name a ${lang} project; give it a name with --name, such as --name my-app`;
+}
+
 /** Whether `--add <name>` scaffolds or enables something only the ts pack runs: a `templates/ts/` config, or the publish bundle. */
 function addsTsOnly(name: string): boolean {
   if (PUBLISH_BUNDLE_ALIASES.has(name) || (PUBLISH_BUNDLE_SLOTS as readonly string[]).includes(name)) return true;
   return (ADD_CONFIGS[name] ?? []).some(([from]) => from.startsWith('ts/'));
 }
 
+/** Every name `--add` takes in a ts root. */
+const ADD_NAMES: readonly string[] = [...Object.keys(ADD_CONFIGS), ...PUBLISH_BUNDLE_SLOTS, ...PUBLISH_BUNDLE_ALIASES];
+
 /**
- * The usage error for an `--add` in a root whose implicit pack (R2.1) isn't
- * `ts`, when it names a slot whose blessed config is the ts pack's: an
- * `.oxlintrc.json` or a `tsconfig.json` beside a `go.mod` configures a tool
- * the root's pack never runs. `null` when every name fits, as it always does
- * in a new project's empty directory, whose pack is `ts`.
+ * The usage error for an `--add` that names nothing to scaffold, or, in a
+ * root whose implicit pack (R2.1) isn't `ts`, a slot whose blessed config is
+ * the ts pack's: an `.oxlintrc.json` or a `tsconfig.json` beside a `go.mod`
+ * configures a tool the root's pack never runs. `null` when every name fits.
  */
 function addProblem(options: InitOptions, cwd: string): string | null {
   const pack = implicitPack(markerAt(cwd));
   const own = PACK_ADD_CONFIGS[pack] ?? {};
-  const refused = pack === PACKS.ts.name ? [] : (options.add ?? []).filter((name) => !Object.hasOwn(own, name) && addsTsOnly(name));
+  const fits = ADD_NAMES.filter((name) => pack === PACKS.ts.name || Object.hasOwn(own, name) || !addsTsOnly(name));
+  const refused = (options.add ?? []).filter((name) => !fits.includes(name));
   if (refused.length === 0) return null;
-  const fits = Object.keys(ADD_CONFIGS).filter((name) => Object.hasOwn(own, name) || !addsTsOnly(name));
-  return `init: --add ${refused.join(', ')} scaffolds the ts pack's config, and this root's pack is ${pack}; --add takes ${fits.join(', ')} here`;
+  const unknown = refused.filter((name) => !ADD_NAMES.includes(name));
+  const why = unknown.length > 0 ? `${unknown.join(', ')} names nothing to scaffold` : `${refused.join(', ')} scaffolds the ts pack's config, and this root's pack is ${pack}`;
+  return `init: --add ${why}; --add takes ${fits.join(', ')} here`;
 }
 
 /** Run `checkride init` against `cwd`. */
 export async function runInit(options: InitOptions): Promise<InitResult> {
   const cwd = options.cwd ?? process.cwd();
   const marker = await existingProject(cwd, options.discoverTargets ?? discoverTargets);
-  const problem = langProblem(options, marker) ?? addProblem(options, cwd);
+  const problem = langProblem(options, marker) ?? (marker === null ? nameProblem(options, cwd) : null) ?? addProblem(options, cwd);
   if (problem !== null) throw new Error(problem);
   if (marker !== null) return initExisting(options, cwd);
   return (options.lang ?? 'ts') === 'ts' ? initNew(options, cwd) : initNewLang(options, cwd);
@@ -2283,46 +2299,22 @@ export type AgentSetupResult = {
 
 /**
  * `checkride agent-setup` — wire the agent contract into an *existing* repo
- * without a full `init`: the `check` alias the hook resolves to, the AGENTS.md
- * stanza (the human-readable contract), the CLAUDE.md import that loads it in
- * Claude Code, the agent hooks for every detected harness (the stop gate only
- * when asked for or already installed), and the skills a harness cannot get
- * from the bundled plugin. Every write is additive and idempotent — a second
- * run is a no-op — and the hooks are opt-out (`hook: false`).
+ * without a full `init` ({@link writeAgentContract}). Every write is additive
+ * and idempotent — a second run is a no-op — and the hooks are opt-out
+ * (`hook: false`).
  */
 export async function runAgentSetup(options: AgentSetupOptions): Promise<AgentSetupResult> {
-  const cwd = options.cwd ?? process.cwd();
-  const slots = options.slots ?? SLOTS;
-  const adapters = options.adapters ?? ADAPTERS;
-  const w: Writer = { cwd, dryRun: options.dryRun ?? false, written: [], removed: [] };
-  const skipped: string[] = [];
-  const stanzaSlots = activeCheckSlots(cwd, slots, adapters);
-  const pm = detectPackageManager({ cwd });
-  const catalogue = { slots, adapters };
-
-  // Before the first write: a stanza this repo has customized stops the run
-  // rather than being clobbered by the refresh below.
-  await assertStanzaUnedited(cwd, buildStanza(stanzaSlots, resolveEntry(cwd, pm), proseExemplarsDir(cwd)), options);
-
-  // The `check` alias the hook's `<pm> run check` resolves to (never clobbers).
-  await addCheckAlias(w, skipped);
-
-  // AGENTS.md stanza for the checks the default run selects (create or refresh).
-  await writeAgentsStanza(w, cwd, catalogue, pm, skipped);
-  // CLAUDE.md, so Claude Code loads the stanza: a repo with one reads it in AGENTS.md's place.
-  const claudeNote = await ensureClaudeImport(w, cwd, skipped);
-
-  await writeHook(w, options, skipped);
-  await writeSkills(w, options, skipped);
-
-  if (options.stdout) reportAgentSetup(options.stdout, w, pm, claudeNote);
+  const repo = await openRepo(options.cwd ?? process.cwd(), options);
+  const { w, skipped } = repo;
+  const notes = await writeAgentContract(repo, options);
+  if (options.stdout) reportAgentSetup(options.stdout, w, repo.pm, notes);
   return { written: w.written, removed: w.removed, skipped, exitCode: 0 };
 }
 
-/** Print `agent-setup`'s summary: what it wrote and removed, the package manager, and any CLAUDE.md edit. */
-function reportAgentSetup(stdout: Out, w: Writer, pm: PackageManager, claudeNote: string | null): void {
+/** Print `agent-setup`'s summary: what it wrote and removed, the package manager, and what there is to say of the repo's own files. */
+function reportAgentSetup(stdout: Out, w: Writer, pm: PackageManager, notes: FileNotes): void {
   const removed = w.removed.length > 0 ? `, removed ${w.removed.length}` : '';
   stdout.write(`checkride agent-setup: wrote ${w.written.length} file(s)${removed}${w.dryRun ? ' [dry run]' : ''}.\n`);
   stdout.write(`  package manager: ${pm} (detected)\n`);
-  writeClaudeNote(stdout, claudeNote);
+  writeNotes(stdout, notes);
 }

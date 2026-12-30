@@ -106,6 +106,28 @@ report: .check/suites/evals/summary.json
 The summary carries `"suite": "evals"`, so a reader of the file knows which
 suite wrote it. A run of the default suite carries no such field.
 
+## A security suite
+
+Advisories are the other case. One answers to the day and not to the change,
+so in the default suite a new advisory turns unrelated work red. And a repo
+uses more than its lockfile lists. This repo's own
+[`checkride.security.config.json`](../checkride.security.config.json) asks
+about all of it:
+
+| Check | What it asks about | How |
+| --- | --- | --- |
+| `security` | the npm packages in the lockfile | `pnpm audit`, the slot's own adapter |
+| `tools` | the tools `mise.toml` pins | `mise audit`, through a script that names what can wait |
+| `actions` | the Actions the workflows use | GitHub's advisory database, through a script |
+| `workflows` | how the workflows are written | [zizmor](https://docs.zizmor.sh/) |
+
+`checkride --suite security` runs the four under one exit code, in a couple of
+seconds. [A workflow of its own](../.github/workflows/security.yml) runs it
+each week, and on a pull request that touches a workflow or a pinned tool. No
+one tool covers the first three, which is why there are three checks. Both
+scripts are in [`build/security/`](../build/security), and are plain Node with
+nothing to install, so they can be copied as they are.
+
 ## A suite runs what its config declares
 
 In the default suite, checkride detects the tools a repo has and fills each
