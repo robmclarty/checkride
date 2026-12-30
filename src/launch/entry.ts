@@ -20,6 +20,7 @@ import { readText } from '../read.js';
 import { miseDeclaration } from './mise.js';
 import type { PackageManager } from './package-manager.js';
 import { execCommand, runScript } from './translate.js';
+import { dirsUpTo } from './walk.js';
 
 /** How a repo runs checkride: its package manager's `check` script, mise's pinned copy, or the one on `PATH`. */
 export type EntryCommand = { kind: 'script'; pm: PackageManager } | { kind: 'mise' } | { kind: 'path' };
@@ -39,16 +40,19 @@ export function asEntry(entry: EntryLike): EntryCommand {
 }
 
 /**
- * The entry command for the repo at `repo`, whose package manager is `pm`
- * (R6.6). `read` reads the `package.json`'s text, or `null`, so `doctor` can
- * answer from its injected environment. A `mise.toml` is always read from disk.
+ * The entry command for the directory `dir`, whose package manager is `pm`
+ * (R6.6): a repo's root, or, with `top` its root, a directory in one, which
+ * takes the nearest `package.json` and the nearest pin from there up, as a
+ * package manager and mise do. `read` reads a `package.json`'s text, or `null`,
+ * so `doctor` can answer from its injected environment. A `mise.toml` is always
+ * read from disk.
  */
-export function resolveEntry(repo: string, pm: PackageManager, read: (path: string) => string | null = readText): EntryCommand {
-  const pkg = parseRecord(read(join(repo, 'package.json')));
+export function resolveEntry(dir: string, pm: PackageManager, { read = readText, top = dir }: { read?: (path: string) => string | null; top?: string } = {}): EntryCommand {
+  const pkg = dirsUpTo(dir, top).map((at) => parseRecord(read(join(at, 'package.json')))).find((found) => found !== null);
   const scripts = pkg?.['scripts'];
   if (isRecord(scripts) && typeof scripts[CHECK_SCRIPT] === 'string') return { kind: 'script', pm };
-  if (miseDeclaration(repo, repo, CHECKRIDE_MISE_IDS) !== null) return { kind: 'mise' };
-  return pkg !== null ? { kind: 'script', pm } : { kind: 'path' };
+  if (miseDeclaration(dir, top, CHECKRIDE_MISE_IDS) !== null) return { kind: 'mise' };
+  return pkg === undefined ? { kind: 'path' } : { kind: 'script', pm };
 }
 
 /** The full check, as a person types it: `pnpm check`, `mise exec -- checkride` or `checkride`. */

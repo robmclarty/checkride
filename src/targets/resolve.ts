@@ -597,6 +597,11 @@ export function nestingPack(lang: string): boolean {
   return packNamed(lang)?.nests !== undefined;
 }
 
+/** Whether a config that declares `declared` could take `target` too, as V4 has it ({@link overlapProblem}). */
+export function takesTarget(declared: readonly Target[], target: Pick<Declared, 'name' | 'lang' | 'root'>): boolean {
+  return declared.every(({ name, pack, root }) => overlapProblem({ name, lang: pack, root }, target) === null);
+}
+
 function nestingProblem(declared: readonly Declared[]): string | null {
   for (const [i, a] of declared.entries()) {
     for (const b of declared.slice(i + 1)) {

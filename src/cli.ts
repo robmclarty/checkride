@@ -1109,8 +1109,23 @@ function repoCheckNames(cwd: string, picked: Picked, layer: NamedConfig | null):
   return new Set(checks.map(checkName));
 }
 
+/**
+ * The config above that claims the directory `init` or `agent-setup` was typed
+ * in, announced. Both write their files there all the same, and the checks
+ * they name and run are the ones a run typed there runs.
+ */
+async function claimHere(deps: CliDeps): Promise<Claim | null> {
+  // Neither reads a suite, or a variable that names a config, so neither does the search.
+  const home = await homeOf(deps, {}, {});
+  if (home.claim !== null) announceHome(home, deps.cwd, `reading the checks of ${home.claim.targets.join(', ')}`);
+  return home.claim;
+}
+
 async function dispatchInit(argv: string[], deps: CliDeps): Promise<number> {
-  const result = await runInit({ ...parseInitArgs(argv), cwd: deps.cwd, stdout: deps.stdout });
+  const options = parseInitArgs(argv);
+  // Where there's no config `init` writes one, which makes the directory a project of its own, so nothing above claims it.
+  const claim = existsSync(join(deps.cwd, DEFAULT_SUITE.configFile)) ? await claimHere(deps) : null;
+  const result = await runInit({ ...options, cwd: deps.cwd, claim, stdout: deps.stdout, stderr: deps.stderr });
   return result.exitCode;
 }
 
@@ -1324,7 +1339,7 @@ async function dispatchAgentSetup(argv: string[], deps: CliDeps): Promise<number
   const { rest } = detectCommand(argv);
   const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: AGENT_SETUP_OPTIONS });
   refuseWords(positionals, WRITES_HERE);
-  const result = await runAgentSetup({ ...setupArgs(values), cwd: deps.cwd, stdout: deps.stdout });
+  const result = await runAgentSetup({ ...setupArgs(values), cwd: deps.cwd, claim: await claimHere(deps), stdout: deps.stdout });
   return result.exitCode;
 }
 
@@ -1355,8 +1370,24 @@ export function parseHooksArgs(argv: string[]): HooksOptions {
   };
 }
 
+/**
+ * The root of the repo the directory `hooks` was typed in is part of, whose
+ * package manager and pins a hook runs checkride through. A config above that
+ * can't be read stops `add`, as it stops `agent-setup`, and never `remove`,
+ * which then goes by the directory alone: nothing should hold a hook in place.
+ */
+async function hooksTop(action: HooksOptions['action'], deps: CliDeps): Promise<string> {
+  try {
+    return (await homeOf(deps, {}, {})).deps.cwd;
+  } catch (error) {
+    if (action === 'remove') return deps.cwd;
+    throw error;
+  }
+}
+
 async function dispatchHooks(argv: string[], deps: CliDeps): Promise<number> {
-  const result = await runHooks({ ...parseHooksArgs(argv), cwd: deps.cwd, stdout: deps.stdout });
+  const options = parseHooksArgs(argv);
+  const result = await runHooks({ ...options, cwd: deps.cwd, top: await hooksTop(options.action, deps), stdout: deps.stdout });
   return result.exitCode;
 }
 

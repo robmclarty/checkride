@@ -1,12 +1,13 @@
 /**
  * R6.6: a repo runs checkride through its `check` script when it has a
  * `package.json`, through the checkride its root `mise.toml` pins when it has
- * none, and through the one on `PATH` otherwise; and each entry command
- * renders the full check, a subcommand and the gate's argv its own way.
+ * none, and through the one on `PATH` otherwise; a directory in a repo goes by
+ * the nearest of each, up to the root; and each entry command renders the full
+ * check, a subcommand and the gate's argv its own way.
  */
 
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -52,8 +53,41 @@ describe('resolveEntry', () => {
   });
 
   test('reads files through the reader it is given', () => {
-    expect(resolveEntry('/nowhere', 'yarn', () => '{"scripts":{"check":"x"}}')).toEqual({ kind: 'script', pm: 'yarn' });
-    expect(resolveEntry('/nowhere', 'yarn', () => null)).toEqual(path);
+    expect(resolveEntry('/nowhere', 'yarn', { read: () => '{"scripts":{"check":"x"}}' })).toEqual({ kind: 'script', pm: 'yarn' });
+    expect(resolveEntry('/nowhere', 'yarn', { read: () => null })).toEqual(path);
+  });
+
+  describe('in a directory of a repo', () => {
+    const script: EntryCommand = { kind: 'script', pm: 'npm' };
+    const pin = '[tools]\n"npm:checkride" = "0.14.0"\n';
+    let web: string;
+    beforeEach(async () => {
+      web = join(repo, 'apps', 'web');
+      await mkdir(web, { recursive: true });
+    });
+
+    test('with no package.json of its own, it runs the repo’s check script, or the checkride the repo pins', async () => {
+      await writeFile(join(repo, 'mise.toml'), pin);
+      expect(resolveEntry(web, 'npm', { top: repo })).toEqual(mise);
+      await writeFile(join(repo, 'package.json'), JSON.stringify({ scripts: { check: 'checkride' } }));
+      expect(resolveEntry(web, 'npm', { top: repo })).toEqual(script);
+    });
+
+    test('its own package.json is the one its package manager reads, so the repo’s check script isn’t its own', async () => {
+      await writeFile(join(repo, 'package.json'), JSON.stringify({ scripts: { check: 'checkride' } }));
+      await writeFile(join(repo, 'mise.toml'), pin);
+      await writeFile(join(web, 'package.json'), '{"name":"web"}');
+      expect(resolveEntry(web, 'npm', { top: repo })).toEqual(mise);
+      await writeFile(join(web, 'package.json'), JSON.stringify({ scripts: { check: 'checkride' } }));
+      expect(resolveEntry(web, 'npm', { top: repo })).toEqual(script);
+    });
+
+    test('nothing above it counts unless the repo’s root is named', async () => {
+      await writeFile(join(repo, 'package.json'), JSON.stringify({ scripts: { check: 'checkride' } }));
+      await writeFile(join(repo, 'mise.toml'), pin);
+      expect(resolveEntry(web, 'npm')).toEqual(path);
+      expect(resolveEntry(web, 'npm', { top: join(repo, 'apps') })).toEqual(path);
+    });
   });
 });
 

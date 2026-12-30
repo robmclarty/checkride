@@ -24,7 +24,6 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { HARNESS_NAMES, type HarnessName } from '../gate.js';
-import type { PackageManager } from '../launch/index.js';
 import { writeClaudeHooks } from './claude.js';
 import { writeCursorHooks } from './cursor.js';
 import type { HookFile } from './files.js';
@@ -63,7 +62,9 @@ export function detectHarnesses(cwd: string): HarnessName[] {
  * harness gets `DEFAULT_HOOKS` plus whatever it already carries, so a new repo
  * starts without the gate and one that opted in keeps it refreshed. Every write
  * is idempotent — a second run reports `changed: false` per file — and `dryRun`
- * computes the result without writing.
+ * computes the result without writing. `top` is the root of the repo `cwd` is
+ * part of, itself when omitted, whose package manager and pins the hooks run
+ * checkride through.
  *
  * Removal is how a hook goes away *after the fact*: unselecting one with
  * `hooks` only declines to refresh it, which leaves an already-installed gate
@@ -73,7 +74,7 @@ export function detectHarnesses(cwd: string): HarnessName[] {
 export async function writeHooks(
   cwd: string,
   opts: {
-    pm?: PackageManager;
+    top?: string;
     dryRun?: boolean;
     hooks?: readonly HookName[];
     remove?: readonly HookName[];
@@ -82,7 +83,7 @@ export async function writeHooks(
 ): Promise<{ files: HookFile[] }> {
   const harnesses = opts.harnesses ?? detectHarnesses(cwd);
   const write: WriteOptions = {
-    ...(opts.pm ? { pm: opts.pm } : {}),
+    ...(opts.top === undefined ? {} : { top: opts.top }),
     ...(opts.remove ? { remove: opts.remove } : {}),
     ...(opts.hooks ? { hooks: opts.hooks } : {}),
     dryRun: opts.dryRun ?? false,

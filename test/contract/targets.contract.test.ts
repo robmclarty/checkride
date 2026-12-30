@@ -21,17 +21,19 @@
  * A command typed inside a local target, or beside an included file, finds
  * the config that claims the directory and runs from the repo's root (D33;
  * docs/contract.md §Running from inside a target). The last suite locks what
- * a run there covers, that every other command acts on the whole repo, the
- * stderr line each gives, and that without a git work tree nothing walks up.
+ * a run there covers, that every other command acts on the whole repo, that
+ * `init`, `agent-setup` and `hooks` write where they're typed, from what the
+ * repo around it runs, the stderr line each gives, and that without a git work
+ * tree nothing walks up.
  *
  * The real CLI runs in-process with `spawn` faked, as the invariance golden
  * does, so the real adapter rows resolve and launch while nothing is
- * installed. The fake answers every spawn with `{}` on stdout and a stderr line
- * naming the argv and working directory it was handed, and writes the report a
- * tool given `--outputFile=<path>` would write there, naming its working
- * directory. It makes no directory, so a report lands only where checkride
- * prepared one. Each case reads back where the summary says a check ran and
- * wrote.
+ * installed. The fake answers every spawn with `{}` on stdout, unless a case
+ * gave a tool something to say, and a stderr line naming the argv and working
+ * directory it was handed, and writes the report a tool given
+ * `--outputFile=<path>` would write there, naming its working directory. It
+ * makes no directory, so a report lands only where checkride prepared one.
+ * Each case reads back where the summary says a check ran and wrote.
  */
 
 // `execFileSync` and the rest come from the mocked module, which spreads the
@@ -49,8 +51,12 @@ import { runCli } from '../../src/cli.js';
 import { runChecks } from '../../src/index.js';
 import { stopClock } from '../helpers/still-clock.js';
 
-/** Prefix of the stderr line the fake spawner writes; nothing a real tool prints starts with it. */
-const { MARKER } = vi.hoisted(() => ({ MARKER: 'targets-spawn: ' }));
+/**
+ * Prefix of the stderr line the fake spawner writes, which nothing a real tool
+ * prints starts with, and what a tool answers in place of `{}` and exit 0, by
+ * the name its argv holds.
+ */
+const { MARKER, answers } = vi.hoisted(() => ({ MARKER: 'targets-spawn: ', answers: new Map<string, { stdout: string; code: number }>() }));
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
@@ -58,22 +64,23 @@ vi.mock('node:child_process', async (importOriginal) => {
   const { PassThrough } = await import('node:stream');
   const { writeFileSync } = await import('node:fs');
 
-  /** Stand in for a child process that exits 0 at once, after writing what a tool given `--outputFile` writes. */
+  /** Stand in for a child process that exits at once, after writing what a tool given `--outputFile` writes. */
   function spawn(command: string, args: readonly string[], options: { cwd?: string } = {}): unknown {
+    const answer = args.flatMap((arg) => answers.get(arg) ?? [])[0] ?? { stdout: '{}', code: 0 };
     const stdout = new PassThrough();
     const stderr = new PassThrough();
     const child = Object.assign(new EventEmitter(), { pid: undefined, stdout, stderr });
     let open = 2;
     const drained = (): void => {
       open -= 1;
-      if (open === 0) child.emit('close', 0, null);
+      if (open === 0) child.emit('close', answer.code, null);
     };
     stdout.on('end', drained);
     stderr.on('end', drained);
     setImmediate(() => {
       const report = args.find((arg) => arg.startsWith('--outputFile='));
       if (report !== undefined) writeFileSync(report.slice('--outputFile='.length), JSON.stringify({ cwd: options.cwd }));
-      stdout.end('{}');
+      stdout.end(answer.stdout);
       stderr.end(`${MARKER}${JSON.stringify({ argv: [command, ...args], cwd: options.cwd ?? null })}\n`);
       stdout.resume();
       stderr.resume();
@@ -619,6 +626,7 @@ describe('running from inside a target', () => {
     vi.stubEnv('CHECKRIDE_SUITE', undefined);
   });
   afterEach(async () => {
+    answers.clear();
     vi.unstubAllEnvs();
     await rm(dir, { recursive: true, force: true });
   });
@@ -645,6 +653,19 @@ describe('running from inside a target', () => {
     return existsSync(file) ? (JSON.parse(await readFile(file, 'utf8')) as Summary) : null;
   }
 
+  /** Every file of the repo named `name`, by its path from the root. */
+  async function filesNamed(name: string): Promise<string[]> {
+    return (await readdir(dir, { recursive: true })).filter((file) => file.split('/').at(-1) === name).toSorted();
+  }
+
+  /** The commands that the stanza in the directory `at`, and the gate's script there, run checkride by. */
+  async function commandsIn(at: string): Promise<{ stanza: string | undefined; gate: string | undefined }> {
+    return {
+      stanza: /^`(.*)` is the single source of truth/m.exec(await readFile(join(dir, at, 'AGENTS.md'), 'utf8'))?.[1],
+      gate: /^body=\$\((.*)\)$/m.exec(await readFile(join(dir, at, '.claude', 'hooks', 'checkride-gate.sh'), 'utf8'))?.[1],
+    };
+  }
+
   /** The line a command writes when it found the config above `from`, running `how`. */
   const found = (from: string, how: string): string =>
     `checkride: found ${join(...from.split('/').map(() => '..'), 'checkride.config.json')}, which claims this directory: ${how}, from ${dir}\n`;
@@ -661,6 +682,20 @@ describe('running from inside a target', () => {
     'services/checkride.config.json': { targets: { api: { lang: 'go', root: 'api', checks: { probe: say('api') } }, billing: { root: 'billing', local: true } } },
     'services/api/.keep': '',
     'services/billing/checkride.config.json': { lang: 'go', checks: { probe: say('billing') } },
+  };
+
+  /** Two ts targets oxlint checks, one local and one an included file declares, and a bash one whose own config lists files no default finds. */
+  const linted = {
+    'checkride.config.json': {
+      include: ['services'],
+      targets: { web: { root: 'web', local: true }, scripts: { root: 'scripts', local: true } },
+      checks: { links: false, unclaimed: false, licenses: say('repo') },
+    },
+    'web/checkride.config.json': { lang: 'ts', checks: { lint: 'oxlint' } },
+    'scripts/checkride.config.json': { lang: 'bash', include: ['*.zsh'], checks: { release: say('release') } },
+    'scripts/release.zsh': 'echo hi\n',
+    'services/checkride.config.json': { targets: { api: { lang: 'ts', root: 'api', checks: { lint: 'oxlint' } } } },
+    'services/api/.keep': '',
   };
 
   describe('in a git work tree', () => {
@@ -805,6 +840,87 @@ describe('running from inside a target', () => {
       expect(existsSync(join(dir, 'web', 'AGENTS.md'))).toBe(true);
       const run = await cliFrom('.', ['--only', 'web']);
       expect(run.code, run.stderr).toBe(0);
+    });
+
+    test.each([
+      { from: 'web', targets: 'web', check: 'web:lint', root: 'web', file: 'web/checkride.baseline.json' },
+      { from: 'services', targets: 'api', check: 'api:lint', root: 'services/api', file: 'checkride.baseline.json' },
+    ])('init --baseline from $from grandfathers what a run there reports, in the file the repo reads it from', async ({ from, targets, check, root, file }) => {
+      await lay(linted);
+      answers.set('oxlint', { code: 1, stdout: JSON.stringify({ diagnostics: [{ filename: 'a.js', code: 'eslint(no-debugger)', message: 'debugger', severity: 'error' }] }) });
+      expect((await cliFrom('.', ['--only', targets])).code).toBe(1);
+
+      const { code, stdout, stderr } = await cliFrom(from, ['init', '--baseline']);
+      expect(code, stderr).toBe(0);
+      expect(stderr).toContain(found(from, `reading the checks of ${targets}`));
+      expect(stderr).toContain(`baseline: wrote ${file} — 1 finding(s) across ${check}\n`);
+      expect(stdout).toContain(`grandfathered failing slots into checkride.baseline.json: ${check} (1 finding(s))\n`);
+      // The other target's finding is its own to grandfather, so no other file holds a key.
+      expect(await filesNamed('checkride.baseline.json')).toEqual([file]);
+      const held = JSON.parse(await readFile(join(dir, file), 'utf8')) as { slots: Record<string, string[]> };
+      expect(held.slots).toEqual({ [check]: [`${root}/a.js:eslint(no-debugger):debugger`] });
+
+      const run = await cliFrom('.', ['--only', targets]);
+      expect(run.code, run.stderr).toBe(0);
+      expect((await cliFrom('.')).code).toBe(1);
+    });
+
+    test.each(['init', 'agent-setup'].flatMap((command) => [
+      { command, from: 'web', targets: 'web', checks: 'web:lint' },
+      { command, from: 'scripts', targets: 'scripts', checks: 'scripts:release' },
+      { command, from: 'services', targets: 'api', checks: 'api:lint' },
+    ]))('$command from $from lists the checks a run there runs, and leaves its config alone', async ({ command, from, targets, checks }) => {
+      await lay(linted);
+      const config = join(dir, from, 'checkride.config.json');
+      const before = await readFile(config, 'utf8');
+      const { code, stdout, stderr } = await cliFrom(from, [command]);
+      expect(code, stderr).toBe(0);
+      expect(stderr).toBe(found(from, `reading the checks of ${targets}`));
+      expect(stdout).toContain(`checkride ${command}: `);
+      expect(await readFile(join(dir, from, 'AGENTS.md'), 'utf8')).toContain(`\nActive checks in this repo: ${checks}.\n`);
+      expect(await readFile(config, 'utf8')).toBe(before);
+      await cliFrom(from);
+      expect(ran(await summaryAt('.'))).toEqual([checks]);
+    });
+
+    test.each([
+      { repo: 'npm', files: { 'package.json': { scripts: { check: 'checkride' } }, 'package-lock.json': {} }, stanza: 'npm run check', gate: 'npx --no-install checkride gate --harness claude' },
+      { repo: 'mise', files: { 'mise.toml': '[tools]\n"npm:checkride" = "0.28.0"\n' }, stanza: 'mise exec -- checkride', gate: 'mise exec -- checkride gate --harness claude' },
+    ])('agent-setup and hooks from a local target with no package.json run checkride as the $repo repo around it does', async ({ files, stanza, gate }) => {
+      await lay({ ...linted, ...files });
+      expect((await cliFrom('scripts', ['agent-setup', '--hook', 'gate'])).code).toBe(0);
+      expect(await commandsIn('scripts')).toEqual({ stanza, gate });
+      const { code, stdout, stderr } = await cliFrom('scripts', ['hooks', 'add', 'gate']);
+      expect({ code, stderr }).toEqual({ code: 0, stderr: '' });
+      expect(stdout).toBe('checkride hooks: wrote gate — 0 file(s) changed.\n');
+    });
+
+    test.each(['init', 'agent-setup', 'hooks add'])('%s under a config above that cannot be read is exit 2 with its error, and writes nothing', async (command) => {
+      await lay({ 'web/checkride.config.json': { lang: 'ts', schemas: [] }, 'web/package.json': { name: 'web' } });
+      const before = await readdir(dir, { recursive: true });
+      const { code, stdout, stderr } = await cliFrom('web', command.split(' '));
+      expect({ code, stdout }).toEqual({ code: 2, stdout: '' });
+      expect(stderr).toContain(`(in ${join(dir, 'checkride.config.json')}, the config above this directory)`);
+      expect(await readdir(dir, { recursive: true })).toEqual(before);
+    });
+
+    test('hooks remove takes a hook out of a local target whatever the config above holds', async () => {
+      await lay(linted);
+      const settings = join(dir, 'scripts', '.claude', 'settings.json');
+      expect((await cliFrom('scripts', ['hooks', 'add', 'gate'])).code).toBe(0);
+      expect(await readFile(settings, 'utf8')).toContain('checkride-gate.sh');
+      await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({ ...linted['checkride.config.json'], schemas: [] }));
+      const { code, stderr } = await cliFrom('scripts', ['hooks', 'remove', 'gate']);
+      expect({ code, stderr }).toEqual({ code: 0, stderr: '' });
+      expect(await readFile(settings, 'utf8')).not.toContain('checkride-gate.sh');
+    });
+
+    test('init in a directory with no config writes one, which makes a project of its own whatever the config above holds', async () => {
+      await lay({ 'web/checkride.config.json': { lang: 'ts', schemas: [] }, 'web/kit/package.json': { name: 'kit' } });
+      const { code, stderr } = await cliFrom('web/kit', ['init']);
+      expect(code, stderr).toBe(0);
+      expect(stderr).not.toContain('found');
+      expect(existsSync(join(dir, 'web', 'kit', 'checkride.config.json'))).toBe(true);
     });
 
     test('target add beside an included file adds the target to that file, and the repo still runs', async () => {

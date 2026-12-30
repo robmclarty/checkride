@@ -296,9 +296,14 @@ checkride: found ../../checkride.config.json, which claims this directory: runni
 - **`target add` belongs at the root.** Inside a local target it exits 2 and
   says where to run it, since that target's file can't declare targets. Beside
   an included file, it adds the target to that file.
-- **`init` sets up the directory it's typed in.** Inside a local target it
-  leaves that target's file alone, and names the targets it found there for
-  you to add from the root.
+- **`init` and `agent-setup` set up the directory they're typed in.** The
+  AGENTS.md stanza and the hooks go there. Both run checkride
+  [as the repo does](./packs.md#the-entry-command), and the stanza lists the
+  checks a run there runs. `init` leaves the config alone, and names the
+  targets it found there that you could add from the root. With `--baseline`
+  it grandfathers what a run there reports, in the file the repo reads it
+  from: a local target's own, or the root's for a target an included file
+  declares.
 - **Where the search stops.** At the git top level, and with no git work
   tree there's no search at all. The highest config that claims the
   directory wins, so a repo nested in another is found by its own root. A

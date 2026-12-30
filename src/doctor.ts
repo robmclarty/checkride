@@ -1526,7 +1526,7 @@ function renderTable(report: DoctorReport, out: Out): void {
  * repo, whose `check` script is the harness as it always has been.
  */
 function checkHarness(cwd: string, pm: PackageManager, env: DoctorEnv): DoctorCheck | null {
-  const entry = resolveEntry(cwd, pm, env.readText);
+  const entry = resolveEntry(cwd, pm, { read: env.readText });
   // One that doesn't parse is the install row's to report.
   if (entry.kind === 'script' || brokenPackage(cwd, env)) return null;
   const base = { name: 'harness', category: 'env' as const, required: false, expected: 'checkride pinned in mise.toml' };

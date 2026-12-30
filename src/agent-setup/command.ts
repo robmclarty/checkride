@@ -23,6 +23,8 @@ export type HooksAction = 'add' | 'remove';
 export type HooksOptions = {
   action: HooksAction;
   cwd?: string;
+  /** The root of the repo `cwd` is part of, which says how checkride runs there. Omitted, `cwd` itself. */
+  top?: string;
   /** Which hooks; defaults to all of them on `add`, and is required on `remove`. */
   hooks?: readonly HookName[];
   harnesses?: readonly HarnessName[];
@@ -82,6 +84,7 @@ export async function runHooks(options: HooksOptions): Promise<HooksResult> {
   const cwd = options.cwd ?? process.cwd();
   const { files } = await writeHooks(cwd, {
     dryRun: options.dryRun ?? false,
+    ...(options.top === undefined ? {} : { top: options.top }),
     ...(options.harnesses ? { harnesses: options.harnesses } : {}),
     ...hookSelection(options),
   });
