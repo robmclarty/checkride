@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.28.0] - 2026-12-30
 
 This release carries changes that are not additive: read "Not additive" under
 Contract before moving the pin.
@@ -5955,6 +5955,7 @@ The first real release. (`0.0.0` was a name-claim placeholder.)
 - Flags: `--only`, `--skip`, `--bail`, `--json`, `--changed`, `--all`,
   `--include`.
 
+[0.28.0]: https://www.npmjs.com/package/checkride/v/0.28.0
 [0.27.6]: https://www.npmjs.com/package/checkride/v/0.27.6
 [0.27.5]: https://www.npmjs.com/package/checkride/v/0.27.5
 [0.27.4]: https://www.npmjs.com/package/checkride/v/0.27.4
