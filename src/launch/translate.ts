@@ -39,6 +39,14 @@ const EXEC: Record<Exclude<PackageManager, 'pnpm'>, { command: string; flags: re
 const VERIFY_DEPS_OFF = '--config.verify-deps-before-run=false';
 
 /**
+ * Keeps the lines yarn 1 prints above and below a command's output off
+ * **stdout**, where they would wrap its JSON. Later yarns print none, and take
+ * `--silent` for yarn 1's sake, though only after `run`: `yarn --silent <tool>`
+ * is an error there.
+ */
+const YARN_QUIET: readonly string[] = ['run', '--silent'];
+
+/**
  * Rewrite a canonical `pnpm exec <tool> …` or `pnpm run <script>` invocation for
  * `pm`. Anything that is not one of those prefixes (a `pnpm audit`, a custom
  * check's own command, a built-in) is returned unchanged, and so is every
@@ -85,17 +93,18 @@ export function runScript(pm: PackageManager, script: string): string {
 /**
  * A canonical `pnpm exec <tool> …` rendered as one command line for `pm`.
  *
- * `quiet` decides whether {@link VERIFY_DEPS_OFF} survives into the rendered
+ * `quiet` decides whether the flags that keep a package manager's own lines off
+ * stdout, {@link VERIFY_DEPS_OFF} and {@link YARN_QUIET}, are in the rendered
  * string, and the two callers want opposite answers. A generated script whose
- * stdout checkride parses needs it, or pnpm's narration lands in front of the
- * JSON. Prose — the AGENTS.md stanza, a doc — does not: nothing parses that
- * output, and a documented command carrying
- * `--config.verify-deps-before-run=false` is a line nobody wants to retype.
+ * stdout a harness parses needs them, or those lines land around the JSON.
+ * Prose — the AGENTS.md stanza, a doc — does not: nothing parses that output,
+ * and a documented command carrying `--config.verify-deps-before-run=false` is
+ * a line nobody wants to retype. `npx` and `bunx` print nothing of their own.
  */
 export function execCommand(pm: PackageManager, args: readonly string[], opts: { quiet?: boolean } = {}): string {
   const translated = translateExec('pnpm', ['exec', ...args], pm);
-  const rest = opts.quiet === true ? translated.args : translated.args.filter((a) => a !== VERIFY_DEPS_OFF);
-  return [translated.command, ...rest].join(' ');
+  if (opts.quiet !== true) return [translated.command, ...translated.args.filter((a) => a !== VERIFY_DEPS_OFF)].join(' ');
+  return [translated.command, ...(pm === 'yarn' ? YARN_QUIET : []), ...translated.args].join(' ');
 }
 
 /**

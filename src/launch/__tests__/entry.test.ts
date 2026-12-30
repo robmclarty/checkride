@@ -105,6 +105,13 @@ describe('rendering an entry command', () => {
     expect(entryCheckride(path, ['triage'])).toBe('checkride triage');
   });
 
+  test('only a caller that parses the output gets the flags that keep it clean', () => {
+    expect(entryCheckride('yarn', ['triage'])).toBe('yarn checkride triage');
+    expect(entryCheckride('yarn', ['gate'], { quiet: true })).toBe('yarn run --silent checkride gate');
+    expect(entryCheckride('pnpm', ['triage'])).toBe('pnpm exec checkride triage');
+    expect(entryCheckride('pnpm', ['gate'], { quiet: true })).toBe('pnpm --config.verify-deps-before-run=false exec checkride gate');
+  });
+
   test('the argv that runs the check, npm alone putting -- before its flags', () => {
     expect(entryArgv('npm', ['--strict'])).toEqual(['npm', 'run', 'check', '--', '--strict']);
     expect(entryArgv('npm', [])).toEqual(['npm', 'run', 'check']);

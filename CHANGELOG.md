@@ -8,6 +8,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A red stop gate blocks in a yarn 1 repo.** yarn 1 prints lines of its own
+  above and below a command's output, so what the gate printed wasn't the JSON
+  a harness reads, and Claude Code let the turn end on a red check. The gate
+  script now calls `yarn run --silent checkride gate`, which later yarns take
+  too. To repair a gate, run `checkride hooks add gate` again.
 - **`init --baseline` in a local target's directory grandfathers what a run
   reports.** It took the directory for a repo of its own, so `web/` got an
   entry named `lint` where a run reads `web:lint`, and the check stayed red.
