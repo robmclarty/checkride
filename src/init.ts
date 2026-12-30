@@ -1113,7 +1113,7 @@ function langPlan(lang: Exclude<Lang, 'ts'>, shape: Shape, name: string): LangPl
     }
     return {
       files: [
-        { to: 'go.mod', from: 'go/module/go.mod' },
+        { to: 'go.mod', from: 'go/module/module.go.mod' },
         { to: join('cmd', name, 'main.go'), from: 'go/module/main.go' },
         { to: 'internal/greet/greet.go', from: 'go/module/greet.go' },
         { to: 'internal/greet/greet_test.go', from: 'go/module/greet_test.go' },
@@ -1699,12 +1699,14 @@ async function captureBaselineIfNeeded(
 /**
  * What existing mode would write, held in memory until the probe has run:
  * the config file for the adopted tools, `null` when the repo has one, which
- * is never clobbered; the targets discovery would declare in it; and the
- * config every adopted check resolves under, which both make.
+ * is never clobbered; the targets discovery would declare in it, or found
+ * where none can be declared; and the config every adopted check resolves
+ * under, which the first two make.
  */
 type AdoptionPlan = {
   fresh: Record<string, unknown> | null;
   discovery: { proposed: ProposedTarget[]; change: TargetChange } | null;
+  undeclared: readonly ProposedTarget[];
   config: CheckrideConfig;
   raw: Record<string, unknown>;
 };
@@ -1713,9 +1715,9 @@ type AdoptionPlan = {
 async function planAdoption(cwd: string, options: InitOptions, adopted: readonly InventoryEntry[], bundleChecks: Record<string, string>): Promise<AdoptionPlan> {
   const fresh = existsSync(join(cwd, CONFIG_FILE)) ? null : adoptedConfig(adopted, bundleChecks);
   const own = fresh ?? readRawConfig(cwd, () => ({}));
-  const discovery = await planDiscovery(cwd, options, own);
+  const { discovery, undeclared } = await planDiscovery(cwd, options, own);
   const raw = discovery?.change.config ?? own;
-  return { fresh, discovery, raw, config: validateConfigObject(raw, join(cwd, CONFIG_FILE), cwd) };
+  return { fresh, discovery, undeclared, raw, config: validateConfigObject(raw, join(cwd, CONFIG_FILE), cwd) };
 }
 
 /**
@@ -1978,6 +1980,12 @@ function nestsImplicit(proposed: readonly ProposedTarget[], pack: string): boole
   return ofPack.length > 0 && ofPack.every((t) => t.root !== '.');
 }
 
+/** True when the config in `cwd` is a local target's own file, which alone sets a top-level `lang`, itself or in a preset. */
+function holdsLocalFile(cwd: string): boolean {
+  const config: Record<string, unknown> | null = loadConfig(cwd);
+  return config?.['lang'] !== undefined;
+}
+
 /**
  * Existing mode's discovery (R11.4, R7.5): when the repo's files propose more
  * than its one implicit target, the change that declares them in `raw`, the
@@ -1986,19 +1994,22 @@ function nestsImplicit(proposed: readonly ProposedTarget[], pack: string): boole
  * top-level slot entries and the baseline's entries). Where an inner root of
  * the root's pack won, no target sits at the root to take those entries, so
  * they're dropped, as `--discover` drops them, and each is printed. A config
- * that already declares targets has made its choice, and is left alone.
+ * that already declares targets has made its choice, and is left alone. So is
+ * a local target's file, which can't declare any: what discovery found below
+ * that target's root comes back `undeclared`, for the report.
  */
-async function planDiscovery(cwd: string, options: InitOptions, raw: Record<string, unknown>): Promise<AdoptionPlan['discovery']> {
-  if (declaresTargets(raw)) return null;
+async function planDiscovery(cwd: string, options: InitOptions, raw: Record<string, unknown>): Promise<Pick<AdoptionPlan, 'discovery' | 'undeclared'>> {
+  if (declaresTargets(raw)) return { discovery: null, undeclared: [] };
   const proposed = await (options.discoverTargets ?? ((dir: string) => discoverTargets(dir, undefined, raw)))(cwd);
   const pack = implicitPack(markerAt(cwd));
-  if (isImplicit(proposed, pack)) return null;
+  if (isImplicit(proposed, pack)) return { discovery: null, undeclared: [] };
+  if (holdsLocalFile(cwd)) return { discovery: null, undeclared: proposed.filter((t) => t.root !== '.') };
   // Where an inner root won, the root is no target's, as `--discover` reads it.
   const lifted = nestsImplicit(proposed, pack)
     ? liftDiscovered(raw, proposed, { implicitPack: pack, targetSlots: TARGET_SLOTS })
     : addedInOrder(raw, proposed, pack, rootIsProject(cwd, raw));
   const ignored = ignoreToolsRoot(lifted.config, cwd);
-  return { proposed, change: { ...lifted, config: ignored.config, changes: [...lifted.changes, ...ignored.changes] } };
+  return { discovery: { proposed, change: { ...lifted, config: ignored.config, changes: [...lifted.changes, ...ignored.changes] } }, undeclared: [] };
 }
 
 /** Print each ts slot the adopted config leaves no tool to while its packages hold configs for one (#12), with the fix. */
@@ -2013,6 +2024,13 @@ function reportDiscovery(stdout: Out, discovery: Discovery | null, dryRun: boole
   const json = `"targets": ${JSON.stringify(block, null, 2)}`.split('\n').map((line) => `    ${line}`).join('\n');
   stdout.write(`  discovered targets${dryRun ? ' (not written: --dry-run)' : ''}:\n${json}\n`);
   for (const line of discovery.changes) stdout.write(`    ${line}\n`);
+}
+
+/** Print the targets discovery found where a local target's file can't declare them, with the fix. */
+function reportUndeclared(stdout: Out, undeclared: readonly ProposedTarget[]): void {
+  if (undeclared.length === 0) return;
+  const found = undeclared.map((t) => `${t.name} (${t.lang} at ${t.root})`).join(', ');
+  stdout.write(`  not declared, since a local target's ${CONFIG_FILE} can't hold targets: ${found}; add any the repo's own config lacks from its root, with checkride target add\n`);
 }
 
 /**
@@ -2109,6 +2127,7 @@ async function initExisting(options: InitOptions, cwd: string): Promise<InitResu
     const stopped = new Set(failures.filter((f) => f.stopped === true).map((f) => f.slot));
     reportExisting(options.stdout, repo.pm, adopted, w, { grandfathered, disabled, kept, setup, stopped, causes: new Map(failures.map((f) => [f.slot, f.cause])), left, ...notes });
     reportDiscovery(options.stdout, discovery, w.dryRun);
+    reportUndeclared(options.stdout, plan.undeclared);
     reportUnreached(options.stdout, await unreachedChecks(cwd, slots, adapters, plan.config));
     reportInitBundle(options.stdout, bundle);
   }

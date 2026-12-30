@@ -51,27 +51,26 @@ them with tests, so a promise can't drift without the build going red:
   importable from `checkride` is semver-bound; everything else is internal by
   definition, even if it's technically reachable.
 
-The payoff of writing this down is a 1.0 that means something. The version
-number is itself a trust signal — an engineering manager reads "0.x" as "may
-break under me." checkride's 1.0.0 adds no feature: the contract survived
-contact with real consumers across the last 0.x releases, and 1.0.0 declares
-what already held.
+The payoff of writing this down is that the version number isn't the only
+trust signal. An engineering manager reads "0.x" as "may break under me," and
+a 0.x minor can still change something the contract promises. It can't do that
+quietly: a changed surface fails a test until someone changes the promise on
+purpose, and that release's notes name it under a **Contract** heading.
 
 ### Pinning
 
-From 1.0.0 on, a repo with a `package.json` pins checkride with a caret range
+checkride is at 0.x, where a minor could break by the semver rule, so a repo
+pins an **exact** version and upgrades deliberately. That goes for a
+`package.json` (`"checkride": "0.23.0"`, no caret) and for the checkride entry
+in a `mise.toml`, `github:robmclarty/checkride` or `npm:checkride`. `init`
+writes each of these. A consumer sitting on an old version isn't behind. It's
+following the policy.
+
+From 1.0.0 on, a `package.json` takes a caret range
 (`"checkride": "^1.0.0"`). The lockfile holds the exact copy that runs, so
 nothing changes until the repo updates it, and a 1.x minor adds without
 turning a green repo red, as [the contract](./contract.md#what-a-minor-may-do)
-promises. A repo without Node pins an **exact** version on its `mise.toml`'s
-checkride entry, `github:robmclarty/checkride` or `npm:checkride`, since no
-lockfile sits beside that file, and upgrades by editing it. `init` writes
-each of these.
-
-Below 1.0.0 a minor could break by the semver rule, so a repo on a 0.x
-release pins exactly in both files (`"checkride": "0.23.0"`, no caret) and
-upgrades deliberately. Either way, a consumer sitting on an old version isn't
-behind. It's following the policy.
+promises. A `mise.toml` has no lockfile beside it, so it stays exact.
 
 ## The vacuous-green problem
 

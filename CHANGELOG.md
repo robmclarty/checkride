@@ -223,6 +223,10 @@ Contract before moving the pin.
 - **`target add` declares only the target asked for** where an included file
   already declares the repo's, and leaves off the terraform checks an outer
   root already runs.
+- **`target add` refuses inside a local target,** and says where to run it. It
+  wrote the new target to that target's own file, which the next run refused.
+- **`init` leaves a local target's file alone,** and names the targets it found.
+  It declared them in that file, which the next run refused.
 
 #### Stopping a run
 
@@ -272,14 +276,15 @@ Contract before moving the pin.
 - Refused with exit 2, where each ran before: a word no flag takes, after a run,
   `fix`, `doctor`, `init` or `agent-setup`, which a tool that appends file
   names, such as lint-staged, passes; a second word after `triage` or `qa`,
-  which take the repo's path alone; a `timeout` that isn't a number of
-  seconds, 0 or more; a check name with a `..` segment; a target root that
-  links out of the repo; a top-level custom check with the name of a target's
-  own; `use`, `command`, `args`, `changedArgs`, `fixArgs`, `detect`, `checks`,
-  `requirePins` or `note` of the wrong type, and an empty `command`; `--hook`
-  beside `--no-hook`; a flag of `init`'s given to `agent-setup`; a name in
-  `init --add` that scaffolds nothing; a project name its language can't take;
-  and, under `init` and `agent-setup`, a `package.json` that holds no object.
+  which take the repo's path alone; `target add` typed inside a local target; a
+  `timeout` that isn't a number of seconds, 0 or more; a check name with a `..`
+  segment; a target root that links out of the repo; a top-level custom check
+  with the name of a target's own; `use`, `command`, `args`, `changedArgs`,
+  `fixArgs`, `detect`, `checks`, `requirePins` or `note` of the wrong type, and
+  an empty `command`; `--hook` beside `--no-hook`; a flag of `init`'s given to
+  `agent-setup`; a name in `init --add` that scaffolds nothing; a project name
+  its language can't take; and, under `init` and `agent-setup`, a `package.json`
+  that holds no object.
 - A repo that was green can turn red, since each check under "A run that was
   green and shouldn't have been" now says what it found. The likeliest are
   `links`, a check a `go.mod` or `Cargo.toml` root lists, an oxlint warning
@@ -312,6 +317,8 @@ Contract before moving the pin.
 - `triage` and `qa` typed inside a local target, or given one as their path,
   report on the whole repo, where they read that directory alone. A config
   above it that can't be loaded is exit 2.
+- `init` typed in a local target's directory declares no targets, and names the
+  ones it found.
 - The structural rules `init` scaffolds catch forms they missed: a re-export,
   `import()`, a class expression, a barrel's top-level call. A repo that has
   them keeps its copies.
@@ -343,10 +350,10 @@ Contract before moving the pin.
 - The publish workflow installs its tools from no cache, since another run can
   write one. The release workflow's `contents: write` goes to the one job that
   needs it.
-- The dependency audit has no critical or high advisory left. cross-spawn and
-  semver cleared with a re-resolve, and tar with an override to 8, since
-  `@vvago/vale` still asks for 7. None of them ships: the package has no
-  runtime dependencies.
+- The dependency audit has no advisory left but two whose fix the repo patches
+  in itself. cross-spawn and semver cleared with a re-resolve. tar, katex and
+  minimatch took an override, each to a release its parent doesn't ask for yet.
+  None of them ships: the package has no runtime dependencies.
 - The toolchains the end-to-end tests run on move past 16 advisories, three of
   them critical: Python 3.14.11, uv 0.13.17 and OpenTofu 1.13.13. So do the
   examples that pinned a release with one, to fallow 3.44.0 and to vale 3.25.1
@@ -371,8 +378,12 @@ Contract before moving the pin.
   can't publish a short `SHA256SUMS`.
 - The end-to-end tests spawn the Node they run on, and the rule that holds that
   covers the helper they use.
-- `SECURITY.md` says the latest release gets fixes. It named a 1.x release, and
-  there is none.
+- The docs no longer speak of 1.x as if it were out. `SECURITY.md` says the
+  latest release gets fixes, and `docs/reliability.md` and the site say to pin a
+  0.x release exactly.
+- The Go scaffold's template is no longer named `go.mod`. GitHub's dependency
+  scan reads each file of that name, and failed over its placeholder. `init`
+  writes the same `go.mod`.
 - `pnpm mutation` starts where the `node` on `PATH` is a mise shim. mise refused
   the sandbox's copy of `mise.toml`, so each test that spawned a package manager
   there failed, and no mutant ran.

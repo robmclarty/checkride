@@ -1434,7 +1434,10 @@ the top-level entries, which can then only switch a slot off or tune it,
 stay where they are. Every change is printed; `--dry-run` prints them and writes nothing.
 The new config is merged and validated first, so a change that breaks a rule
 (a ts target nesting under the converted root, for one) exits 2 having written
-nothing, as does a baseline that can't be parsed.
+nothing, as does a baseline that can't be parsed. So does `target add` typed
+inside a local target, whose file can't declare targets, and the error names
+the directory to run it from. Beside an included file, it adds the target to
+that file.
 
 **`init` in an existing repo proposes the targets its files suggest.** A
 directory is an existing repo when its root holds a `package.json` or another
@@ -1458,7 +1461,9 @@ one target at the root, of the pack the root marks, that is the mode the repo
 already runs in, so nothing changes. Anything more is printed as
 a `targets` block and written the way `target add` writes it, unless
 `--dry-run`. A config that already declares `targets`, or includes a file that
-does, is left alone. The go, rust, python, terraform and odin targets it
+does, is left alone. So is a local target's file, which can't declare any:
+typed in that target's directory, `init` writes the rest of its files and names
+the targets it found there. The go, rust, python, terraform and odin targets it
 proposes follow the rules `--discover` gives above. `init` runs each default-on catalogue check once to see what
 fails, never an opt-in one, a custom check or `unclaimed`, under the config
 it would write, the targets it proposes included, `--dry-run` too, or the
