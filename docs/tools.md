@@ -245,6 +245,16 @@ three libraries from `node_modules`, which PnP doesn't write, so there the
 check and its `doctor` row say so, and name the two ways out: the standalone
 binary, which bundles them, or `nodeLinker: node-modules` in `.yarnrc.yml`.
 
+TypeScript 7 doesn't resolve packages through PnP yet
+([TypeScript #63769](https://github.com/microsoft/TypeScript/issues/63769)), so
+there `types`, and a `build` or `snippets` that runs the same compiler, find no
+dependency's types. Yarn patches the releases before 7 for this, so a PnP repo
+stays on TypeScript 6, or sets `nodeLinker: node-modules`. oxlint's type-aware
+rules run on the native compiler whichever TypeScript a repo has. Under PnP they
+report a tsconfig whose `types` names a package as invalid. Where none does,
+they take what a package exports as untyped, so they can miss a finding without
+saying so.
+
 Two slots are manager-specific. `security` runs `pnpm audit`, whose flags
 and JSON shape don't port across managers, so on npm/yarn/bun the slot is
 reported **unavailable** until a per-manager audit adapter lands (`pack` is

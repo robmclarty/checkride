@@ -241,12 +241,12 @@ full suite — unit, contract, and real end-to-end (projects generated,
 installed, and checked for real) — across macOS and Linux, at the exact
 supported Node floor and the newest major, and on Linux at the major between
 them too. The end-to-end suite exercises all four package managers it claims
-to support, pnpm, npm, yarn, and bun, and every language pack against its real
-tools, which CI installs at pinned versions through mise. On a laptop that
-lacks a pack's tools, that pack's cases skip and say why; CI sets
-`CHECKRIDE_REQUIRE_TOOLCHAINS=1`, which turns a missing tool into a failure, so
-a broken install can't pass as a skip and no pack's cases are skipped. That is
-the envelope, and the README states exactly that.
+to support, pnpm, npm, yarn (under Plug'n'Play too), and bun, and every
+language pack against its real tools, which CI installs at pinned versions
+through mise. On a laptop that lacks a pack's tools, that pack's cases skip and
+say why; CI sets `CHECKRIDE_REQUIRE_TOOLCHAINS=1`, which turns a missing tool
+into a failure, so a broken install can't pass as a skip and no pack's cases are
+skipped. That is the envelope, and the README states exactly that.
 
 Windows is deliberately absent. It isn't tested, so it isn't claimed; it waits
 for a real consumer who needs it rather than being asserted on faith. An honest

@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { type FileHandle, mkdtemp, open, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -37,6 +37,19 @@ describe('writeFileAtomic', () => {
     await writeFileAtomic(path, 'new');
     expect(await readFile(path, 'utf8')).toBe('new');
     expect(await readdir(dir)).toEqual(['summary.json']);
+  });
+
+  test('flushes the new content to disk before it takes the name', async () => {
+    const path = join(dir, 'summary.json');
+    await writeFile(path, 'old');
+    const handle = await open(path);
+    await handle.close();
+    const readAtFlush: string[] = [];
+    // Node's `writeFile` flushes through a file handle's `sync()`, which only the class's prototype gives a test to watch.
+    const sync = vi.spyOn(Object.getPrototypeOf(handle) as FileHandle, 'sync').mockImplementation(async () => { readAtFlush.push(await readFile(path, 'utf8')); });
+    await writeFileAtomic(path, 'new').finally(() => { sync.mockRestore(); });
+    expect(readAtFlush).toEqual(['old']);
+    expect(await readFile(path, 'utf8')).toBe('new');
   });
 
   test('once writes are held, the ones under way finish and no other starts', async () => {
