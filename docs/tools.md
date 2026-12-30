@@ -284,7 +284,7 @@ and can't see a patch. A project can carry the same pair (copy the file, its
 
 ### Launcher quirks checkride works around
 
-Two of these are the kind of thing you only find by debugging a failure, so
+Most of these are the kind of thing you only find by debugging a failure, so
 they are recorded here rather than rediscovered.
 
 **pnpm narrates its dependency check on stdout.** Before `run` and `exec`, pnpm
@@ -311,6 +311,14 @@ manager prints after a script that failed too, pnpm's
 `[ELIFECYCLE] Command failed with exit code 1.` and yarn 1's footer, which land
 behind the report of a check that runs `pnpm run <script>` without `--silent`.
 See [the contract](./contract.md#checksummaryjson) for exactly how much it skips.
+
+**yarn 1 wraps a command's output in lines of its own.** It prints
+`yarn run v1.22.22` and the command above it, and `Done in 0.42s.` or a link to
+its docs below, all on **stdout**. The JSON reader above skips them, but a
+harness reads a stop hook's stdout only when it is JSON alone, so a red gate let
+the turn end. The gate script calls `yarn run --silent checkride gate`, which
+drops those lines and keeps the exit code. yarn 2 and later print none of them,
+and take the flag only after `run`: `yarn --silent <tool>` is an error there.
 
 **`npx` and `bunx` install what they cannot find.** Covered above — this is why
 both carry `--no-install`.

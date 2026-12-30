@@ -72,10 +72,11 @@ describe('generated scripts', () => {
   });
 
   test('the gate script spells the launcher for the detected package manager', () => {
-    expect(gateScript('npm', { harness: 'claude' })).toContain('npx --no-install checkride gate');
-    expect(gateScript('bun', { harness: 'claude' })).toContain('bunx --no-install checkride gate');
-    expect(gateScript('yarn', { harness: 'claude' })).toContain('yarn checkride gate');
-    expect(gateScript('pnpm', { harness: 'claude' })).toContain('pnpm');
+    expect(gateScript('npm', { harness: 'claude' })).toContain('body=$(npx --no-install checkride gate');
+    expect(gateScript('bun', { harness: 'claude' })).toContain('body=$(bunx --no-install checkride gate');
+    // Without the flag, yarn 1 prints lines of its own above and below the body.
+    expect(gateScript('yarn', { harness: 'claude' })).toContain('body=$(yarn run --silent checkride gate');
+    expect(gateScript('pnpm', { harness: 'claude' })).toContain('body=$(pnpm --config.verify-deps-before-run=false exec checkride gate');
   });
 
   test('the gate guards on the edit marker by default, and not at all without the dirty hook', () => {
@@ -1077,7 +1078,7 @@ describe('writeHooks', () => {
       await writeHooks(web, { hooks: ['gate'], harnesses: ['claude'], ...(top === undefined ? {} : { top }) });
       return readFile(join(web, GATE_SCRIPT_FILE), 'utf8');
     };
-    expect(await gate(dir)).toContain('body=$(yarn checkride gate --harness claude)');
+    expect(await gate(dir)).toContain('body=$(yarn run --silent checkride gate --harness claude)');
     expect(await gate()).toContain('body=$(checkride gate --harness claude)');
   });
 

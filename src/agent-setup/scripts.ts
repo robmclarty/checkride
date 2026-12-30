@@ -33,8 +33,8 @@ const PROJECT_DIR = '"${CURSOR_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-.}}"';
 /**
  * `checkride <args…>` the way the repo's entry command runs it: `<pm> exec
  * checkride`, spelled for the package manager's launcher, or mise's pinned
- * checkride, or the one on `PATH`. Quieted: the gate parses this command's
- * stdout, so pnpm's narration must not lead it.
+ * checkride, or the one on `PATH`. Quieted: a harness parses this command's
+ * stdout, so nothing the package manager prints may sit around it.
  */
 function checkrideCommand(entry: EntryCommand, args: readonly string[]): string {
   return entryCheckride(entry, args, { quiet: true });
