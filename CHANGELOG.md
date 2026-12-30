@@ -374,8 +374,9 @@ Contract before moving the pin.
   can't publish a short `SHA256SUMS`.
 - The end-to-end tests spawn the Node they run on, and the rule that holds that
   covers the helper they use.
-- `SECURITY.md` says the latest release gets fixes. It named a 1.x release, and
-  there is none.
+- The docs no longer speak of 1.x as if it were out. `SECURITY.md` says the
+  latest release gets fixes, and `docs/reliability.md` and the site say to pin a
+  0.x release exactly.
 - `pnpm mutation` starts where the `node` on `PATH` is a mise shim. mise refused
   the sandbox's copy of `mise.toml`, so each test that spawned a package manager
   there failed, and no mutant ran.
