@@ -1434,7 +1434,10 @@ the top-level entries, which can then only switch a slot off or tune it,
 stay where they are. Every change is printed; `--dry-run` prints them and writes nothing.
 The new config is merged and validated first, so a change that breaks a rule
 (a ts target nesting under the converted root, for one) exits 2 having written
-nothing, as does a baseline that can't be parsed.
+nothing, as does a baseline that can't be parsed. So does `target add` typed
+inside a local target, whose file can't declare targets, and the error names
+the directory to run it from. Beside an included file, it adds the target to
+that file.
 
 **`init` in an existing repo proposes the targets its files suggest.** A
 directory is an existing repo when its root holds a `package.json` or another

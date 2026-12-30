@@ -1135,17 +1135,18 @@ describe('the config that claims a directory (D33)', () => {
 
   test('a directory inside a local target is claimed by the config that declares it, at any depth', async () => {
     await lay(tree);
-    const found = { root: repo, file: join(repo, 'checkride.config.json'), targets: ['web'] };
+    const found = { root: repo, file: join(repo, 'checkride.config.json'), targets: ['web'], local: 'web' };
     expect(claim('web')).toEqual(found);
     expect(claim('web/src')).toEqual(found);
     expect(claim('web/src/deep')).toEqual(found);
-    expect(claim('services/billing/ledger/pkg')).toMatchObject({ root: repo, targets: ['ledger'] });
+    expect(claim('services/billing/ledger/pkg')).toMatchObject({ root: repo, targets: ['ledger'], local: 'ledger' });
   });
 
   test('the directory of an included file covers every target that file and the files it includes declare', async () => {
     await lay(tree);
-    expect(claim('services')).toEqual({ root: repo, file: join(repo, 'checkride.config.json'), targets: ['api', 'billing', 'ledger'] });
-    expect(claim('services/billing')).toMatchObject({ root: repo, targets: ['billing', 'ledger'] });
+    // Beside an included file, which holds targets of its own, the directory is in no local target.
+    expect(claim('services')).toEqual({ root: repo, file: join(repo, 'checkride.config.json'), targets: ['api', 'billing', 'ledger'], local: null });
+    expect(claim('services/billing')).toMatchObject({ root: repo, targets: ['billing', 'ledger'], local: null });
   });
 
   test('a root spelled with a slash after it claims as one without does', async () => {
@@ -1172,10 +1173,10 @@ describe('the config that claims a directory (D33)', () => {
       'web/e2e/specs/.keep': '',
       'web/tools/bin/.keep': '',
     });
-    expect(claim('web')?.targets).toEqual(['web', 'tools', 'e2e']);
+    expect(claim('web')).toMatchObject({ targets: ['web', 'tools', 'e2e'], local: 'web' });
     // Above no target's root, the innermost local target that holds the directory.
-    expect(claim('web/e2e/specs')?.targets).toEqual(['e2e']);
-    expect(claim('web/tools/bin')?.targets).toEqual(['web']);
+    expect(claim('web/e2e/specs')).toMatchObject({ targets: ['e2e'], local: 'e2e' });
+    expect(claim('web/tools/bin')).toMatchObject({ targets: ['web'], local: 'web' });
   });
 
   test('the search stops at the git top level, and the highest config that claims wins', async () => {
@@ -1201,7 +1202,7 @@ describe('the config that claims a directory (D33)', () => {
       'examples/shop/checkride.config.json': { targets: { web: { root: 'web', local: true } } },
       'examples/shop/web/checkride.config.json': { lang: 'ts' },
     });
-    expect(claim('examples/shop/web')).toEqual({ root: join(repo, 'examples', 'shop'), file: join(repo, 'examples', 'shop', 'checkride.config.json'), targets: ['web'] });
+    expect(claim('examples/shop/web')).toEqual({ root: join(repo, 'examples', 'shop'), file: join(repo, 'examples', 'shop', 'checkride.config.json'), targets: ['web'], local: 'web' });
     expect(claim('examples/shop')).toBeNull();
   });
 

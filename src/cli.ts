@@ -1284,6 +1284,19 @@ async function dispatchRecover(argv: string[], deps: CliDeps): Promise<number> {
   return result.exitCode;
 }
 
+/**
+ * Refuse a `target add` typed inside a local target. That target's file can't
+ * hold targets, so the next run would refuse what this wrote, and a config
+ * written further down would make its directory a project of its own. An
+ * included file does hold targets, so beside one the new target goes there.
+ */
+async function refuseInsideLocal(deps: CliDeps): Promise<void> {
+  // `target add` reads no suite and no variable that names a config, so neither does the search.
+  const { claim } = await homeOf(deps, {}, {});
+  if (typeof claim?.local !== 'string') return;
+  throw new Error(`target add: this directory is inside the local target ${claim.local}, whose file can't declare targets: run it from ${claim.root}, with --root relative to it`);
+}
+
 /** `target add <name> --lang <pack> --root <dir> …`: the one subcommand, the name its one positional. */
 async function dispatchTarget(argv: string[], deps: CliDeps): Promise<number> {
   const { rest } = detectCommand(argv);
@@ -1293,6 +1306,7 @@ async function dispatchTarget(argv: string[], deps: CliDeps): Promise<number> {
   if (name === undefined || extra.length > 0) throw new Error(`target add takes one target name, got ${positionals.length}`);
   if (values.lang === undefined || values.root === undefined) throw new Error('target add needs --lang <pack> and --root <dir>');
   const add = parseList(values.add, 'add');
+  await refuseInsideLocal(deps);
   const result = await runTargetAdd({
     cwd: deps.cwd,
     stdout: deps.stdout,

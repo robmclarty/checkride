@@ -223,6 +223,8 @@ Contract before moving the pin.
 - **`target add` declares only the target asked for** where an included file
   already declares the repo's, and leaves off the terraform checks an outer
   root already runs.
+- **`target add` refuses inside a local target,** and says where to run it. It
+  wrote the new target to that target's own file, which the next run refused.
 
 #### Stopping a run
 
@@ -272,14 +274,15 @@ Contract before moving the pin.
 - Refused with exit 2, where each ran before: a word no flag takes, after a run,
   `fix`, `doctor`, `init` or `agent-setup`, which a tool that appends file
   names, such as lint-staged, passes; a second word after `triage` or `qa`,
-  which take the repo's path alone; a `timeout` that isn't a number of
-  seconds, 0 or more; a check name with a `..` segment; a target root that
-  links out of the repo; a top-level custom check with the name of a target's
-  own; `use`, `command`, `args`, `changedArgs`, `fixArgs`, `detect`, `checks`,
-  `requirePins` or `note` of the wrong type, and an empty `command`; `--hook`
-  beside `--no-hook`; a flag of `init`'s given to `agent-setup`; a name in
-  `init --add` that scaffolds nothing; a project name its language can't take;
-  and, under `init` and `agent-setup`, a `package.json` that holds no object.
+  which take the repo's path alone; `target add` typed inside a local target; a
+  `timeout` that isn't a number of seconds, 0 or more; a check name with a `..`
+  segment; a target root that links out of the repo; a top-level custom check
+  with the name of a target's own; `use`, `command`, `args`, `changedArgs`,
+  `fixArgs`, `detect`, `checks`, `requirePins` or `note` of the wrong type, and
+  an empty `command`; `--hook` beside `--no-hook`; a flag of `init`'s given to
+  `agent-setup`; a name in `init --add` that scaffolds nothing; a project name
+  its language can't take; and, under `init` and `agent-setup`, a `package.json`
+  that holds no object.
 - A repo that was green can turn red, since each check under "A run that was
   green and shouldn't have been" now says what it found. The likeliest are
   `links`, a check a `go.mod` or `Cargo.toml` root lists, an oxlint warning

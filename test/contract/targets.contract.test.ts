@@ -38,7 +38,7 @@
 // real one; only `spawn`, which every check goes through, is faked.
 import { execFileSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -632,10 +632,10 @@ describe('running from inside a target', () => {
   }
 
   /** Run the CLI with `argv` from `from`, a directory relative to the repo: its exit code and both streams. */
-  async function cliFrom(from: string, argv: string[] = []): Promise<{ code: number; stdout: string; stderr: string }> {
+  async function cliFrom(from: string, argv: string[] = [], env: Record<string, string> = {}): Promise<{ code: number; stdout: string; stderr: string }> {
     const out = buffer();
     const err = buffer();
-    const code = await runCli(argv, { cwd: join(dir, from), stdout: out.out, stderr: err.out, env: {} });
+    const code = await runCli(argv, { cwd: join(dir, from), stdout: out.out, stderr: err.out, env });
     return { code, stdout: out.text(), stderr: err.text() };
   }
 
@@ -768,6 +768,41 @@ describe('running from inside a target', () => {
       const { stdout, stderr } = await cliFrom('services/api', ['triage']);
       expect(stderr).not.toContain('found');
       expect(stdout).toContain('this repo has no `check` script');
+    });
+
+    test.each([
+      ['web', 'web'],
+      ['web/src', 'web'],
+      ['services/billing', 'billing'],
+    ])('target add from %s is exit 2, names the directory to run it from, and writes nothing', async (from, local) => {
+      await lay({ [`${from}/svc/go.mod`]: 'module example.com/svc\n' });
+      const configs = async (): Promise<string[]> => {
+        const files = await readdir(dir, { recursive: true });
+        return Promise.all(files.filter((file) => file.endsWith('checkride.config.json')).toSorted().map(async (file) => `${file}: ${await readFile(join(dir, file), 'utf8')}`));
+      };
+      const before = await configs();
+      const argv = ['target', 'add', 'svc', '--lang', 'go', '--root', 'svc'];
+      const refused = {
+        code: 2,
+        stdout: '',
+        stderr: `checkride: target add: this directory is inside the local target ${local}, whose file can't declare targets: run it from ${dir}, with --root relative to it\n`,
+      };
+      expect(await cliFrom(from, argv)).toEqual(refused);
+      expect(await cliFrom(from, [...argv, '--dry-run'])).toEqual(refused);
+      // The variable that names a run's config names none for `target add`, so it hides nothing either.
+      expect(await cliFrom(from, argv, { CHECKRIDE_CONFIG: join(dir, 'checkride.config.json') })).toEqual(refused);
+      expect(await configs()).toEqual(before);
+    });
+
+    test('target add beside an included file adds the target to that file, and the repo still runs', async () => {
+      await lay({ 'services/ledger/go.mod': 'module example.com/ledger\n' });
+      const { code, stderr } = await cliFrom('services', ['target', 'add', 'ledger', '--lang', 'go', '--root', 'ledger']);
+      expect(code, stderr).toBe(0);
+      const file = JSON.parse(await readFile(join(dir, 'services', 'checkride.config.json'), 'utf8')) as { targets: object };
+      expect(Object.keys(file.targets)).toEqual(['api', 'billing', 'ledger']);
+      const run = await cliFrom('.', ['--only', 'api']);
+      expect(run.code, run.stderr).toBe(0);
+      expect((await summaryAt('.'))?.targets).toContainEqual(expect.objectContaining({ name: 'ledger', root: 'services/ledger' }));
     });
 
     test("the gate from web/ gates the whole repo, from its root", async () => {

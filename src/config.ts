@@ -1252,8 +1252,12 @@ function runnableBy(inherited: Record<string, unknown>, lang: unknown): Record<s
   return { ...inherited, checks: Object.fromEntries(Object.entries(checks).filter(runs)) };
 }
 
-/** The config a directory belongs to: the repo root it sits at, its path, and the targets a run from that directory covers. */
-export type Claim = { root: string; file: string; targets: string[] };
+/**
+ * The config a directory belongs to: the repo root it sits at, its path, the
+ * targets a run from that directory covers, and the local target the
+ * directory is inside, `null` beside an included file.
+ */
+export type Claim = { root: string; file: string; targets: string[]; local: string | null };
 
 /**
  * The config that claims `cwd`, a directory inside the git work tree whose
@@ -1280,8 +1284,8 @@ export function claimingConfig(cwd: string, top: string, fileName: string = CONF
     const whole = existsSync(join(root, fileName)) ? candidateConfig(root, fileName) : null;
     if (whole === null) continue;
     const below = relative(root, from).split(sep).join('/');
-    const targets = claimedTargets(whole, below);
-    if (targets !== null && !crossesAnother(whole, root, below, fileName)) return { root, file: join(root, fileName), targets };
+    const claimed = claimedTargets(whole, below);
+    if (claimed !== null && !crossesAnother(whole, root, below, fileName)) return { root, file: join(root, fileName), ...claimed };
   }
   return null;
 }
@@ -1320,18 +1324,18 @@ function isAtOrBelow(path: string, dir: string): boolean {
 
 /**
  * The targets a run from `below`, a directory relative to the root of the
- * composed config `whole`, covers, or `null` when `whole` doesn't claim it.
+ * composed config `whole`, covers, and the innermost local target around it,
+ * or `null` when `whole` doesn't claim it.
  */
-function claimedTargets(whole: CheckrideConfig, below: string): string[] | null {
+function claimedTargets(whole: CheckrideConfig, below: string): Pick<Claim, 'targets' | 'local'> | null {
   const included = includedAt(whole, below);
-  if (included !== null) return included;
+  if (included !== null) return { targets: included, local: null };
   const targets = Object.entries(whole.targets ?? {}).map(([name, target]) => ({ name, root: normalizeRoot(target.root), local: target.local === true }));
-  const around = targets.filter((t) => t.local && isAtOrBelow(below, t.root));
-  if (around.length === 0) return null;
-  const under = targets.filter((t) => isAtOrBelow(t.root, below));
-  if (under.length > 0) return under.map((t) => t.name);
-  // Inside a local target and above no target's root: the innermost one that holds the directory.
-  return around.toSorted((a, b) => b.root.length - a.root.length).slice(0, 1).map((t) => t.name);
+  const [around] = targets.filter((t) => t.local && isAtOrBelow(below, t.root)).toSorted((a, b) => b.root.length - a.root.length);
+  if (around === undefined) return null;
+  const under = targets.filter((t) => isAtOrBelow(t.root, below)).map((t) => t.name);
+  // Above no target's root, a run covers the local target that holds the directory.
+  return { targets: under.length > 0 ? under : [around.name], local: around.name };
 }
 
 /**
