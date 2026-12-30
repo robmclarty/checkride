@@ -9,14 +9,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 This release carries changes that are not additive: read "Not additive" under
 Contract before moving the pin.
 
+### Added
+
+- **fallow 4 works.** Its reports are read, and each check runs the commands
+  it renamed: `fallow duplication` for `dupes`, and for `dead` the dead-code
+  and architecture analyses together, since cycles and boundary violations
+  moved into the second. checkride goes by the release a repo installed, so
+  one on fallow 3 runs what it always has, and `checkride.baseline.json` holds
+  under either. To move, run `pnpm add -D fallow@4`, then
+  `pnpm exec fallow migrate v4 --write`. An entry whose own `args` name
+  `fallow dead-code` needs `--only-analyses dead-code,architecture` in its
+  place, or it no longer sees a cycle.
+
 ### Changed
 
 - **The scaffold's tool pins move to current releases.** `checkride init` now
   writes typescript 7.1.2, @types/node 22.20.8, oxlint 1.100.0,
-  oxlint-tsgolint 7.1.2000, fallow 3.59.1, markdownlint-cli2 0.25.0 and
-  ast-grep 0.51.4, in a `mise.toml` too. An existing repo keeps its own pins.
-  After a bump `lint` can turn red: `prefer-optional-chain`, which the
-  scaffold turns on, now reports `x === null || !x.ok()`.
+  oxlint-tsgolint 7.1.2000, fallow 4.1.0, markdownlint-cli2 0.25.0 and
+  ast-grep 0.51.4, in a `mise.toml` too. Its `fallow.toml` takes fallow 4's
+  rule names, which fallow 3.59 and later read as well. An existing repo keeps
+  its own pins. After a bump `lint` can turn red: `prefer-optional-chain`,
+  which the scaffold turns on, now reports `x === null || !x.ok()`.
+- The `qa` reader says how many findings `health` has, where it called each
+  one a function: a stylesheet's or an untested file's is counted beside them.
 
 ### Fixed
 
@@ -51,8 +66,9 @@ Contract before moving the pin.
   file, or reports an error in one, tsc type-checks nothing in the project, and
   a baseline passed the run without a word.
 - **fallow's own gates fail the check.** A file it couldn't parse under
-  `failOnParseError`, a coverage gap at `error` and a score below its floor
-  each failed fallow and passed here.
+  `failOnParseError`, a coverage gap at `error`, a CSS rule at `error` under
+  `health --css` and a score below its floor each failed fallow and passed
+  here.
 - **A fallow run that timed out is red,** whatever report it had printed.
 - **Three findings the baseline missed.** A match of an ast-grep rule with no
   `message`, a script shellcheck couldn't open, and any finding of a tool run
@@ -102,8 +118,9 @@ Contract before moving the pin.
 - **A baseline key leaves out a line its message names.** ruff's `from line 8`
   and the like made old debt new whenever something above it moved. A red run
   shows each such finding whole, on stderr and in the digest.
-- **Five kinds of fallow finding key on what they name,** a duplicate export
-  alias and a dependency override among them, where they keyed on a position.
+- **Six kinds of fallow finding key on what they name,** a duplicate export
+  alias, a dependency override and a low-signal test among them, where they
+  keyed on a position.
 - **`smoke` passes sound packages.** It failed one that prints as it loads,
   exports a stylesheet or types beside its module, passes on a type as tsc
   writes it, or gives a `main` without an extension. One that leaves a timer
@@ -152,6 +169,11 @@ Contract before moving the pin.
 
 #### The gate, `triage` and `qa`
 
+- **`triage` and `qa` find the repo from inside a local target,** as the other
+  commands do. `triage` said there that the repo had no `check` script, and to
+  run `checkride init`.
+- **`triage` and `qa` refuse a second word.** `triage . lint` read the whole
+  repo, as if `lint` had narrowed it.
 - **Removing the `dirty` hook puts the gate back on every turn.** The gate
   script kept waiting for an edit marker that nothing made any more. Adding
   `dirty` later now guards a gate that was already there.
@@ -211,8 +233,8 @@ Contract before moving the pin.
 
 #### Reports
 
-- **fallow 4 gets advice that helps.** checkride reads fallow 3's reports, and
-  told a repo on fallow 4 to upgrade fallow. It now says to pin `fallow@3`.
+- **A fallow too new to read gets advice that helps.** checkride told that
+  repo to upgrade fallow. It now says to pin `fallow@4`.
 - **A `--bail` run lists what it never reached,** each as skipped with
   `not reached: --bail stopped at <check>`.
 - **A built-in that timed out says so,** as any check does.
@@ -249,7 +271,8 @@ Contract before moving the pin.
 
 - Refused with exit 2, where each ran before: a word no flag takes, after a run,
   `fix`, `doctor`, `init` or `agent-setup`, which a tool that appends file
-  names, such as lint-staged, passes; a `timeout` that isn't a number of
+  names, such as lint-staged, passes; a second word after `triage` or `qa`,
+  which take the repo's path alone; a `timeout` that isn't a number of
   seconds, 0 or more; a check name with a `..` segment; a target root that
   links out of the repo; a top-level custom check with the name of a target's
   own; `use`, `command`, `args`, `changedArgs`, `fixArgs`, `detect`, `checks`,
@@ -271,10 +294,10 @@ Contract before moving the pin.
   `-W warnings`, under which its report decides, as the pack's does.
 - `doctor` can exit 1 where it exited 0: on a Node or pnpm outside `engines`,
   and on a `package.json` that doesn't parse.
-- Baseline keys change form. A place a message names is written `…`, and five
+- Baseline keys change form. A place a message names is written `…`, and six
   fallow categories key on a name. An older baseline still masks what it did.
-  The file takes `…` at the next ratchet or full capture, and fallow's five at
-  the next full capture alone. `baseline diff` reads those five as added and
+  The file takes `…` at the next ratchet or full capture, and fallow's six at
+  the next full capture alone. `baseline diff` reads those six as added and
   removed, so its `--fail-on-added` exits 1 on the change that captures them.
 - In an npm repo, a flag after the script's name in a `pnpm run` entry goes to
   the script, as it does under pnpm. One of npm's own, such as `--if-present`,
@@ -286,6 +309,9 @@ Contract before moving the pin.
 - `--static-only` skips the checks named under Security.
 - `gate` on a config above its target that can't be read answers in the
   harness's protocol, where it was exit 2.
+- `triage` and `qa` typed inside a local target, or given one as their path,
+  report on the whole repo, where they read that directory alone. A config
+  above it that can't be loaded is exit 2.
 - The structural rules `init` scaffolds catch forms they missed: a re-export,
   `import()`, a class expression, a barrel's top-level call. A repo that has
   them keeps its copies.
@@ -294,6 +320,11 @@ Contract before moving the pin.
 
 #### Additive
 
+- A fallow 4 report keys as fallow 3's does. A finding's `rule` in
+  `checkride/findings` is the name fallow 4's config takes, `unused-export`,
+  where fallow 3's is its report's category, `unused_exports`.
+- The exported `Adapter` type has an optional `fromMajor`, the arguments a row
+  runs from a later major of its tool on.
 - `summary.json` holds an entry for each check a `--bail` run never reached.
 - A check no baseline could mask, since its tool stopped short, lists the
   findings the baseline doesn't hold in `new` and `new_count`. tsc's doesn't.
@@ -305,6 +336,13 @@ Contract before moving the pin.
 
 ### Internal
 
+- `pnpm check --suite security` asks for advisories on the npm packages, the
+  tools `mise.toml` pins and the Actions the workflows use, and reads the
+  workflows with zizmor. CI runs it weekly. `docs/suites.md` describes it, for
+  a repo that wants the same.
+- The publish workflow installs its tools from no cache, since another run can
+  write one. The release workflow's `contents: write` goes to the one job that
+  needs it.
 - The dependency audit has no critical or high advisory left. cross-spawn and
   semver cleared with a re-resolve, and tar with an override to 8, since
   `@vvago/vale` still asks for 7. None of them ships: the package has no
@@ -313,16 +351,15 @@ Contract before moving the pin.
   them critical: Python 3.14.11, uv 0.13.17 and OpenTofu 1.13.13. So do the
   examples that pinned a release with one, to fallow 3.44.0 and to vale 3.25.1
   on tar 8.
-- The `dal-boundaries` example's policy passes on current fallow. Since 3.31
-  fallow judges an import through a barrel by the file behind it, so the app's
-  use of each domain's `index.ts` failed. `publicFiles` now names those files
-  as the way in.
+- The `dal-boundaries` example's policy passes on the fallow it now pins. Since
+  3.31 fallow judges an import through a barrel by the file behind it, so the
+  app's use of each domain's `index.ts` failed. `publicFiles` now names those
+  files as the way in.
 - The dev tools move to their current releases, the scaffold's among them, and
   so do the pins of the tools it doesn't write: prettier 3.10.3, biome 2.6.12,
   jest 30.5.2, eslint 10.17.0, knip 6.59.0, stryker 10.3.0 and
-  `@arethetypeswrong/cli` 0.18.6. fallow stays on 3, whose reports are the ones
-  checkride reads. stryker runs on TypeScript 7 as it is since 10.2.0, so its
-  config drops the way round that.
+  `@arethetypeswrong/cli` 0.18.6. The examples stay on fallow 3. stryker runs on
+  TypeScript 7 as it is since 10.2.0, so its config drops the way round that.
 - Helpers that were written out several times now live once: a file read as
   text, an error's message, a parsed JSON object, a semver range, the directory
   a check runs in, and whether one path holds another. `semver.ts` reads
@@ -334,6 +371,8 @@ Contract before moving the pin.
   can't publish a short `SHA256SUMS`.
 - The end-to-end tests spawn the Node they run on, and the rule that holds that
   covers the helper they use.
+- `SECURITY.md` says the latest release gets fixes. It named a 1.x release, and
+  there is none.
 - `pnpm mutation` starts where the `node` on `PATH` is a mise shim. mise refused
   the sandbox's copy of `mise.toml`, so each test that spawned a package manager
   there failed, and no mutant ran.
