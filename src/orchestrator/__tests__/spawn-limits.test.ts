@@ -11,21 +11,11 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { expectGone, isAlive } from '../../../test/helpers/process.js';
 import type { Adapter } from '../../adapters.js';
 import type { CheckRunner, Out } from '../index.js';
 import { runChecks } from '../index.js';
 import { defaultRunner, OUTPUT_CAP_CHARS, spawnCheck } from '../spawn.js';
-
-/** True while `pid` names a live process. A pid that isn't positive fails the test: 0 names this process's own group. */
-function isAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) throw new Error(`no pid to probe: read ${pid}`);
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /** Read the pid a script wrote, once it has written it. */
 async function pidFrom(file: string): Promise<number> {
@@ -111,10 +101,8 @@ describe('one spawned check, at its limits', () => {
       ].join('\n'),
     );
     const outcome = await spawnCheck('node', [join(dir, 'lead.js')], dir, 60, {}, 4);
-    const alive = isAlive(await pidFrom(pidFile));
-    if (alive) process.kill(await pidFrom(pidFile), 'SIGKILL'); // never leak the orphan if this regresses
+    await expectGone(await pidFrom(pidFile));
     expect(outcome).toMatchObject({ ok: false, exit_code: -1, stderr: 'output exceeded 4 characters; the check was stopped\n' });
-    expect(alive).toBe(false);
   }, 30_000);
 
   test('a check that something else killed names the signal, and one that timed out names its timeout alone', async () => {

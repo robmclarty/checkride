@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { liftHintBudget } from '../../../test/helpers/hint-budget.js';
+import { expectGone } from '../../../test/helpers/process.js';
 import { ADAPTERS, SLOTS } from '../../adapters.js';
 import type { Adapter, Order } from '../../adapters.js';
 import type { Baseline } from '../../baseline/index.js';
@@ -41,22 +42,6 @@ function fakeAdapter(over: Partial<Adapter> & { name: string; slot: string }): A
 function sink(): { out: Out; lines: string[] } {
   const lines: string[] = [];
   return { lines, out: { write: (text: string) => { lines.push(text); return true; } } };
-}
-
-/**
- * True while `pid` names a live process (signal 0 probes without delivering).
- * An empty pid file reads as 0, which names this process's own group, so the
- * SIGKILL safety net after a probe would take the test runner down with it:
- * a pid that isn't positive fails the test instead.
- */
-function isAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) throw new Error(`no pid to probe: read ${pid}`);
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 const failLint: CheckRunner = (r) =>
@@ -1026,11 +1011,7 @@ describe('runChecks (real subprocess)', () => {
     });
     expect(result.summary.checks[0]).toMatchObject({ ok: false, exit_code: -1 });
 
-    const gcPid = Number(await readFile(pidFile, 'utf8'));
-    await new Promise((r) => setTimeout(r, 200)); // let the group signal propagate to the grandchild
-    const alive = isAlive(gcPid);
-    if (alive) process.kill(gcPid, 'SIGKILL'); // safety net: never leak the orphan if this regresses
-    expect(alive).toBe(false);
+    await expectGone(Number(await readFile(pidFile, 'utf8')));
   }, 15_000);
 
   test('captures multibyte output split across read chunks intact', async () => {
@@ -1075,14 +1056,7 @@ describe('runChecks (real subprocess)', () => {
     });
     expect(result.summary.checks.every((c) => c.exit_code === -1)).toBe(true);
 
-    await new Promise((r) => setTimeout(r, 200)); // let the group signals propagate to the grandchildren
-    for (const pidFile of [one.pidFile, two.pidFile]) {
-      // oxlint-disable-next-line no-await-in-loop -- two sequential reads; the assertion order does not matter.
-      const gcPid = Number(await readFile(pidFile, 'utf8'));
-      const alive = isAlive(gcPid);
-      if (alive) process.kill(gcPid, 'SIGKILL'); // safety net: never leak an orphan if this regresses
-      expect(alive).toBe(false);
-    }
+    await Promise.all([one, two].map(async ({ pidFile }) => expectGone(Number(await readFile(pidFile, 'utf8')))));
   }, 20_000);
 });
 
@@ -2574,11 +2548,7 @@ describe('killLiveChecks (fatal-signal cleanup)', () => {
     const result = await running;
     expect(result.summary.checks[0]).toMatchObject({ ok: false, exit_code: -1 });
 
-    const gcPid = Number(await readFile(pidFile, 'utf8'));
-    await new Promise((r) => setTimeout(r, 200)); // let the group signal propagate to the grandchild
-    const alive = isAlive(gcPid);
-    if (alive) process.kill(gcPid, 'SIGKILL'); // safety net: never leak the orphan if this regresses
-    expect(alive).toBe(false);
+    await expectGone(Number(await readFile(pidFile, 'utf8')));
   }, 30_000);
 
   test('latches: no successor check spawns after the interrupt', async () => {

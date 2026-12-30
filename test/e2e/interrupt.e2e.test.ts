@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
+import { expectGone, isAlive } from '../helpers/process.js';
+
 const here = dirname(fileURLToPath(import.meta.url));
 const CLI = join(here, '..', '..', 'dist', 'cli.js');
 
@@ -29,22 +31,6 @@ function processReport(pid: number): string {
   const self = psLine(String(pid));
   const parent = self.startsWith('(') ? '' : (self.split(/\s+/u)[1] ?? '');
   return `check: ${self}${parent === '' ? '' : `\nits parent: ${psLine(parent)}`}`;
-}
-
-/**
- * True while `pid` names a live process (signal 0 probes without delivering).
- * An empty pid file reads as 0, which names this process's own group, so the
- * SIGKILL safety net after a probe would take the test runner down with it:
- * a pid that isn't positive fails the test instead.
- */
-function isAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) throw new Error(`no pid to probe: read ${pid}`);
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -183,21 +169,10 @@ describe('signal forwarding (SIGINT, SIGTERM, SIGHUP, SIGQUIT)', () => {
       // It wrote nothing as it died, half-written temp files included.
       expect(await readdir(join(dir, '.check'))).toEqual([]);
 
-      await new Promise((r) => setTimeout(r, 300)); // let the group signal propagate to the grandchild
-      const alive = isAlive(gcPid);
-      if (alive) process.kill(gcPid, 'SIGKILL'); // safety net: never leak the orphan if this regresses
-      expect(alive).toBe(false);
+      await expectGone(gcPid);
     });
   }
 });
-
-/** After the run is gone, its check must be too: wait for a SIGKILL to land, then probe. */
-async function expectReaped(checkPid: number): Promise<void> {
-  await new Promise((r) => setTimeout(r, 300));
-  const alive = isAlive(checkPid);
-  if (alive) process.kill(checkPid, 'SIGKILL'); // never leak the orphan if this regresses
-  expect(alive).toBe(false);
-}
 
 /**
  * One stop can arrive twice: a package manager that keeps its script in its
@@ -229,7 +204,7 @@ describe('a fatal signal that arrives twice', () => {
     await new Promise((r) => setTimeout(r, 50));
     proc.kill('SIGTERM');
     expect(await exited).toBe('SIGTERM');
-    await expectReaped(checkPid);
+    await expectGone(checkPid);
   }, 30_000);
 
   test('a later repeat is an impatient stop: the run dies at once, and SIGKILLs the check first', async () => {
@@ -240,7 +215,7 @@ describe('a fatal signal that arrives twice', () => {
     proc.kill('SIGINT');
     expect(await exited).toBe('SIGINT');
     expect(Date.now() - start).toBeLessThan(4000); // well inside the 5 s grace the first stop would wait out
-    await expectReaped(checkPid);
+    await expectGone(checkPid);
   }, 30_000);
 });
 
