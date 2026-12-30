@@ -794,6 +794,19 @@ describe('running from inside a target', () => {
       expect(await configs()).toEqual(before);
     });
 
+    test("init from inside a local target leaves its file alone, names the targets it found, and the repo still runs", async () => {
+      await lay({ 'web/package.json': { name: 'web', version: '1.0.0', private: true }, 'web/svc/go.mod': 'module example.com/svc\n' });
+      const local = join(dir, 'web', 'checkride.config.json');
+      const before = await readFile(local, 'utf8');
+      const { code, stdout, stderr } = await cliFrom('web', ['init']);
+      expect(code, stderr).toBe(0);
+      expect(stdout).toContain("not declared, since a local target's checkride.config.json can't hold targets: svc (go at svc); add any the repo's own config lacks from its root, with checkride target add\n");
+      expect(await readFile(local, 'utf8')).toBe(before);
+      expect(existsSync(join(dir, 'web', 'AGENTS.md'))).toBe(true);
+      const run = await cliFrom('.', ['--only', 'web']);
+      expect(run.code, run.stderr).toBe(0);
+    });
+
     test('target add beside an included file adds the target to that file, and the repo still runs', async () => {
       await lay({ 'services/ledger/go.mod': 'module example.com/ledger\n' });
       const { code, stderr } = await cliFrom('services', ['target', 'add', 'ledger', '--lang', 'go', '--root', 'ledger']);

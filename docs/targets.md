@@ -296,6 +296,9 @@ checkride: found ../../checkride.config.json, which claims this directory: runni
 - **`target add` belongs at the root.** Inside a local target it exits 2 and
   says where to run it, since that target's file can't declare targets. Beside
   an included file, it adds the target to that file.
+- **`init` sets up the directory it's typed in.** Inside a local target it
+  leaves that target's file alone, and names the targets it found there for
+  you to add from the root.
 - **Where the search stops.** At the git top level, and with no git work
   tree there's no search at all. The highest config that claims the
   directory wins, so a repo nested in another is found by its own root. A

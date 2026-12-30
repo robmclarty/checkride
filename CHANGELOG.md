@@ -225,6 +225,8 @@ Contract before moving the pin.
   root already runs.
 - **`target add` refuses inside a local target,** and says where to run it. It
   wrote the new target to that target's own file, which the next run refused.
+- **`init` leaves a local target's file alone,** and names the targets it found.
+  It declared them in that file, which the next run refused.
 
 #### Stopping a run
 
@@ -315,6 +317,8 @@ Contract before moving the pin.
 - `triage` and `qa` typed inside a local target, or given one as their path,
   report on the whole repo, where they read that directory alone. A config
   above it that can't be loaded is exit 2.
+- `init` typed in a local target's directory declares no targets, and names the
+  ones it found.
 - The structural rules `init` scaffolds catch forms they missed: a re-export,
   `import()`, a class expression, a barrel's top-level call. A repo that has
   them keeps its copies.

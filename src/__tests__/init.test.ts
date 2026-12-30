@@ -714,6 +714,35 @@ describe('existing-project adoption (idempotent)', () => {
     expect(JSON.parse(await readFile(join(dir, 'checkride.config.json'), 'utf8'))).toEqual({ include: ['services'] });
   });
 
+  test.each([
+    ['its own lang', { lang: 'ts' }],
+    ['the lang of a preset', { extends: './preset.json' }],
+  ])("a local target's file with %s is left alone, since it can't declare targets, and init names the ones it found", async (_what, own) => {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'legacy' }));
+    await writeFile(join(dir, 'preset.json'), JSON.stringify({ lang: 'ts' }));
+    await writeFile(join(dir, 'checkride.config.json'), JSON.stringify(own));
+    await mkdir(join(dir, 'scripts'));
+    const out = sink();
+    const result = await runInit({ cwd: dir, probeFailures: noFailures, stdout: out, discoverTargets: scriptsFirst });
+    expect(JSON.parse(await readFile(join(dir, 'checkride.config.json'), 'utf8'))).toEqual(own);
+    expect(result.written.filter((file) => file.startsWith('checkride.config.json'))).toEqual([]);
+    expect(out.text()).not.toContain('discovered targets');
+    // The one at `.` is the local target itself.
+    expect(out.text()).toContain(
+      "  not declared, since a local target's checkride.config.json can't hold targets: scripts (bash at scripts); add any the repo's own config lacks from its root, with checkride target add\n",
+    );
+    // The rest of the setup still lands.
+    expect(result.written).toContain('AGENTS.md');
+  });
+
+  test("a local target with nothing below it to declare gets no line about targets", async () => {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'legacy' }));
+    await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({ lang: 'ts' }));
+    const out = sink();
+    await runInit({ cwd: dir, probeFailures: noFailures, stdout: out, discoverTargets: () => Promise.resolve([{ name: 'app', lang: 'ts', root: '.' }]) });
+    expect(out.text()).not.toMatch(/discovered targets|not declared/);
+  });
+
   /** A ts root with oxlint, and a scripts directory shellcheck lints, which discovery proposes as a bash target. */
   async function twoTargets(): Promise<void> {
     await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'legacy' }));

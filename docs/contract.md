@@ -1461,7 +1461,9 @@ one target at the root, of the pack the root marks, that is the mode the repo
 already runs in, so nothing changes. Anything more is printed as
 a `targets` block and written the way `target add` writes it, unless
 `--dry-run`. A config that already declares `targets`, or includes a file that
-does, is left alone. The go, rust, python, terraform and odin targets it
+does, is left alone. So is a local target's file, which can't declare any:
+typed in that target's directory, `init` writes the rest of its files and names
+the targets it found there. The go, rust, python, terraform and odin targets it
 proposes follow the rules `--discover` gives above. `init` runs each default-on catalogue check once to see what
 fails, never an opt-in one, a custom check or `unclaimed`, under the config
 it would write, the targets it proposes included, `--dry-run` too, or the
