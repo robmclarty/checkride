@@ -4,9 +4,9 @@
     "security": { "use": "pnpm-audit" },
     "tools": {
       "command": "node",
-      "args": ["build/security/tools.mjs", "PSF-2026-54", "PSF-2026-56", "rust"],
+      "args": ["build/security/tools.mjs", "PSF-2026-54", "PSF-2026-56", "CVE-2026-159501", "rust"],
       "description": "Advisories on the tools mise.toml pins",
-      "note": "What follows the script can wait, and one that no longer applies fails the check. Python's two are fixed after 3.14.11, so moving the pin to 3.14.12 clears them. OSV.dev doesn't cover the Rust toolchain: read its release notes when the pin moves."
+      "note": "What follows the script can wait, and one that no longer applies fails the check. Python's three are fixed after 3.14.11, so moving the pin to 3.14.12, due on 2027-02-02, clears them. OSV.dev doesn't cover the Rust toolchain: read its release notes when the pin moves."
     },
     "actions": {
       "command": "node",
