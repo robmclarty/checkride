@@ -122,15 +122,18 @@ async function removeBelow(root: Root, file: string): Promise<void> {
  * its directory once nothing else is in it. `repo` is the repo the run checks.
  * A run in implicit mode keeps none, so converting a repo back from targets
  * clears what its targets left. A shared directory also requires evidence
- * that each of the named files still belongs to the run.
+ * that each of the named files still belongs to the run (`owned`), and one a
+ * symlink leads to keeps the files git tracks there (`tracked`).
  */
 export async function pruneDroppedTargets(
-  out: string, repo: string, kept: readonly string[], { read, owned }: { read: SummaryRead; owned: ReadonlyMap<string, unknown> | null },
+  out: string, repo: string, kept: readonly string[],
+  { read, owned, tracked }: { read: SummaryRead; owned: ReadonlyMap<string, unknown> | null; tracked: ReadonlyMap<string, unknown> | null },
 ): Promise<void> {
   const dropped = listedTargets(read).filter((t) => !kept.includes(t.name));
+  const ours = (path: string): boolean => (owned ? owned.has(path) : !tracked?.has(path.toLowerCase()));
   await Promise.all(
     dropped.map(async (t) => {
-      const files = owned ? t.files.filter((file) => owned.has(`${t.name}/${file}`)) : t.files;
+      const files = t.files.filter((file) => ours(`${t.name}/${file}`));
       if (owned && files.length === 0) return;
       const dir = join(out, t.name);
       if (!(await prunable(dir, repo, t.root))) return;

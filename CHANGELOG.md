@@ -47,7 +47,10 @@ had to. If you skipped that version, read its notes too.
   exit 2: a symlink that leads out of the work tree, into its `.git` or to
   nothing; one that makes two of the files being written the same file; any
   below the output directory; and any on the way to an output directory outside
-  the work tree.
+  the work tree. Where `.check` is a symlink, a run also stops before it clears
+  or replaces a file that git tracks. If git can't list the files there, the run
+  goes by the last summary's `artifacts`, as it does for `--out`, and lists its
+  own there.
 - Under Yarn's Plug'n'Play a preset package is read from the archive Yarn keeps
   it in, inside the work tree or not. Every other preset stays inside it.
 

@@ -163,6 +163,17 @@ export async function changedPaths(git: GitRunner, base: ChangedBase): Promise<C
 }
 
 /**
+ * The files git tracks in the directory `dir`, each relative to it, or `null`
+ * when git can't say. `dir` is relative to the top of the work tree, where
+ * `git` has to run: a hook can set `GIT_DIR`, and git then takes whatever
+ * directory it starts in for the top.
+ */
+export async function trackedBelow(git: GitRunner, dir: string): Promise<string[] | null> {
+  const result = await git(['--literal-pathspecs', 'ls-files', '-z', '--', dir === '' ? '.' : dir]);
+  return result.ok ? entries(result.stdout).map((path) => path.slice(dir === '' ? 0 : dir.length + 1)) : null;
+}
+
+/**
  * The top level of the work tree `git` runs in, as an absolute path, or
  * `null` when git can't say (no repository, a bare one, git missing).
  */

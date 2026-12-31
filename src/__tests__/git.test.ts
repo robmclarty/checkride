@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { GitResult, GitRunner } from '../git.js';
-import { changedPaths, DEFAULT_BASE, gitFailureError, readGitState, realGit, repoTopLevel, resolveChangedBase } from '../git.js';
+import { changedPaths, DEFAULT_BASE, gitFailureError, readGitState, realGit, repoTopLevel, resolveChangedBase, trackedBelow } from '../git.js';
 import { changedUnder } from '../targets/index.js';
 
 const SHA = 'a'.repeat(40);
@@ -265,6 +265,29 @@ const gitAvailable = ((): boolean => {
     return false;
   }
 })();
+
+describe.skipIf(!gitAvailable)('trackedBelow in a real repository', () => {
+  let dir: string;
+  const gitIn = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
+  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-tracked-')); });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  test('lists what git tracks in the one directory named, whatever its name matches as a pattern, relative to it', async () => {
+    const files = ['top.json', 'a*/say "hi".json', 'a*/deep/one.json', 'ab/other.json', 'a*c/other.json'];
+    for (const folder of ['a*/deep', 'ab', 'a*c']) await mkdir(join(dir, folder), { recursive: true });
+    for (const file of files) await writeFile(join(dir, file), '{}');
+    gitIn('init', '-q');
+    gitIn('add', '.');
+    await writeFile(join(dir, 'a*/untracked.json'), '{}');
+    expect(await trackedBelow(realGit(dir), 'a*')).toEqual(['deep/one.json', 'say "hi".json']);
+    expect(await trackedBelow(realGit(dir), '')).toEqual(files.toSorted());
+    expect(await trackedBelow(realGit(dir), 'not-there')).toEqual([]);
+  });
+
+  test('is null when git can’t say, which is no answer that nothing is tracked', async () => {
+    expect(await trackedBelow(realGit(dir), '')).toBeNull();
+  });
+});
 
 describe.skipIf(!gitAvailable)('changedPaths in a real repository', () => {
   let dir: string;

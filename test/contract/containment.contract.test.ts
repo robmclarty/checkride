@@ -3,12 +3,13 @@
  * outside the work tree or ownership of files in a shared output directory.
  */
 
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { ADAPTERS, SLOTS } from '../../src/adapters.js';
 import { runCli } from '../../src/cli.js';
@@ -37,6 +38,11 @@ async function run(...flags: string[]): Promise<{ code: number; error: string }>
     cwd, env: {}, stdout: { write: () => true }, stderr: { write: (text) => { error += text; return true; } },
   });
   return { code, error };
+}
+
+/** Run git in the repo under test. */
+function git(...args: string[]): void {
+  execFileSync('git', args, { cwd, stdio: 'pipe' });
 }
 
 /** A harmless check that records whether it ran, and has both JSON output and stderr. */
@@ -190,6 +196,83 @@ describe('the files a run can replace', () => {
     expect(await readlink(join(cwd, link))).toBe('build/checks');
     const kept = join(cwd, 'build/checks', ...(out.length === 0 ? [] : ['ci']));
     expect((await readdir(kept)).toSorted()).toEqual(['data', 'probe.stderr.txt', 'summary.json']);
+  });
+
+  describe('where .check links to a directory that holds files of the repo’s own', () => {
+    beforeEach(async () => {
+      await config({ checks: { probe: { ...probe, outputFile: 'Data.json' } } });
+      await mkdir(join(cwd, 'src'));
+      await symlink('src', join(cwd, '.check'));
+      git('init', '-q');
+    });
+    afterEach(() => { vi.unstubAllEnvs(); });
+
+    test.each([
+      ['a report it writes', 'probe.stderr.txt'],
+      ['a report it only clears', 'probe.json'],
+      ['a report the config names', 'Data.json'],
+      ['a report whose case differs', 'Probe.JSON'],
+      ['the summary', 'summary.json'],
+      ['the digest', 'digest.md'],
+    ])('a run stops before it replaces a file git tracks, until git doesn’t: %s', async (_, file) => {
+      await writeFile(join(cwd, 'src', file), 'mine');
+      git('add', 'src');
+      expect(await run('--only', 'probe', '--digest')).toMatchObject({ code: 2, error: expect.stringContaining(`git tracks src/${file}.`) });
+      expect(await readdir(join(cwd, 'src'))).toEqual([file]);
+      expect(await readFile(join(cwd, 'src', file), 'utf8')).toBe('mine');
+      expect(existsSync(join(cwd, 'ran'))).toBe(false);
+      git('rm', '--cached', `src/${file}`);
+      expect(await run('--only', 'probe', '--digest')).toEqual({ code: 0, error: '' });
+    });
+
+    test('so does a named suite’s, in a package below the top, from a git hook that names the repository', async () => {
+      await config({ checks: { probe } }, 'checkride.evals.config.json');
+      await rm(join(cwd, '.git'), { recursive: true });
+      const report = join(cwd, 'src/suites/evals/probe.json');
+      await mkdir(dirname(report), { recursive: true });
+      await writeFile(report, 'mine');
+      git('-C', tree, 'init', '-q');
+      git('add', 'src');
+      vi.stubEnv('GIT_DIR', join(tree, '.git'));
+      expect(await run('--suite', 'evals')).toMatchObject({ code: 2, error: expect.stringContaining('git tracks src/suites/evals/probe.json.') });
+      expect(await readFile(report, 'utf8')).toBe('mine');
+    });
+
+    test.each(['a repository', 'none'])('it replaces what git doesn’t track, so a run that was killed can’t stop the next one (%s)', async (kind) => {
+      await writeFile(join(cwd, 'src/main.ts'), 'mine');
+      git('add', 'src');
+      if (kind === 'none') await rm(join(cwd, '.git'), { recursive: true });
+      await writeFile(join(cwd, 'src/probe.stderr.txt'), 'half a li');
+      expect(await run('--only', 'probe')).toEqual({ code: 0, error: '' });
+      expect(await readFile(join(cwd, 'src/probe.stderr.txt'), 'utf8')).toBe('checked\n');
+      expect(await readFile(join(cwd, 'src/main.ts'), 'utf8')).toBe('mine');
+    });
+
+    test.each(['git can’t read the repository', 'the directory is another repository’s'])('where %s, a run goes by the inventory of the last one', async (why) => {
+      const mine = join(cwd, 'src/probe.json');
+      await writeFile(mine, 'mine');
+      if (why.startsWith('git')) {
+        await rm(join(cwd, '.git'), { recursive: true });
+        await writeFile(join(cwd, '.git'), 'gitdir: /nowhere\n');
+      } else {
+        git('-C', 'src', 'init', '-q');
+        git('-C', 'src', 'add', '.');
+      }
+      expect(await run('--only', 'probe')).toMatchObject({ code: 2, error: expect.stringContaining('remove the file') });
+      expect(await readFile(mine, 'utf8')).toBe('mine');
+      await rm(mine);
+      expect(await run('--only', 'probe')).toEqual({ code: 0, error: '' });
+      expect(await run('--only', 'probe')).toEqual({ code: 0, error: '' });
+    });
+
+    test('a .check that is a directory is checkride’s alone, whatever git tracks in it', async () => {
+      await rm(join(cwd, '.check'));
+      await mkdir(join(cwd, '.check'));
+      await writeFile(join(cwd, '.check/probe.stderr.txt'), 'an old report');
+      git('add', '.check');
+      expect(await run('--only', 'probe')).toEqual({ code: 0, error: '' });
+      expect(await readFile(join(cwd, '.check/probe.stderr.txt'), 'utf8')).toBe('checked\n');
+    });
   });
 
   test('a shared directory keeps track of unchanged reports through partial runs and refuses to overwrite an edit', async () => {

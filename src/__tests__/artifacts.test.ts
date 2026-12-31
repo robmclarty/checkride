@@ -424,7 +424,7 @@ const listed = (...names: string[]): unknown[] => names.map((name) => ({ name, p
 
 /** Only a suite's own directory can use a previous summary alone for cleanup. */
 async function pruneDroppedTargets(out: string, repo: string, kept: readonly string[]): Promise<void> {
-  await prune(out, repo, kept, { read: await readSummary(out), owned: null });
+  await prune(out, repo, kept, { read: await readSummary(out), owned: null, tracked: null });
 }
 
 describe('pruneDroppedTargets (R9, D57)', () => {

@@ -255,7 +255,7 @@ export type Summary = {
    * targets the config dropped. Additive field; `schema_version` holds.
    */
   targets?: SummaryTarget[];
-  /** Files still owned in a caller-selected directory, including those a partial run left alone. */
+  /** Files still owned in a directory that can hold others, including those a partial run left alone. */
   artifacts?: ArtifactStamp[];
   checks: SummaryCheck[];
   /**

@@ -303,6 +303,24 @@ describe('multi-target runs', () => {
       expect(existsSync(join(outFolder(), 'probe.stdout.txt'))).toBe(true);
     });
 
+    test('in a shared --out, a report someone changed since the last run stays', async () => {
+      await run(withOld, ['--out', 'out'], outFolder());
+      await writeFile(join(outFolder(), 'old', 'probe.stdout.txt'), 'mine\n');
+      await run(webOnly, ['--out', 'out'], outFolder());
+      expect(await readdir(join(outFolder(), 'old'))).toEqual(['probe.stdout.txt']);
+    });
+
+    test('where .check links to a directory of the repo, the files git tracks there stay', async () => {
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
+      await mkdir(join(dir, 'reports'));
+      await symlink('reports', join(dir, '.check'));
+      git('init', '-q');
+      await run(withOld);
+      git('add', 'reports/old/probe.stdout.txt');
+      await run(webOnly);
+      expect(await readdir(join(dir, 'reports/old'))).toEqual(['probe.stdout.txt']);
+    });
+
     test("a dropped target's directory that holds its own root is never deleted", async () => {
       // An output directory pointed at the targets' parent puts `<out>/old` on
       // `apps/old` itself, which a prune must not take with it.

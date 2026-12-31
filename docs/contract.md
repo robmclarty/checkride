@@ -213,7 +213,7 @@ required ones, so a field can't reach the schema without a row here.
 | `run` | object, below | always: what the run selected, and whether it saw the whole pipeline |
 | `git` | object, below | the working directory is in a git work tree whose `HEAD` names a commit, and git answered within 5 seconds |
 | `targets` | array of target entries, below | multi-target mode, when `checkride.config.json` declares `targets` or `--discover` proposes them: each target the run checked, in config or discovery order |
-| `artifacts` | array of artifact entries, below | a run outside its suite's usual output directory leaves raw files or a digest. Sorted by file, including unchanged files a partial run left alone |
+| `artifacts` | array of artifact entries, below | a run outside its suite's usual output directory leaves raw files or a digest, and so does one whose usual directory is a symlink when git can't list the files there. Sorted by file, including unchanged files a partial run left alone |
 | `checks` | array of per-check entries | always: one per selected check, skipped ones and those a `--bail` run never reached included, plus a skipped entry for each check `--only` or `--skip` left out, in the order below |
 | `digest` | string, Markdown | `--digest` was given and a check failed: the text the run wrote to `digest.md`, held to 8,000 bytes, so a reader of `--json` gets what failed in the same read |
 
@@ -430,11 +430,11 @@ the files that summary's checks of the target name (`<slot>.stdout.txt`,
 `<slot>.stderr.txt`, `<slot>.json` and each `output_file`), then the
 `<target>/` directory once nothing else is in it. Nothing else is deleted: not
 a file those checks didn't name, so a folder of yours under `--out` that shares
-a target's name keeps your files, and not anything under a directory the
-previous summary didn't list, a symlink, or a directory that holds the repo or
-that target's own root. Without `targets` the run is unchanged, apart from
-clearing what those targets left when the config has just dropped its
-`targets`.
+a target's name keeps your files, not one git tracks where `.check` is a
+symlink, and not anything under a directory the previous summary didn't list,
+a symlink, or a directory that holds the repo or that target's own root.
+Without `targets` the run is unchanged, apart from clearing what those targets
+left when the config has just dropped its `targets`.
 
 **Without `targets`, the repo is one target of the pack its root marks.** The
 pack is the first match: a root `package.json` or `tsconfig.json` picks `ts`, a
@@ -1583,16 +1583,20 @@ output directory can be a symlink, or sit below one, while it stays inside the
 work tree, so `.check` can link to a directory the repo keeps elsewhere. One
 that leads out of the work tree is refused. So is a symlink anywhere below the
 output directory, a target or report subdirectory included, and one on the way
-to an output directory outside the work tree. In a directory other than the
-suite's own, an existing raw file or digest must match the last summary's
-`artifacts` entry before checkride will clear or replace it. An unrelated
-`summary.json` also stops the run. A collision is exit 2. Choose a fresh
-directory if an older run left files with no inventory. The inventory
-helps avoid accidental overwrites in shared directories. Use a private
-directory for untrusted runs, since another writer could change files and
-their inventory together. The inventory covers captured streams, declared
-reports, the built-in test runners' JSON reports and the digest. Tools can
-also write files of their own. Read `checks` for the current run's results.
+to an output directory outside the work tree. In the suite's own directory,
+every file with a report's name is checkride's to clear or replace. The
+exception is a file git tracks where a symlink leads to that directory: it's
+the repo's, and a run that would touch it stops. In any other directory, and
+where a symlink leads into a submodule or git can't list the files, an existing
+raw file or digest must match the last summary's `artifacts` entry before
+checkride will clear or replace it. An unrelated `summary.json` also stops the
+run. A collision is exit 2. Choose a fresh directory if an older run
+left files with no inventory. The inventory helps avoid accidental overwrites
+in shared directories. Use a private directory for untrusted runs, since
+another writer could change files and their inventory together. The inventory
+covers captured streams, declared reports, the built-in test runners' JSON
+reports and the digest. Tools can also write files of their own. Read `checks`
+for the current run's results.
 
 Scratch isn't output. `snippets` and `smoke` generate files that have to
 resolve the repo's own modules, so they write under the `.check/` of the
