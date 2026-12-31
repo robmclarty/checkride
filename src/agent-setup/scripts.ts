@@ -679,8 +679,7 @@ export function dirtyScript(): string {
  * live `preToolUse` payload and not by anything in this repo. Until it is,
  * `protect` is best-effort under Cursor — see docs/cursor.md. (A redirect is a
  * shell call, which Cursor hands this script as `beforeShellExecution`. Claude
- * Code's deny rules match no shell call, so there one still writes the
- * baseline; that gap is older and accepted.)
+ * Code holds one to its deny rules by itself.)
  */
 export const PROTECT_PATH_KEYS: readonly string[] = ['file_path', 'notebook_path', 'path', 'target_file', 'filePath', 'relative_workspace_path'];
 
@@ -757,8 +756,8 @@ function denyTail(): string[] {
  * per tool call, so it needs no script. Cursor has no documented equivalent —
  * its config is hooks — so the script survives for the harness that still
  * requires one. If Cursor grows a file-path deny list, this file goes away.
- * (Claude Code's deny rules have the same shell-redirect hole and no script to
- * close it with; that half of the gap is still open. See docs/cursor.md.)
+ * (Claude Code holds a shell command to those rules too, where it can tell
+ * which file the command writes. docs/cursor.md says what still gets through.)
  */
 export function protectScript(): string {
   return [

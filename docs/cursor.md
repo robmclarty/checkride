@@ -329,13 +329,16 @@ cannot catch, because the hook it would guard never started. If you see hooks
 that never appear to run, replace the command with the bare relative path
 Cursor's docs show and report it.
 
-**Claude Code still does not match its shell tool.** Cursor's half of this gap
-is now covered by the `beforeShellExecution` and `afterShellExecution` entries
-[above](#why-each-guard-takes-a-second-entry). Claude Code has no equivalent:
-`permissions.deny` is a file-path list, so `echo … > checkride.baseline.json`
-still walks through, and a `Bash` matcher would mean shipping Claude Code a
-generated script it currently does not need. The AGENTS.md stanza covers it as
-instruction, and the ratchet prunes the baseline on its own regardless.
+**Claude Code's deny rules stop some shell commands, not all.** Claude Code
+[holds a command to them](https://code.claude.com/docs/en/permissions) where it
+can tell which file the command writes. On 2.1.358 it refuses
+`echo … > checkride.baseline.json`, and `tee`, `sed -i`, `cp`, `mv` and `rm` on
+that file. These still reach it: `truncate`, `dd`, `perl -pi`, `ln -sf`,
+`git checkout`, and whatever `bash -c`, `python` or `node` runs. A `Bash`
+matcher would mean shipping Claude Code a generated script it currently does not
+need. The AGENTS.md stanza covers those as instruction, and the ratchet prunes
+the baseline on its own regardless. No shell command sets the `dirty` marker
+under Claude Code, so the gate skips a turn that wrote only through the shell.
 
 **The shell parse is a heuristic, in both directions.** `protect` allows any
 command it cannot read as a write, so an exotic spelling — a path built from a

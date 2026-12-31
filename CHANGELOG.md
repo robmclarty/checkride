@@ -72,6 +72,14 @@ had to. If you skipped that version, read its notes too.
   baseline at the project's root leads to, where that is a symlink, and
   `hooks remove protect` takes it out.
 
+### Internal
+
+- The docs say where to start Claude Code. It reads the hooks and the `protect`
+  rules only from the folder a session starts in, so one started in a subfolder
+  has neither.
+- The docs name the shell commands that Claude Code's deny rules stop, and the
+  ones that still get through. They used to say that none were stopped.
+
 ## [0.28.2] - 2026-12-31
 
 This release changes a surface: read "Not additive" under Contract before

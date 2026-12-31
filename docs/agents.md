@@ -108,10 +108,10 @@ gate refreshed on every re-run. Three hooks exist:
 - **`dirty`** — opt-in, and only useful alongside the gate. Touches an edit
   marker, `.check/.dirty`. The gate exits 0
   immediately when the marker is absent, so pure-conversation turns don't pay
-  for a pipeline run; a green gate clears it. (File writes made through a shell
-  don't set the marker — a known, accepted gap; the next tool-edited turn
-  re-covers it. If you select `--hook gate` without `dirty`, the generated
-  script is unconditional.)
+  for a pipeline run; a green gate clears it. (Under Claude Code, file writes
+  made through a shell don't set the marker — a known, accepted gap; the next
+  tool-edited turn re-covers it. If you select `--hook gate` without `dirty`,
+  the generated script is unconditional.)
 - **`protect`** — written by default. Denies edits to `checkride.baseline.json`
   and `.check/**`, turning "never add to the baseline to make a check pass" into enforcement.
   Reads are never denied; triage depends on them.
@@ -180,12 +180,22 @@ that runs it through `mise exec` or from `PATH`, which may have no Node, the
 hook calls `checkride protect` and no script is written
 ([Which form of `protect` a repo gets](./cursor.md#which-form-of-protect-a-repo-gets)).
 
+### Where to start Claude Code
+
+Start it in the folder that holds `.claude/`. Claude Code reads
+`.claude/settings.json`
+[only from the folder a session starts in](https://code.claude.com/docs/en/settings).
+A session started in a subfolder, such as `packages/web`, runs no gate and no
+`dirty` hook, and has none of the `protect` rules.
+
 ### What `protect` leaves open
 
 `protect` guards the record of what failed, and not the rules that decide it.
 An agent that can't edit the baseline can still turn a check off in
 `checkride.config.json`, or loosen a rule in a tool's own config, and the next
-run is green.
+run is green. Some shell commands get past it too, and
+[Known gaps](./cursor.md#known-gaps-and-unverified-assumptions) says which under
+each harness.
 
 To put the config out of an agent's reach under Claude Code, add a rule of
 your own beside checkride's:

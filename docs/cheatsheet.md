@@ -275,5 +275,6 @@ slot, and that slot's raw output for structured diagnostics. On a big repo,
 | Wall of "new, not in baseline" right after a merge (or a `hint:` line names a commit) | `checkride recover` lists restorable baseline states; `--pick <sha>` restores additively — not `checkride baseline`, which would grandfather new debt too |
 | Gate says "could not run", not red | Nothing ran; it is the environment, not the code. Usually the hook's Node: harnesses run hooks in a non-login shell. See [Node pins and hook context](./tools.md#node-pins-and-hook-context) |
 | The hook's Node is not the one your shell has | Add a `.nvmrc` and checkride aligns the gate to it, or set `CHECKRIDE_NODE_BIN=<bin dir>` (`off` disables) |
+| Claude Code skips the gate or edits the baseline, though `.claude/settings.json` has the hooks | The session may have started in a subfolder, where it reads none of them. [Start it where `.claude/` is](./agents.md#where-to-start-claude-code) |
 | "Do the tests actually test anything?" | `checkride qa`, or `/checkride:qa` — same reader, reads the quality artifacts |
 | Using Cursor rather than Claude Code | same `agent-setup`; see [Cursor](./cursor.md) |
