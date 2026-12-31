@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.28.4] - 2026-12-31
 
 0.28.3 never reached npm: a test that failed only under CI stopped it from
 being published. Coming from 0.28.2 or earlier on npm, read the 0.28.3 notes
@@ -6211,6 +6211,7 @@ The first real release. (`0.0.0` was a name-claim placeholder.)
 - Flags: `--only`, `--skip`, `--bail`, `--json`, `--changed`, `--all`,
   `--include`.
 
+[0.28.4]: https://www.npmjs.com/package/checkride/v/0.28.4
 [0.28.3]: https://www.npmjs.com/package/checkride/v/0.28.3
 [0.28.2]: https://www.npmjs.com/package/checkride/v/0.28.2
 [0.28.1]: https://www.npmjs.com/package/checkride/v/0.28.1
