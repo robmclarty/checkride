@@ -159,7 +159,8 @@ describe('a preset package under yarn Plug’n’Play', () => {
       // oxlint-disable-next-line no-await-in-loop -- as above.
       await writeFile(join(dir, file), JSON.stringify(content));
     }
-    await writeFile(join(repo, '.yarnrc.yml'), `nodeLinker: pnp\nenableGlobalCache: true\nglobalFolder: ${JSON.stringify(join(dir, 'yarn'))}\nenableTelemetry: false\n`);
+    // Under CI, yarn refuses to write the lockfile a new project doesn't have yet.
+    await writeFile(join(repo, '.yarnrc.yml'), `nodeLinker: pnp\nenableGlobalCache: true\nenableImmutableInstalls: false\nglobalFolder: ${JSON.stringify(join(dir, 'yarn'))}\nenableTelemetry: false\n`);
     await execFileP('yarn', ['install'], { cwd: repo, ...BIG, env });
     return { env, repo };
   }
