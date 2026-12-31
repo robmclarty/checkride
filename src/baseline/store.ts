@@ -17,10 +17,10 @@ import { writeFileAtomic } from '../atomic.js';
 import { locatedSync, workTree, writablePath } from '../contain.js';
 import { currentKey } from '../findings/index.js';
 import { isRecord, parseRecord } from '../json.js';
+import { BASELINE_FILE } from '../suite.js';
 import type { Tally } from './fingerprint.js';
 
-/** The committed baseline artifact, at repo root beside `checkride.config.json`. */
-export const BASELINE_FILE = 'checkride.baseline.json';
+export { BASELINE_FILE };
 
 /** Schema version of the baseline file; independent of the summary schema. */
 export const BASELINE_SCHEMA_VERSION = 1;

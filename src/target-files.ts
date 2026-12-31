@@ -10,8 +10,8 @@ import { join } from 'node:path';
 
 import { writeFileAtomic } from './atomic.js';
 import type { Baseline } from './baseline/index.js';
-import { BASELINE_FILE, parseBaseline, renameBaselineSlots, writeBaseline } from './baseline/index.js';
-import { validateConfigObject } from './config.js';
+import { assertBaselineWrites, BASELINE_FILE, parseBaseline, renameBaselineSlots, shardMap, writeBaseline } from './baseline/index.js';
+import { composedConfig, validateConfigObject } from './config.js';
 import { writablePath } from './contain.js';
 import { errorMessage } from './errors.js';
 import { inStyleOf, isRecord, withoutMark } from './json.js';
@@ -62,7 +62,8 @@ function renamedBaseline(baseline: Baseline | null, renames: TargetChange['renam
  */
 export async function writeTargetChange(cwd: string, change: TargetChange, opts: { dryRun: boolean; command: string }): Promise<{ changes: string[]; files: string[] }> {
   const path = writablePath(cwd, CONFIG_FILE);
-  validateConfigObject(change.config, join(cwd, CONFIG_FILE), cwd);
+  const config = validateConfigObject(change.config, join(cwd, CONFIG_FILE), cwd);
+  assertBaselineWrites(cwd, shardMap(BASELINE_FILE, composedConfig(config, cwd)?.targets), [CONFIG_FILE, BASELINE_FILE]);
   const baseline = renamedBaseline(readBaseline(cwd, opts.command), change.renames);
   if (!opts.dryRun) {
     await writeFileAtomic(path, inStyleOf(readText(path) ?? '\n', change.config));

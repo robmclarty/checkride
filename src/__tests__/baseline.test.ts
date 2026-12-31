@@ -1358,6 +1358,27 @@ describe('writing baseline shards', () => {
     expect(loadBaseline(dir)).toEqual(both);
   });
 
+  test('two suites that link a local target’s baselines to one file stop both a read and the entire write', async () => {
+    const held = { schema_version: 1, slots: { 'web:lint': ['held'] } };
+    await put('shared.json', held);
+    await mkdir(join(dir, 'web'));
+    await symlink('../shared.json', join(dir, WEB));
+    await symlink('../shared.json', join(dir, 'web/checkride.evals.baseline.json'));
+    expect(() => readShards(dir, map)).toThrow('the same file as web/checkride.evals.baseline.json');
+    const next = { schema_version: 1, slots: {} };
+    await expect(writeShards(dir, map, [{ file: FILE, baseline: next }, { file: WEB, baseline: next }])).rejects.toThrow('the same file as web/checkride.evals.baseline.json');
+    expect(existsSync(join(dir, FILE))).toBe(false);
+    expect(loadBaseline(dir, 'shared.json')).toEqual(held);
+  });
+
+  test('an unrelated suite’s broken link leaves the current suite’s files alone', async () => {
+    const held = { schema_version: 1, slots: { spell: ['held'] } };
+    await symlink('missing', join(dir, 'checkride.evals.baseline.json'));
+    await writeShards(dir, map, [{ file: FILE, baseline: held }]);
+    expect(readShards(dir, map).baseline).toEqual(held);
+    expect(existsSync(join(dir, 'missing'))).toBe(false);
+  });
+
   test('a file of the map that leads out of the repo stops no other file’s write', async () => {
     const elsewhere = await mkdtemp(join(tmpdir(), 'checkride-elsewhere-'));
     try {

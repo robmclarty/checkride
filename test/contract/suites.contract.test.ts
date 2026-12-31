@@ -10,7 +10,7 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -161,6 +161,27 @@ describe('named suites', () => {
     expect(await runCli(['baseline'], deps())).toBe(0);
     expect(existsSync(join(dir, 'checkride.baseline.json'))).toBe(true);
     expect(existsSync(join(dir, 'checkride.evals.baseline.json'))).toBe(false);
+  });
+
+  test.each([
+    ['checkride.baseline.json', 'checkride.evals.baseline.json'],
+    ['checkride.evals.baseline.json', 'checkride.baseline.json'],
+    ['checkride.evals.baseline.json', 'checkride.docs-2.baseline.json'],
+    ['checkride.evals.baseline.json', 'app/checkride.baseline.json'],
+  ])('a link from %s to %s stops both a partial run and a capture', async (link, target) => {
+    const held = JSON.stringify({ schema_version: 1, slots: { lint: ['held'] } });
+    await mkdir(dirname(join(dir, target)), { recursive: true });
+    await writeFile(join(dir, target), held);
+    await symlink(target, join(dir, link));
+    for (const command of [['--only', 'probe'], ['baseline']]) {
+      const stderr = capture();
+      expect(await runCli([...command, '--suite', 'evals'], deps(stderr))).toBe(2);
+      expect(stderr.text()).toContain('the same file as');
+      expect(stderr.text()).toContain(link);
+      expect(stderr.text()).toContain(target);
+    }
+    expect(await readFile(join(dir, target), 'utf8')).toBe(held);
+    expect(existsSync(join(dir, '.check'))).toBe(false);
   });
 
   test('every command that takes --suite refuses a suite with no config, and the rest refuse the flag', async () => {

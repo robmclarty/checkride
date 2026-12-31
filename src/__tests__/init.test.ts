@@ -1192,6 +1192,15 @@ describe('existing-project adoption (idempotent)', () => {
     expect(cfg.checks['test']).toBe(false);
   });
 
+  test.each([true, false])('--baseline checks for a shared file before changing the project (dry run %s)', async (dryRun) => {
+    await writeFile(join(dir, 'package.json'), '{}');
+    await writeFile(join(dir, 'checkride.evals.baseline.json'), '{}');
+    await symlink('checkride.evals.baseline.json', join(dir, 'checkride.baseline.json'));
+    await expect(runInit({ cwd: dir, baseline: true, dryRun, probeFailures: noFailures })).rejects.toThrow('the same file as checkride.evals.baseline.json');
+    expect(await readFile(join(dir, 'package.json'), 'utf8')).toBe('{}');
+    expect(existsSync(join(dir, 'checkride.config.json'))).toBe(false);
+  });
+
   test('--baseline does not capture when nothing fingerprintable is failing', async () => {
     await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'legacy' }));
     await writeFile(join(dir, 'vitest.config.ts'), 'export default {};\n'); // only a non-fingerprintable slot

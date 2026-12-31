@@ -36,12 +36,14 @@
  * the map takes a config's `targets` block as it is composed.
  */
 
+import { existsSync, readdirSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { posix, resolve } from 'node:path';
 
-import { assertSeparate, writablePath } from '../contain.js';
+import { assertSeparate, realPath, writablePath, writeIdentity } from '../contain.js';
 import { errorMessage } from '../errors.js';
 import { isRecord } from '../json.js';
+import { SUITE_NAME_SOURCE } from '../suite.js';
 import type { Tally } from './fingerprint.js';
 import type { TreeAtRef } from './history.js';
 import { parsedAt, unionBaselines } from './history.js';
@@ -190,6 +192,7 @@ function together(map: ShardMap, files: readonly ShardRead[]): Baseline | null {
  * untouched.
  */
 export function readShards(cwd: string, map: ShardMap, form: 'current' | 'as-written' = 'current'): ShardsRead {
+  assertSuiteFiles(cwd, map);
   const root = readBaselineStatus(cwd, form, map.root);
   const rootRead: ShardRead = { file: map.root, ...root };
   if (map.shards.length === 0) return { ...root, map, files: [rootRead] };
@@ -370,6 +373,60 @@ function verifyCopies(cwd: string, copies: readonly ShardChange[], originals: re
   }
 }
 
+const BASELINE_NAME = new RegExp(`^checkride\\.(?:${SUITE_NAME_SOURCE}\\.)?baseline\\.json$`, 'i');
+
+/** Other suites may declare different targets. Check beside the link and beside the file it names. */
+function otherBaselines(cwd: string, file: string): string[] {
+  const dir = posix.dirname(file);
+  let at: string;
+  try {
+    at = writablePath(cwd, dir, 'directory');
+  } catch {
+    // No file here can be written. A planned write here is refused by assertSeparate.
+    return [];
+  }
+  if (!existsSync(at)) return [];
+  const own = posix.basename(file).toLowerCase();
+  const dirs = new Map([[at, dir]]);
+  try {
+    const parent = posix.dirname(writablePath(cwd, file));
+    if (parent !== at) dirs.set(parent, posix.relative(realPath(cwd), parent));
+  } catch {
+    // The normal reader or writer diagnoses an unusable destination.
+  }
+  return [...dirs].flatMap(([path, prefix]) => readdirSync(path)
+    .filter((name) => BASELINE_NAME.test(name) && name.toLowerCase() !== own)
+    .map((name) => posix.join(prefix, name)));
+}
+
+/** A partial run must not mask findings with another suite's keys, even if it writes nothing. */
+function assertSuiteFiles(cwd: string, map: ShardMap): void {
+  const files = [map.root, ...map.shards.map(({ file }) => file)];
+  const others = files.flatMap((file) => otherBaselines(cwd, file));
+  if (others.length === 0) return;
+  // A shared file within this suite stops only a write. A path the reader
+  // can't use keeps its own diagnosis from readBaselineStatus.
+  const distinct = new Map<string, string>();
+  for (const file of files) {
+    try {
+      distinct.set(writeIdentity(cwd, file), file);
+    } catch {
+      continue;
+    }
+  }
+  assertSeparate(cwd, [...distinct.values()], others);
+}
+
+/**
+ * A baseline cannot share a file with another suite's, even through two links
+ * to a third file. Check each root in the map before changing any of them,
+ * including the config when a target edit also moves baseline entries.
+ */
+export function assertBaselineWrites(cwd: string, map: ShardMap, paths: readonly string[]): void {
+  const files = [map.root, ...map.shards.map(({ file }) => file)];
+  assertSeparate(cwd, paths, [...files, ...files.flatMap((file) => otherBaselines(cwd, file))]);
+}
+
 /**
  * Copy keys before removing them from any source, including a whole file a
  * target left behind. If a write fails or the process stops between stages,
@@ -382,7 +439,7 @@ function verifyCopies(cwd: string, copies: readonly ShardChange[], originals: re
 export async function writeShards(cwd: string, map: ShardMap, changes: readonly ShardChange[], previous?: ShardsRead): Promise<void> {
   if (changes.length === 0) return;
   // A known obstruction at any destination is reason to write none.
-  assertSeparate(cwd, changes.map(({ file }) => file), [map.root, ...map.shards.map(({ file }) => file)]);
+  assertBaselineWrites(cwd, map, changes.map(({ file }) => file));
   const moved = previous === undefined ? [] : movedShards(cwd, previous);
   if (moved.length > 0) throw new Error(`${moved.join(', ')} changed while preparing the baseline. Retry after checking the files.`);
   const copies: ShardChange[] = [];

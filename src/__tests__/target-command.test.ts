@@ -89,6 +89,18 @@ describe('runTargetAdd', () => {
     }
   });
 
+  test.each([true, false])('another suite’s alias stops a target conversion before the config write (dry run %s)', async (dryRun) => {
+    const config = '{"checks":{"lint":"oxlint"}}';
+    const baseline = '{"schema_version":1,"slots":{"lint":["held"]}}';
+    await put('checkride.config.json', config);
+    await put('checkride.baseline.json', baseline);
+    await symlink('checkride.baseline.json', join(dir, 'checkride.evals.baseline.json'));
+    await put('scripts/a.sh');
+    await expect(add({ dryRun })).rejects.toThrow('the same file as checkride.evals.baseline.json');
+    expect(await read('checkride.config.json')).toBe(config);
+    expect(await read('checkride.baseline.json')).toBe(baseline);
+  });
+
   test('converting a repo with a baseline keeps every grandfathered finding masked on the next full run (F22)', async () => {
     await put('package.json', '{"name":"x"}');
     await put('scripts/run.sh', '#!/bin/sh\n');

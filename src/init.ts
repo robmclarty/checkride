@@ -27,7 +27,7 @@ import { detectHarnesses, readSetupFile, writeCursorSkills, writeHooks } from '.
 import type { HarnessName } from './gate.js';
 import { writeFileAtomic } from './atomic.js';
 import type { Tally } from './baseline/index.js';
-import { BASELINE_FILE, isFingerprintable, tallied } from './baseline/index.js';
+import { assertBaselineWrites, BASELINE_FILE, isFingerprintable, shardMap, tallied } from './baseline/index.js';
 import { observedChecks, runBaseline, stoppedShort } from './baseline-command.js';
 import type { Host } from './channel.js';
 import { currentHost, hasBinary, hostName, MISE_IDS } from './channel.js';
@@ -2168,7 +2168,10 @@ async function openRepo(cwd: string, options: Partial<Catalogue> & HookSelection
 async function initExisting(options: InitOptions, cwd: string): Promise<InitResult> {
   const repo = await openRepo(cwd, options, ['.gitignore', CONFIG_FILE]);
   const { w, skipped, source } = repo;
-  if (options.baseline) writablePath(source.cwd, BASELINE_FILE);
+  if (options.baseline) {
+    const map = shardMap(BASELINE_FILE, composedConfig(source.config, source.cwd)?.targets);
+    assertBaselineWrites(source.cwd, map, [BASELINE_FILE]);
+  }
   const active = new Set(activeChecks(source).map((r) => r.slot));
 
   // Route --add: publish slots (and the library path) opt into the bundle; the

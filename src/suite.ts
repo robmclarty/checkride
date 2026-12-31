@@ -15,8 +15,10 @@ import { readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { CHECK_DIR, SUITES_DIR } from './artifacts/index.js';
-import { BASELINE_FILE } from './baseline/index.js';
 import { locatedSync, workTree } from './contain.js';
+
+/** The default suite's committed baseline, beside `checkride.config.json`. */
+export const BASELINE_FILE = 'checkride.baseline.json';
 
 /** The variable that names the suite when `--suite` doesn't. */
 export const SUITE_ENV = 'CHECKRIDE_SUITE';
