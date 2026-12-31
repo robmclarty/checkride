@@ -24,19 +24,36 @@ had to. If you skipped that version, read its notes too.
   stopped a green run with exit 2 when it had entries to prune there. Earlier
   releases put a copy in the link's place and left the file it named out of
   date.
+- **A linked `.check` keeps the repo's tracked files safe.** This covers
+  reports, the `dirty` marker and the files `snippets` and `smoke` generate,
+  even if the directory name differs in case. The gate blocks if the edit
+  hook lacks permission to create the marker. Refresh an installed hook
+  with `checkride hooks add dirty`.
+- **`smoke` checks the package it runs in.** If `.check` links to another
+  directory, a working copy of the same package there can no longer hide
+  a broken import or `require`.
+- **A suite can't borrow another suite's baseline through a link.** A run
+  stops before masking findings or replacing the file. `recover --exact`
+  also checks the link's destination for uncommitted work before writing.
+- **Setup checks the whole set of files for collisions.** A link could
+  make `init` or `agent-setup` append instructions to `package.json`, or
+  make two Cursor skills overwrite each other.
 - **A preset package loads again under Yarn's Plug'n'Play.** 0.28.2 looked for
   one only in `node_modules`, which Yarn doesn't write there, so a config with
   `"extends": "@acme/preset"` stopped every run with exit 2. The preset is now
   read from the archive Yarn keeps it in, by default in your home folder. Only
   a process Yarn starts can find it, so run `yarn checkride`. Started another
-  way, checkride exits 2 and says to run it like that.
+  way, checkride exits 2 and says to run it like that. A folder named
+  `*.zip` outside the repo doesn't count as an archive. A relative preset
+  in a different workspace uses that workspace's dependencies.
 - **A config that is a symlink finds its relative `extends` beside the link
   again.** 0.28.2 looked for them beside the file the link names.
 - **Under Cursor, `protect` guards a baseline or a `.check` that is a
   symlink.** The hook has let an agent edit either one since 0.10.0 added it.
   It now goes by each name a path has as its symlinks are followed, and
-  refuses a write to the file the root baseline leads to as well. In a repo
-  that runs checkride through a package manager the hook is a script, so run
+  refuses a write to the file the root baseline leads to as well, even
+  where `..` follows a linked directory. In a repo that runs checkride
+  through a package manager the hook is a script, so run
   `checkride hooks add protect` there to replace the old one.
 - **Under Claude Code, `protect` guards the file a linked baseline leads to.**
   Its deny rules go by the baseline's name, so an agent could edit that file
@@ -62,7 +79,9 @@ had to. If you skipped that version, read its notes too.
   the work tree. Where `.check` is a symlink, a run also stops before it clears
   or replaces a file that git tracks. If git can't list the files there, the run
   goes by the last summary's `artifacts`, as it does for `--out`, and lists its
-  own there.
+  own there. A report inside a nested repository below that directory or
+  a check that redirects the link also stops the run. A built-in check
+  fails if it would replace a tracked scratch file.
 - Under Yarn's Plug'n'Play a preset package is read from the archive Yarn keeps
   it in, inside the work tree or not. Every other preset stays inside it.
 - `checkride protect` and Cursor's generated script deny a write that reaches a

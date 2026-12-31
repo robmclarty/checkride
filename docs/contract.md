@@ -816,7 +816,9 @@ A baseline file can be a symlink to a file elsewhere in the repo, or sit in a
 directory that is one. checkride reads and writes the file the link names,
 and the link stays. It never reads or writes a file outside the git work
 tree, and it writes nothing where a symlink would make two of the repo's
-baseline files one.
+baseline files one. A run also stops before using another suite's baseline
+to mask findings. It checks for other suites' baseline names at the repo
+root, at each declared target's root and beside the files the links name.
 
 When checks move between baseline files, checkride writes the receiving
 files before removing any old copies. It checks for concurrent edits before
@@ -1066,7 +1068,9 @@ checkride never loads one itself: started any other way it exits 2 and says to
 run `yarn checkride`. A preset in an archive can name the other files of its
 own package and the packages that package depends on, and no other file outside
 the work tree. A package that `link:` or `portal:` takes to a folder outside
-is refused.
+is refused, even if the folder's name ends in `.zip`. When a relative
+`extends` crosses into a different workspace, that workspace supplies the
+dependencies for the next preset.
 
 A config that is a symlink finds its relative `extends` beside the link. A
 local target's file finds them beside the file the link names.
@@ -1586,7 +1590,9 @@ output directory, a target or report subdirectory included, and one on the way
 to an output directory outside the work tree. In the suite's own directory,
 every file with a report's name is checkride's to clear or replace. The
 exception is a file git tracks where a symlink leads to that directory: it's
-the repo's, and a run that would touch it stops. In any other directory, and
+the repo's, and a run that would touch it stops. So does a run that would
+write a report inside a nested repository below that directory, or one
+whose output link changes destination between checks. In any other directory, and
 where a symlink leads into a submodule or git can't list the files, an existing
 raw file or digest must match the last summary's `artifacts` entry before
 checkride will clear or replace it. An unrelated `summary.json` also stops the
@@ -1601,7 +1607,10 @@ for the current run's results.
 Scratch isn't output. `snippets` and `smoke` generate files that have to
 resolve the repo's own modules, so they write under the `.check/` of the
 directory they run from, the repo root or a target's root, whatever `--out`
-says, and skip when it can't be written. A run whose directory sits
+says, and skip when it can't be written. In a linked directory, a check
+that would replace a tracked scratch file fails and leaves the file alone.
+`smoke` resolves imports from the package under test even when the link
+leads to a different package. A run whose directory sits
 outside the repo never ratchets and never writes `checkride.baseline.json`,
 like a `--config` outside it, while `baseline --out` still writes the file at
 the repo root. `gate` strips `CHECKRIDE_OUT` from the check it spawns and reads
@@ -1926,8 +1935,10 @@ writes, nothing committed on your behalf. Exit codes are 0 (listed or applied)
 and 2 (usage or environment error — git missing, not a repository, unknown
 pick); never 1, because nothing here is a check failure. `--pick` takes
 `union`, a listing number of up to three digits, or a sha prefix of four
-characters or more, which may be digits alone. `--exact` refuses a baseline
-file with uncommitted changes, one git doesn't track included.
+characters or more, which may be digits alone. Before writing, `--exact`
+refuses a baseline file with uncommitted changes, including an ignored or
+untracked file. For a symlink, git must report both the link and the file
+it names clean.
 
 `recover` rebuilds every file the baseline is spread over, together.
 
@@ -1959,6 +1970,8 @@ tree: the file the link names is written, and the link stays. It refuses one
 that leads out of the work tree, into its `.git` or to nothing, and one that
 would make two of the files it writes the same file. `--force` authorizes none
 of these. This applies to `init`, `agent-setup`, hooks and target edits.
+`init` and `agent-setup` check instructions, the package manifest and the
+selected hooks and skills together, including files that need no update.
 
 **`hooks` manages hooks and touches nothing else.** `checkride hooks add [a,b]`
 and `checkride hooks remove <a,b>` write or tear out the harness config entries
@@ -2021,6 +2034,12 @@ in `.claude/checkride-protect.json`. `hooks remove protect` removes the record
 and only the extra rules it lists for files the links still name. A rule
 already present before setup, one without a record and one for a file the
 link no longer names are yours to delete.
+
+Where `.check` links to a directory in the repo, the `dirty` hook leaves
+tracked markers, git metadata and nested repositories alone. The gate checks
+ownership before it reads or clears a linked directory's marker. If the gate
+can't verify ownership or the hook lacks permission to create a missing
+marker, `gate --if-dirty` blocks the turn.
 
 **checkride owns the AGENTS.md stanza, and only the stanza.** Everything outside
 the `checkride:begin`/`checkride:end` markers is yours and is never rewritten;

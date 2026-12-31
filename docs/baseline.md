@@ -55,7 +55,10 @@ move without counting a finding twice.
 The baseline can be a symlink to a file elsewhere in the repo. checkride
 reads and writes that file, and the link stays. Git records only where the
 link points, so `baseline diff` and `recover` can't read what the file held in
-an earlier commit.
+an earlier commit. Before `recover --exact` writes, it checks for uncommitted
+work at both paths. Give each suite its own file, even where several suites
+keep their baselines in one directory. A shared file stops the run before
+one suite's findings can count toward another's.
 
 The [`protect` hook](./agents.md#what-lands-in-your-repo) guards a linked
 baseline by the link's name. It also guards the file that a baseline at the
