@@ -38,9 +38,9 @@
  */
 
 import { spawn } from 'node:child_process';
-import { rmSync, statSync } from 'node:fs';
+import { accessSync, constants, rmSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { ADAPTERS, SLOTS } from './adapters.js';
 import { assertOutputFile, formatDuration, OUT_ENV, outDir, readSummary, scratchFiles, SUMMARY_FILE, type SummaryRead, writtenFrom } from './artifacts/index.js';
@@ -165,6 +165,25 @@ function markerTime(marker: string): number | null {
  */
 function editMarkers(dirs: readonly string[]): ReadonlyMap<string, number | null> {
   return new Map(dirs.map((dir) => join(dir, DIRTY_MARKER)).map((marker) => [marker, markerTime(marker)]));
+}
+
+/**
+ * A missing marker excuses a turn only where the edit hook could have made it.
+ * The hook creates its directory on the first edit and ignores a failed touch
+ * so that writing the marker never blocks the edit itself.
+ */
+function noEdits(markers: ReadonlyMap<string, number | null>): boolean {
+  if ([...markers.values()].some((time) => time !== null)) return false;
+  for (const marker of markers.keys()) {
+    const dir = dirname(marker);
+    const parent = statSync(dir, { throwIfNoEntry: false }) ? dir : dirname(dir);
+    try {
+      accessSync(parent, constants.W_OK | constants.X_OK);
+    } catch (error) {
+      throw new Error(`the edit hook cannot create ${marker}. Give it write and search access to ${parent}.`, { cause: error });
+    }
+  }
+  return true;
 }
 
 /** Clear each marker that no edit has touched since `markers` were read. */
@@ -1129,18 +1148,15 @@ export async function runGate(options: GateOptions = {}): Promise<GateResult> {
   // Read before the run starts. An edit that lands while the pipeline runs
   // touches a marker again, and that edit wasn't checked, so a green may clear
   // only the markers it started from.
+  let markers: ReadonlyMap<string, number | null>;
   try {
     await checkMarkers(cwd, hookCwd);
+    markers = editMarkers([cwd, hookCwd]);
+    if (options.ifDirty === true && noEdits(markers)) {
+      return { exitCode: 0, ran: false, green: true, refusal: null };
+    }
   } catch (error) {
     return unsafePath(context, error);
-  }
-  const markers = editMarkers([cwd, hookCwd]);
-
-  // No edit marker → this turn touched no files → nothing to gate. Stop hooks
-  // fire on every turn, including pure-conversation ones; without this the gate
-  // taxes every reply with a full pipeline run.
-  if (options.ifDirty === true && [...markers.values()].every((touchedAt) => touchedAt === null)) {
-    return { exitCode: 0, ran: false, green: true, refusal: null };
   }
 
   const pm = options.pm ?? detectPackageManager({ cwd });

@@ -28,7 +28,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -238,6 +238,37 @@ describe('gate verdicts', () => {
     const gate = { cwd: dir, spawn: () => Promise.resolve(0), stdout: capture(), stderr: capture(), pinEnv: bare(), ifDirty: true };
     expect(await runGate(gate)).toMatchObject({ exitCode: 2, green: false, refusal: expect.stringContaining('git cannot verify') });
     expect(existsSync(join(dir, 'reports/.dirty'))).toBe(false);
+  });
+
+  test.skipIf(process.getuid?.() === 0)('Claude blocks when a linked directory is read-only and the edit marker is missing', async () => {
+    const reports = join(dir, 'reports');
+    await mkdir(reports, { mode: 0o555 });
+    await symlink('reports', join(dir, '.check'));
+    const stdout = capture();
+    const gate = { cwd: dir, spawn: () => Promise.resolve(0), stdout, stderr: capture(), pinEnv: bare() };
+    try {
+      expect(await runGate({ ...gate, ifDirty: true })).toMatchObject({ exitCode: 2, green: false });
+      expect(JSON.parse(stdout.text())).toMatchObject({ decision: 'block', reason: expect.stringContaining('cannot create') });
+      expect(await runGate({ ...gate, ifDirty: false })).toMatchObject({ ran: true, green: true });
+      expect(await readdir(reports)).toEqual([]);
+    } finally {
+      await chmod(reports, 0o755);
+    }
+  });
+
+  test.skipIf(process.getuid?.() === 0)('Cursor blocks when a local edit hook cannot create its marker directory', async () => {
+    const hookCwd = join(dir, 'web');
+    await mkdir(hookCwd, { mode: 0o555 });
+    const stdout = capture();
+    const gate = { cwd: dir, hookCwd, spawn: () => Promise.resolve(0), stdout, stderr: capture(), pinEnv: bare(), ifDirty: true };
+    try {
+      expect(await runGate({ ...gate, harness: 'cursor' })).toMatchObject({ exitCode: 0, green: false });
+      expect(JSON.parse(stdout.text())).toMatchObject({ followup_message: expect.stringContaining(join(hookCwd, DIRTY_MARKER)) });
+      expect(await readdir(hookCwd)).toEqual([]);
+    } finally {
+      await chmod(hookCwd, 0o755);
+    }
+    expect(await runGate(gate)).toMatchObject({ ran: false, green: true });
   });
 
   test('a `.check` that links to a directory of the repo gates as the directory itself does, and stays a link', async () => {
