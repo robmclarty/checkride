@@ -29,6 +29,7 @@
  */
 
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import { arch as osArch, platform as osPlatform } from 'node:os';
@@ -37,7 +38,7 @@ import { promisify } from 'node:util';
 
 import type { Adapter, Slot } from './adapters.js';
 import { SCHEMA_SLOT } from './adapters.js';
-import { outLabel } from './artifacts/index.js';
+import { assertOutputDirectory, outLabel } from './artifacts/index.js';
 import type { Baseline } from './baseline/index.js';
 import { countGrandfathered, parseBaseline, shardMap, strayKeyCount, unownedShards } from './baseline/index.js';
 import type { Channel } from './channel.js';
@@ -45,6 +46,7 @@ import { runtime } from './channel.js';
 import { AGENTS_IMPORT, CLAUDE_FILES, hasStanza, loadsStanza } from './claude-md.js';
 import type { CheckOrigin, CheckrideConfig, ResolvedCheck } from './config.js';
 import { declaringFiles, resolveChecks, tsTargets } from './config.js';
+import { locatedSync, type Root, workTree } from './contain.js';
 import { errorMessage } from './errors.js';
 import type { LibrarySource } from './schema/index.js';
 import { probeSchemaLibraries, schemaLibrarySource, staticLibrariesSkip } from './schema/index.js';
@@ -84,7 +86,7 @@ import type { Out } from './orchestrator/index.js';
 import { checkCwd, enableCandidates, enableEntry, installHint, installSkip, provenanceTag, refusalDetail, resolveCommonOptions, selectChecks, withStaticOnly } from './orchestrator/index.js';
 import type { PinSourceName } from './packs/index.js';
 import { PACKS, TOOLCHAINS, TOOLS } from './packs/index.js';
-import { readText } from './read.js';
+import { readInside } from './read.js';
 import { inRange, isRange, lowestMajor } from './semver.js';
 import type { Unclaimed } from './targets/index.js';
 import { checkKeys, checkName, configuredTargets, findUnclaimed, findUnreached, implicitPack, listFiles, markerAt, unreachedLine } from './targets/index.js';
@@ -214,6 +216,8 @@ export type DoctorEnv = {
   /** `<pm> bin <tool>` — the tool's resolved path, `null` if it does not resolve, or {@link PROBE_TIMED_OUT}. */
   binPath: (pm: PackageManager, tool: string, cwd: string) => Promise<BinProbe>;
   exists: (path: string) => boolean;
+  /** An installed executable can be linked from a package store outside the repo. */
+  toolExists?: (path: string) => boolean;
   /** Read a UTF-8 file; `null` when unreadable. */
   readText: (path: string) => string | null;
   canWrite: (dir: string) => Promise<boolean>;
@@ -373,11 +377,13 @@ async function binPathReal(pm: PackageManager, tool: string, cwd: string): Promi
  * run has made it yet, in the nearest directory above. The probe is removed at
  * once and nothing is made for it, so `doctor` leaves the repo as it found it.
  */
-async function canWriteReal(dir: string): Promise<boolean> {
-  const there = dirsUpTo(dir, parse(dir).root).find((d) => existsSync(d)) ?? dir;
+async function canWriteReal(cwd: string, dir: string): Promise<boolean> {
   try {
-    const probe = join(there, `.checkride-write-probe-${process.pid}`);
-    await writeFile(probe, '');
+    assertOutputDirectory(cwd, dir);
+    const there = dirsUpTo(dir, parse(dir).root).find((d) => existsSync(d)) ?? dir;
+    const probe = join(there, `.checkride-write-probe-${randomUUID()}`);
+    // A failed exclusive create never gives us a file to remove.
+    await writeFile(probe, '', { flag: 'wx', mode: 0o600 });
     await rm(probe, { force: true });
     return true;
   } catch {
@@ -385,8 +391,8 @@ async function canWriteReal(dir: string): Promise<boolean> {
   }
 }
 
-function readEnginesReal(cwd: string): { node?: string; pnpm?: string } {
-  const engines = parseRecord(readText(join(cwd, 'package.json')))?.['engines'];
+function readEnginesReal(root: Root, cwd: string): { node?: string; pnpm?: string } {
+  const engines = parseRecord(readInside(root, join(cwd, 'package.json')))?.['engines'];
   const { node, pnpm } = isRecord(engines) ? engines : {};
   return { ...(typeof node === 'string' ? { node } : {}), ...(typeof pnpm === 'string' ? { pnpm } : {}) };
 }
@@ -396,30 +402,36 @@ function realNixCopy(found: string, at: { cwd: string; repo: string }): { versio
   return nixCopy(found, { ...at, env: process.env });
 }
 
-function listDirReal(dir: string): string[] | null {
+function listDirReal(root: Root, dir: string): string[] | null {
+  const at = locatedSync(root, dir);
+  if (typeof at !== 'object') return null;
   try {
-    return readdirSync(dir);
+    return readdirSync(at.inside);
   } catch {
     return null;
   }
 }
 
 /** The machine, asked from `cwd`: the `packageManager` pin there decides which pnpm answers, and the `mise.toml` there which tool a shim runs. */
-const realEnv = (cwd: string): DoctorEnv => ({
-  which: whichReal,
-  version: (cmd, args) => versionReal(cmd, args, cwd),
-  binPath: binPathReal,
-  exists: existsSync,
-  readText,
-  canWrite: canWriteReal,
-  listDir: listDirReal,
-  readEngines: readEnginesReal,
-  platform: () => ({ os: osPlatform(), arch: osArch() }),
-  packageManager: (dir) => detectPackageManager({ cwd: dir }),
-  miseWhere: (mise, spec, at) => Promise.resolve(miseHasInstalled(mise, spec, at, process.env)),
-  launch: launchCheck,
-  nixCopy: realNixCopy,
-});
+function realEnv(cwd: string): DoctorEnv {
+  const root = workTree(cwd);
+  return {
+    which: whichReal,
+    version: (cmd, args) => versionReal(cmd, args, cwd),
+    binPath: binPathReal,
+    exists: (path) => typeof locatedSync(root, path) === 'object',
+    toolExists: existsSync,
+    readText: (path) => readInside(root, path),
+    canWrite: (dir) => canWriteReal(cwd, dir),
+    listDir: (dir) => listDirReal(root, dir),
+    readEngines: (dir) => readEnginesReal(root, dir),
+    platform: () => ({ os: osPlatform(), arch: osArch() }),
+    packageManager: (dir) => detectPackageManager({ cwd: dir }),
+    miseWhere: (mise, spec, at) => Promise.resolve(miseHasInstalled(mise, spec, at, process.env)),
+    launch: launchCheck,
+    nixCopy: realNixCopy,
+  };
+}
 
 /** The range a repo's `engines` entry names, or `fallback` where there's none, it names no version, as `*` doesn't, or npm can't read it. */
 function rangeOr(entry: string | undefined, fallback: string): string {
@@ -669,7 +681,7 @@ async function probeExecTool(tool: string, cwd: string, pm: PackageManager, env:
     }
     return resolved ? { status: 'ok', found: resolved, expected, hint: null } : missing(expected);
   }
-  const bin = resolveSlotTool(cwd, tool, env.exists);
+  const bin = resolveSlotTool(cwd, tool, env.toolExists ?? env.exists);
   return bin
     ? { status: 'ok', found: bin, expected: `node_modules/.bin/${tool}`, hint: null }
     : missing(`node_modules/.bin/${tool}`);
@@ -1371,8 +1383,8 @@ function applicable(...rows: readonly (DoctorCheck | null)[]): DoctorCheck[] {
  */
 async function checkWritable(cwd: string, out: string, env: DoctorEnv): Promise<DoctorCheck> {
   const dir = resolve(cwd, out);
-  const name = outLabel(cwd, dir);
   const ok = await env.canWrite(dir);
+  const name = ok ? outLabel(cwd, dir) : out;
   return ok
     ? { name, category: 'workspace', required: true, status: 'ok', found: 'writable', expected: 'writable', hint: null }
     : { name, category: 'workspace', required: true, status: 'missing', found: 'not writable', expected: 'writable', hint: `Ensure ${dir} is writable.` };

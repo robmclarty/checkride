@@ -11,10 +11,10 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { resolve } from 'node:path';
 
 import type { Adapter } from '../adapters.js';
-import { artifactStem } from '../artifacts/index.js';
+import { artifactStem, assertOutputDirectory, checkedArtifactPath } from '../artifacts/index.js';
 import { PACKS } from '../packs/index.js';
 import { contextOf } from './context.js';
 import { parserFor } from './registry.js';
@@ -73,18 +73,20 @@ export function parseFindings(adapter: string, raw: string, options: ParseOption
  * the JSON artifact the summary names, else the captured stdout or stderr
  * text, under `<target>/` for a target's check.
  */
-function artifactPath(check: FindingsCheck, runDir: string, stream: FindingStream): string {
-  if (stream === 'artifact' && check.output_file !== null) return join(runDir, check.output_file);
-  return join(runDir, `${artifactStem(check)}.${stream === 'stderr' ? 'stderr' : 'stdout'}.txt`);
+function artifactName(check: FindingsCheck, stream: FindingStream): string {
+  if (stream === 'artifact' && check.output_file !== null) return check.output_file;
+  return `${artifactStem(check)}.${stream === 'stderr' ? 'stderr' : 'stdout'}.txt`;
 }
 
 /**
  * A file's text, `''` when it doesn't exist (a run writes no file for a
  * stream its check left empty), or `null` when it can't be read.
  */
-function readText(path: string): string | null {
+function readArtifact(repo: string, runDir: string, file: string): string | null {
   try {
-    return readFileSync(path, 'utf8');
+    assertOutputDirectory(repo, resolve(runDir));
+    const path = checkedArtifactPath(runDir, file);
+    return path === null ? null : readFileSync(path, 'utf8');
   } catch (error) {
     return error instanceof Error && 'code' in error && error.code === 'ENOENT' ? '' : null;
   }
@@ -103,7 +105,7 @@ export function findingsFor(check: FindingsCheck, runDir: string, options: { rep
   if (check.adapter === null || check.skipped === true) return null;
   const parser = parserFor(check.adapter);
   if (parser === undefined) return null;
-  const raw = readText(artifactPath(check, runDir, parser.stream));
+  const raw = readArtifact(options.repoRoot, runDir, artifactName(check, parser.stream));
   if (raw === null) return null;
   return parseFindings(check.adapter, raw, {
     slot: check.slot ?? check.name,

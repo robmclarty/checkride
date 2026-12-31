@@ -19,7 +19,7 @@ import { SLOTS } from '../adapters.js';
 import { locatedSync, workTree } from '../contain.js';
 import { isRecord, isStringArray } from '../json.js';
 import { packNamed, PACKS } from '../packs/index.js';
-import { SUITES_DIR } from '../suite.js';
+import { isArtifactName, SNIPPETS_DIR, SUITES_DIR } from '../artifacts/index.js';
 import { takesFiles } from './files.js';
 import { isLocalEntry, localEntryProblem, localFileOf } from './local.js';
 import { isWithin } from './markers.js';
@@ -108,7 +108,7 @@ const TARGET_NAME = /^[a-z][a-z0-9-]{0,31}$/;
  * and each named suite writes under `.check/suites/`.
  */
 const RESERVED_TARGET_NAMES: Readonly<Record<string, string>> = {
-  'doc-snippets': 'the snippets check keeps its scratch files',
+  [SNIPPETS_DIR]: 'the snippets check keeps its scratch files',
   [SUITES_DIR]: 'named suites write their artifacts',
 };
 
@@ -263,9 +263,7 @@ export function outputFileProblem(entry: Record<string, unknown>, context: strin
   const file = entry['outputFile'];
   if (file === undefined || file === null) return null;
   if (typeof file !== 'string') return `'${context}' outputFile must be a string or null (got ${show(file)})`;
-  const inside = file !== '' && !file.startsWith('/') && !/^[A-Za-z]:/.test(file) && !file.includes('\\') && !file.includes('\0')
-    && file.split('/').every((segment) => segment !== '..' && segment !== '.' && segment !== '');
-  return inside ? null : `'${context}' outputFile must name a file inside the output directory, as in "report.json" (got ${show(file)})`;
+  return isArtifactName(file) ? null : `'${context}' outputFile must name a file inside the output directory, as in "report.json" (got ${show(file)})`;
 }
 
 /**

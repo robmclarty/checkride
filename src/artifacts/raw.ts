@@ -20,9 +20,10 @@
  * The `../artifacts` barrel is this module's only public surface.
  */
 
-import { readdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, readdir } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 
+import { assertWritablePath } from '../contain.js';
 import type { Freshness } from './freshness.js';
 import { classifyFreshness } from './freshness.js';
 
@@ -44,15 +45,40 @@ export type ArtifactFile = {
  */
 export type RawOutput = { chosen: ArtifactFile; candidates: ArtifactFile[] };
 
+/** An output name is relative on every platform, including when a summary came from a different one. */
+export function isArtifactName(path: string): boolean {
+  if (path.includes('\\') || path.includes('\0') || /^[a-z]:/i.test(path)) return false;
+  if (process.platform === 'win32' && path.includes(':')) return false;
+  return path.split('/').every((part) => part !== '' && part !== '.' && part !== '..');
+}
+
+/**
+ * The output directory can be a caller's own choice. The name, from a summary,
+ * never is. Apply the writer's rule to the directory and every entry below it
+ * before measuring, listing or opening anything. Missing streams are allowed.
+ */
+export function checkedArtifactPath(checkDir: string, file: string): string | null {
+  if (!isArtifactName(file)) return null;
+  const dir = resolve(checkDir);
+  const path = join(dir, file);
+  try {
+    assertWritablePath(dirname(dir), path);
+    return path;
+  } catch {
+    return null;
+  }
+}
+
 /** Measure one `.check/` file, or `null` when it does not exist. */
 export async function statArtifact(
   checkDir: string,
   file: string,
   windowStart: number | null,
 ): Promise<ArtifactFile | null> {
-  const path = join(checkDir, file);
+  const path = checkedArtifactPath(checkDir, file);
+  if (path === null) return null;
   try {
-    const stats = await stat(path);
+    const stats = await lstat(path);
     if (!stats.isFile()) return null;
     return { file, path, bytes: stats.size, mtimeMs: stats.mtimeMs, freshness: classifyFreshness(stats.mtimeMs, windowStart) };
   } catch {
@@ -74,7 +100,9 @@ export async function statArtifact(
 export async function listArtifacts(checkDir: string, windowStart: number | null): Promise<ArtifactFile[]> {
   let names: string[];
   try {
-    names = await readdir(checkDir);
+    const dir = resolve(checkDir);
+    assertWritablePath(dirname(dir), dir, 'directory');
+    names = await readdir(dir);
   } catch {
     return [];
   }

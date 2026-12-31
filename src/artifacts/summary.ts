@@ -25,12 +25,14 @@
  */
 
 import { readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 
+import { assertWritablePath } from '../contain.js';
 import type { Summary, SummaryCheck } from '../orchestrator/index.js';
 import type { JsonRecord } from './json.js';
 import { isRecord, parseJson } from './json.js';
-import { SUMMARY_FILE } from './out.js';
+import { assertOutputDirectory, outLabel, SUMMARY_FILE } from './out.js';
+import { isArtifactName } from './raw.js';
 
 /**
  * The only `schema_version` these readers understand.
@@ -53,6 +55,11 @@ export type SummaryRead =
   | { state: 'unreadable'; path: string; detail: string }
   | { state: 'missing'; path: string };
 
+/** A target is one directory, even in a hand-written summary. */
+function validTarget(value: unknown): boolean {
+  return value === undefined || (typeof value === 'string' && isArtifactName(value) && !value.includes('/'));
+}
+
 /**
  * Name, adapter and description are present and the right type. Bracket access
  * throughout: these are unvalidated bytes, and reading them as a dynamic record
@@ -61,6 +68,8 @@ export type SummaryRead =
 function hasCheckIdentity(value: JsonRecord): boolean {
   return (
     typeof value['name'] === 'string' &&
+    validTarget(value['target']) &&
+    (value['slot'] === undefined || typeof value['slot'] === 'string') &&
     typeof value['description'] === 'string' &&
     (typeof value['adapter'] === 'string' || value['adapter'] === null)
   );
@@ -118,9 +127,30 @@ export function parseSummary(raw: string, path: string, mtimeMs: number): Summar
 export async function readSummary(dir: string): Promise<SummaryRead> {
   const path = join(dir, SUMMARY_FILE);
   try {
+    assertWritablePath(dirname(resolve(dir)), resolve(path));
     const [stats, raw] = await Promise.all([stat(path), readFile(path, 'utf8')]);
     return parseSummary(raw, path, stats.mtimeMs);
   } catch {
     return { state: 'missing', path };
   }
+}
+
+/**
+ * Check the whole route from the working tree before the summary, **or**
+ * the fallback inventory a reader looks for when there is no summary.
+ * A refused directory gets a purely lexical label: even resolving it for
+ * display would follow the link that caused the refusal.
+ */
+export async function readOutput(cwd: string, out: string): Promise<{ summary: SummaryRead; dir: string | null; label: string }> {
+  const dir = resolve(out);
+  try {
+    assertOutputDirectory(cwd, dir);
+  } catch {
+    return {
+      summary: { state: 'unreadable', path: join(dir, SUMMARY_FILE), detail: 'unsafe output directory' },
+      dir: null,
+      label: relative(cwd, dir) || '.',
+    };
+  }
+  return { summary: await readSummary(dir), dir, label: outLabel(cwd, dir) };
 }

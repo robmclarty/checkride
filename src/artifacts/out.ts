@@ -18,7 +18,9 @@
 
 import { constants, realpathSync } from 'node:fs';
 import { access, mkdir } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+
+import { assertWritablePath, underRoot, workTree } from '../contain.js';
 
 /** The gitignored directory a run writes its artifacts into by default, relative to where it runs. */
 export const CHECK_DIR = '.check';
@@ -26,12 +28,33 @@ export const CHECK_DIR = '.check';
 /** The aggregate report, beside the raw artifacts in the output directory. */
 export const SUMMARY_FILE = 'summary.json';
 
+/** Directories set aside for named suites and generated snippets. No target or slot owns them. */
+export const SUITES_DIR = 'suites';
+export const SNIPPETS_DIR = 'doc-snippets';
+
 /** The variable that names the output directory when `--out` doesn't. */
 export const OUT_ENV = 'CHECKRIDE_OUT';
 
 /** The default output directory of a run rooted at `cwd`, absolute. */
 export function outDir(cwd: string): string {
   return join(cwd, CHECK_DIR);
+}
+
+/** Walk an external path from its filesystem root, allowing macOS's system aliases for temporary directories. */
+function externalRoot(path: string): string {
+  if (process.platform === 'darwin') {
+    for (const alias of ['/tmp', '/var']) {
+      if (path.startsWith(`${alias}/`) && realPath(alias) === `/private${alias}`) return alias;
+    }
+  }
+  return parse(path).root;
+}
+
+/** Check every component before resolving a display name, reading old results or creating the output directory. */
+export function assertOutputDirectory(cwd: string, out: string): void {
+  const root = workTree(cwd);
+  const path = resolve(out);
+  assertWritablePath(underRoot(root, path) ? root.given : externalRoot(path), path, 'directory');
 }
 
 /**
@@ -106,6 +129,9 @@ export function scratchDir(root: string, under: string = CHECK_DIR): string {
  * relative to `root`, as {@link scratchDir} takes it.
  */
 export async function prepareScratch(root: string, under: string = CHECK_DIR): Promise<string | null> {
+  // A redirected directory is unsafe even if the destination is writable.
+  // Report it as a setup failure before mkdir can create anything through it.
+  assertWritablePath(root, under, 'directory');
   const dir = scratchDir(root, under);
   try {
     await mkdir(dir, { recursive: true });

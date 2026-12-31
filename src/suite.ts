@@ -11,21 +11,15 @@
  * in this module holds state.
  */
 
-import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
-import { CHECK_DIR } from './artifacts/index.js';
+import { CHECK_DIR, SUITES_DIR } from './artifacts/index.js';
 import { BASELINE_FILE } from './baseline/index.js';
+import { locatedSync, workTree } from './contain.js';
 
 /** The variable that names the suite when `--suite` doesn't. */
 export const SUITE_ENV = 'CHECKRIDE_SUITE';
-
-/**
- * The directory under the output directory that holds every suite's own. A
- * target's artifacts sit under `<out>/<target>/`, so no target may take this
- * name.
- */
-export const SUITES_DIR = 'suites';
 
 /**
  * A suite's name, as the source of a pattern: one lowercase word, so it reads
@@ -149,7 +143,9 @@ export function namedSuite(cwd: string, flag: string | undefined, sources: Suite
   const suite = suiteNamed(asked.value);
   const [conflict] = sources.conflicts ?? [];
   if (conflict !== undefined) throw new Error(conflictProblem(from, conflict));
-  if (!existsSync(join(cwd, suite.configFile))) throw new Error(missingProblem(from, suite, cwd));
+  const at = locatedSync(workTree(cwd), resolve(cwd, suite.configFile));
+  if (at === 'outside') throw new Error(`invalid ${suite.configFile}: the suite config resolves outside the repository`);
+  if (at === 'missing') throw new Error(missingProblem(from, suite, cwd));
   return suite;
 }
 

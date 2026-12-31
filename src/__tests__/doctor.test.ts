@@ -575,6 +575,50 @@ describe('runDoctor (real env, gutted project)', () => {
     expect(report.checks.find((c) => c.name === '.check')).toMatchObject({ status: 'missing', found: 'not writable' });
   }, 30_000);
 
+  test('refuses a redirected .check and keeps an existing probe name intact in an explicit output directory', async () => {
+    const cwd = join(dir, 'project');
+    const out = join(dir, 'reports');
+    await mkdir(cwd);
+    await mkdir(out);
+    const probe = join(out, `.checkride-write-probe-${process.pid}`);
+    await writeFile(probe, 'keep');
+    await symlink(out, join(cwd, '.check'));
+    const opts = { cwd, slots: [], adapters: [], stdout: sink(), json: true };
+    const linked = await runDoctor(opts);
+    expect(linked.report.checks.find((c) => c.name === '.check')).toMatchObject({ status: 'missing', found: 'not writable' });
+    const explicit = await runDoctor({ ...opts, out });
+    expect(explicit.report.checks.find((c) => c.name === out)).toMatchObject({ status: 'ok', found: 'writable' });
+    expect(readFileSync(probe, 'utf8')).toBe('keep');
+    expect(await readdir(out)).toEqual([`.checkride-write-probe-${process.pid}`]);
+  }, 30_000);
+
+  test('repo metadata stays in the work tree while a linked tool on PATH still works', async () => {
+    const cwd = join(dir, 'project');
+    const bin = join(cwd, 'bin');
+    await mkdir(bin, { recursive: true });
+    await symlink(process.execPath, join(bin, 'node'));
+    await writeFile(join(dir, 'manifest'), '{"engines":{"node":">=999.0.0"}}');
+    await symlink('../manifest', join(cwd, 'package.json'));
+    const stanza = '<!-- checkride:begin hash=v1abc -->\n\nbody\n\n<!-- checkride:end -->\n';
+    await writeFile(join(dir, 'instructions'), stanza);
+    await symlink('../instructions', join(cwd, 'AGENTS.md'));
+    await writeFile(join(cwd, 'CLAUDE.md'), '@AGENTS.md\n');
+    vi.stubEnv('PATH', bin);
+    try {
+      const opts = { cwd, slots: [], adapters: [], stdout: sink(), json: true };
+      const { report } = await runDoctor(opts);
+      expect(report.checks.find((c) => c.name === 'node')).toMatchObject({ status: 'ok', expected: '>=22.18.0', found: process.versions.node });
+      expect(report.checks.some((c) => c.name === 'agent instructions')).toBe(false);
+      await rm(join(cwd, 'AGENTS.md'));
+      await writeFile(join(cwd, 'instructions'), stanza);
+      await symlink('instructions', join(cwd, 'AGENTS.md'));
+      const inside = await runDoctor(opts);
+      expect(inside.report.checks.find((c) => c.name === 'agent instructions')?.status).toBe('ok');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 30_000);
+
   test('finds each tool on a PATH with no `which` program, and holds node to checkride’s floor where engines.node is no string', async () => {
     const bin = join(dir, 'bin');
     await mkdir(bin);

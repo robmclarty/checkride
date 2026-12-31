@@ -11,6 +11,7 @@ import {
   formatBytes,
   formatDuration,
   isInside,
+  listArtifacts,
   namedOut,
   outLabel,
   parseSummary,
@@ -241,6 +242,19 @@ describe('resolveRawOutput', () => {
 });
 
 describe('statArtifact', () => {
+  test('neither an output name nor a link can direct a measurement elsewhere', async () => {
+    const { root, check } = await fixture({ 'lint.json': 'measured' });
+    await writeFile(join(root, 'outside.txt'), 'ignored');
+    await symlink(root, join(check, 'linked'));
+    await symlink(join(root, 'outside.txt'), join(check, 'file.txt'));
+    for (const file of ['../outside.txt', 'linked/outside.txt', 'file.txt', 'other/../lint.json', '/lint.json', 'D:lint.json', '..\\outside.txt']) {
+      expect(await statArtifact(check, file, null), file).toBeNull();
+    }
+    expect((await listArtifacts(check, null)).map((f) => f.file)).toEqual(['lint.json']);
+    expect(await listArtifacts(join(check, 'linked'), null)).toEqual([]);
+    expect(await resolveRawOutput(check, 'linked/outside', '../outside.txt', null)).toBeNull();
+  });
+
   test('measures a file without opening it', async () => {
     const { check } = await fixture({ 'digest.md': '# failures\n' });
     const file = await statArtifact(check, 'digest.md', WINDOW_START);
@@ -504,7 +518,8 @@ describe('pruneDroppedTargets (R9, D57)', () => {
     await symlink(join(repo, 'elsewhere'), join(out, 'linked'));
     await writeFile(join(out, 'file'), 'not a directory\n');
     await pruneDroppedTargets(out, repo, []);
-    expect(await statArtifact(join(out, 'linked'), 'lint.json', null)).not.toBeNull();
+    expect(existsSync(join(out, 'linked', 'lint.json'))).toBe(true);
+    expect(await statArtifact(join(out, 'linked'), 'lint.json', null)).toBeNull();
     expect(await statArtifact(out, 'file', null)).not.toBeNull();
     // An output directory one level above the repo puts `<out>/repo` on the repo itself.
     const above = join(repo, '..');

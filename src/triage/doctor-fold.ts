@@ -17,14 +17,15 @@
  * ran the binary itself.
  */
 
-import { existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, lstatSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
 
 import { asStringOrNull, isRecord, parseJson } from '../artifacts/index.js';
 import { runtime } from '../channel.js';
+import { locatedSync, repoRoot } from '../contain.js';
 import { parseRecord } from '../json.js';
 import { detectPackageManager, entrySpawn, resolveEntry } from '../launch/index.js';
-import { readText } from '../read.js';
+import { readInside } from '../read.js';
 import type { TriageEnv } from './env.js';
 
 /** One required doctor row that is not ok — an environment problem to fix. */
@@ -47,7 +48,7 @@ const DOCTOR_TIMEOUT_MS = 120_000;
 
 /** Read a package.json `name` field, or `null` when it cannot be read. */
 function packageName(cwd: string): string | null {
-  return asStringOrNull(parseRecord(readText(join(cwd, 'package.json')))?.['name']);
+  return asStringOrNull(parseRecord(readInside(repoRoot(cwd), 'package.json'))?.['name']);
 }
 
 /**
@@ -57,11 +58,14 @@ function packageName(cwd: string): string | null {
  * CLI is spawned from `cwd`, which a caller may have named relative to its own.
  */
 export function resolveCheckrideCli(cwd: string): string | null {
+  // An installed CLI may be a package-manager link into a different project.
   const installed = resolve(cwd, 'node_modules', 'checkride', 'dist', 'cli.js');
   if (existsSync(installed)) return installed;
-  const own = resolve(cwd, 'dist', 'cli.js');
-  if (packageName(cwd) === 'checkride' && existsSync(own)) return own;
-  return null;
+  if (packageName(cwd) !== 'checkride') return null;
+  const root = repoRoot(cwd);
+  const own = locatedSync(root, 'dist/cli.js');
+  if (typeof own === 'string' || !lstatSync(own.inside, { throwIfNoEntry: false })?.isFile()) return null;
+  return resolve(root.given, relative(root.real, own.inside));
 }
 
 /**

@@ -15,7 +15,7 @@
  */
 
 import type { ArtifactFile, RawOutput, SummaryRead } from '../artifacts/index.js';
-import { artifactStem, listArtifacts, OUT_ENV, outLabel, readSummary, resolveRawOutput, runWindowStart, statArtifact, writtenFrom } from '../artifacts/index.js';
+import { artifactStem, listArtifacts, OUT_ENV, readOutput, resolveRawOutput, runWindowStart, statArtifact, writtenFrom } from '../artifacts/index.js';
 import { configuredSlots } from '../config.js';
 import { DIGEST_FILE } from '../digest/index.js';
 import type { Summary, SummaryCheck } from '../orchestrator/index.js';
@@ -159,6 +159,7 @@ function collectStale(rows: readonly SlotRow[], digest: ArtifactFile | null): Ar
 }
 
 type Artifacts = {
+  label: string;
   summary: SummaryRead;
   rows: SlotRow[];
   digest: ArtifactFile | null;
@@ -177,9 +178,10 @@ function gateAnchor(gate: GateOutcome): number | null {
   return gate.verdict === 'not-run' ? null : writtenFrom(gate.startedMs);
 }
 
-/** Read everything the run left in `checkDir`, measuring and never opening. */
-async function readArtifacts(checkDir: string, gate: GateOutcome): Promise<Artifacts> {
-  const summary = await readSummary(checkDir);
+/** Read everything the run left in `out`, measuring and never opening. */
+async function readArtifacts(cwd: string, out: string, gate: GateOutcome): Promise<Artifacts> {
+  const { dir: checkDir, label, summary } = await readOutput(cwd, out);
+  if (checkDir === null) return { label, summary, rows: [], digest: null, checkDir: [] };
   const parsed = summary.state === 'ok';
   const windowStart = parsed ? runWindowStart(summary.summary) : null;
   // An earlier run's own window would call everything that run left fresh, so it's judged by this run's start.
@@ -190,7 +192,7 @@ async function readArtifacts(checkDir: string, gate: GateOutcome): Promise<Artif
     statArtifact(checkDir, DIGEST_FILE, anchor),
     parsed ? Promise.resolve(null) : listArtifacts(checkDir, anchor),
   ]);
-  return { summary, rows, digest, checkDir: listing };
+  return { label, summary, rows, digest, checkDir: listing };
 }
 
 function isVacuous(summary: SummaryRead): boolean {
@@ -214,10 +216,10 @@ export async function triage(cwd: string, env: TriageEnv, out: string | null = n
   const flags = suiteFlags(suite);
   const gate = await runGate(cwd, env, { dir, vars, flags });
   const doctor = isHarnessProblem(gate.verdict) ? await foldDoctor(cwd, env, vars, flags) : null;
-  const { summary, rows, digest, checkDir } = await readArtifacts(dir, gate);
+  const { label, summary, rows, digest, checkDir } = await readArtifacts(cwd, dir, gate);
   const fromThisRun = writtenByThisRun(summary, gate);
   return {
-    outLabel: outLabel(cwd, dir),
+    outLabel: label,
     suite,
     gate,
     doctor,

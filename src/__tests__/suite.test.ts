@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -116,6 +116,19 @@ describe('listSuites and namedSuite', () => {
 
   test('a flag with no name is a usage error, never the default suite', () => {
     expect(() => namedSuite(dir, '', { env: {} })).toThrow('--suite was passed with no name');
+  });
+
+  test('a suite config may link inside, but a link out is refused whether or not it has a target', async () => {
+    const repo = join(dir, 'repo');
+    await mkdir(repo);
+    await writeFile(join(repo, 'local.json'), '{}');
+    await symlink('local.json', join(repo, 'checkride.perf.config.json'));
+    await symlink('../base.json', join(repo, 'checkride.evals.config.json'));
+    expect(namedSuite(repo, 'perf', { env: {} }).name).toBe('perf');
+    const outside = (): unknown => namedSuite(repo, 'evals', { env: {} });
+    expect(outside).toThrow('resolves outside the repository');
+    await writeFile(join(dir, 'base.json'), '{}');
+    expect(outside).toThrow('resolves outside the repository');
   });
 
   test('a missing config names the path it looked for and the suites that exist', async () => {

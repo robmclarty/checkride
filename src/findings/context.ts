@@ -6,9 +6,9 @@
 
 import { join } from 'node:path';
 
-import { locatedSync, repoRoot } from '../contain.js';
+import { repoRoot } from '../contain.js';
 import { keysOf, parseRecord } from '../json.js';
-import { readText } from '../read.js';
+import { readInside } from '../read.js';
 import type { PathBase } from './paths.js';
 import { upward } from './read.js';
 import type { Argv, ParseContext } from './types.js';
@@ -37,9 +37,7 @@ function direct(argv: readonly string[], root: string | undefined, read: NonNull
  */
 export function contextOf(argv: Argv, { root, repoRoot: repo }: PathBase): ParseContext {
   if (repo === undefined) return { argv, root };
-  const read = (path: string): string | null => {
-    const found = locatedSync(repoRoot(repo), join(repo, root ?? '', path));
-    return typeof found === 'string' ? null : readText(found.inside);
-  };
+  const boundary = repoRoot(repo);
+  const read = (path: string): string | null => readInside(boundary, join(root ?? '', path));
   return { argv: argv && direct(argv, root, read), root, repoRoot: repo, read };
 }

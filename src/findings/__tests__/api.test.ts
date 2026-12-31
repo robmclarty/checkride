@@ -5,7 +5,7 @@
  * paths rebased per R12.4.
  */
 
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -123,6 +123,20 @@ describe('findingsFor', () => {
     await writeFile(join(dir, 'lint.json'), await read('baseline-oxlint.json'));
     const findings = findingsFor(entry('lint', 'oxlint', { output_file: 'lint.json' }), dir, { repoRoot: '/repo' });
     expect(findings?.filter((f) => f.gates).map((f) => [f.slot, f.file])).toEqual([['lint', 'src/config.ts']]);
+  });
+
+  test('refuses summary paths outside the run, including linked directories and streams', async () => {
+    const out = join(dir, 'out');
+    await mkdir(out);
+    await writeFile(join(dir, 'lint.json'), oxlintOn('private.ts'));
+    await writeFile(join(dir, 'spell.stdout.txt'), await read('baseline-cspell.txt'));
+    await symlink(dir, join(out, 'linked'));
+    await symlink(join(dir, 'lint.json'), join(out, 'lint.json'));
+    for (const output_file of ['../lint.json', 'linked/lint.json', 'lint.json']) {
+      expect(findingsFor(entry('lint', 'oxlint', { output_file }), out, { repoRoot: dir })).toBeNull();
+    }
+    expect(findingsFor(entry('../spell', 'cspell'), out, { repoRoot: dir })).toBeNull();
+    expect(findingsFor(entry('spell', 'cspell'), join(out, 'linked'), { repoRoot: dir })).toBeNull();
   });
 
   test("a target's check reads under its directory, rebases from its cwd, and keeps its slot", async () => {

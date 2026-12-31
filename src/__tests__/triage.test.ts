@@ -13,7 +13,7 @@
  * — are injected.
  */
 
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 
@@ -859,6 +859,24 @@ describe('doctor fold-in', () => {
     // The dogfooding case: cwd IS the checkride package.
     await writeFile(join(impostor, 'package.json'), JSON.stringify({ name: 'checkride', scripts: { check: 'x' } }));
     expect(resolveCheckrideCli(impostor)).toBe(join(impostor, 'dist', 'cli.js'));
+  });
+
+  test('ignores an outside manifest or a redirected dogfood build while allowing a linked installation', async () => {
+    const repo = await makeRepo({});
+    const elsewhere = await makeRepo({});
+    await writeFile(join(elsewhere, 'package.json'), JSON.stringify({ name: 'checkride', scripts: { check: 'x --config custom' } }));
+    await mkdir(join(elsewhere, 'dist'));
+    await writeFile(join(elsewhere, 'dist', 'cli.js'), '');
+    await rm(join(repo, 'package.json'), { force: true });
+    await symlink(join(elsewhere, 'package.json'), join(repo, 'package.json'));
+    expect(suiteRunConflicts(repo, {})).toEqual([]);
+    await rm(join(repo, 'package.json'));
+    await writeFile(join(repo, 'package.json'), '{"name":"checkride"}');
+    await symlink(join(elsewhere, 'dist'), join(repo, 'dist'));
+    expect(resolveCheckrideCli(repo)).toBeNull();
+    await mkdir(join(repo, 'node_modules'));
+    await symlink(elsewhere, join(repo, 'node_modules', 'checkride'));
+    expect(resolveCheckrideCli(repo)).toBe(join(repo, 'node_modules', 'checkride', 'dist', 'cli.js'));
   });
 });
 

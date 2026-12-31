@@ -4,7 +4,7 @@
  * candidates, and name each target's check `<target>:<slot>`.
  */
 
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -56,6 +56,11 @@ const failingTwo: CheckRunner = (r) => {
 /** A fallow dead-code report with `total` issues and no findings listed. */
 const dead = (total: number): string =>
   JSON.stringify({ kind: 'dead-code', schema_version: 7, total_issues: total, entry_points: { total: 3 }, summary: { total_issues: total }, unused_exports: [] });
+
+const envForReaders: TriageEnv = {
+  now: () => FRESH_MTIME - 1000, timeoutMs: 1000,
+  spawn: () => Promise.resolve({ code: 0, signal: null, stdout: '', stderr: '', error: null }),
+};
 
 describe('the readers in a multi-target run', () => {
   let dir: string;
@@ -124,6 +129,31 @@ describe('the readers in a multi-target run', () => {
     expect(text).toContain('| `.check/web/dead.json` |');
     expect(text).toContain('## web:dead');
     expect(text).toContain('## api:dead');
+  });
+
+  test('neither reader follows a link above the output directory, even for its fallback inventory', async () => {
+    await lay({ 'summary.json': JSON.stringify(summaryOf([targetCheck('web', 'dead')])), 'web/dead.json': dead(1) });
+    const repo = join(dir, 'repo');
+    await mkdir(repo);
+    await symlink(dir, join(repo, 'linked'));
+    const out = join(repo, 'linked', '.check');
+    const qa = await qaExtract(repo, envForReaders.now, out);
+    expect(qa.summary.state).toBe('unreadable');
+    expect(qa.folds).toEqual([]);
+    const report = await triage(repo, envForReaders, out);
+    expect(report.summary.state).toBe('unreadable');
+    expect(report.rows).toEqual([]);
+    expect(report.checkDir).toEqual([]);
+  });
+
+  test('neither reader trusts a target pointing outside the output tree', async () => {
+    await lay({ 'summary.json': JSON.stringify(summaryOf([targetCheck('web', 'dead', { output_file: '../dead.json' })])) });
+    await writeFile(join(dir, 'dead.json'), dead(1));
+    await symlink(dir, join(dir, '.check', 'web'));
+    expect((await qaExtract(dir)).folds).toEqual([]);
+    expect((await triage(dir, envForReaders)).rows[0]?.raw).toBeNull();
+    await lay({ 'summary.json': JSON.stringify(summaryOf([targetCheck('..', 'dead')])) });
+    expect((await qaExtract(dir)).summary.state).toBe('unreadable');
   });
 
   test('qa says once what is true of several targets, naming each', async () => {

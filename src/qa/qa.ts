@@ -25,7 +25,7 @@
  */
 
 import type { ArtifactFile, SummaryRead } from '../artifacts/index.js';
-import { outLabel, readSummary, runWindowStart } from '../artifacts/index.js';
+import { readOutput, runWindowStart } from '../artifacts/index.js';
 import { configuredSlots } from '../config.js';
 import { asFallow3 } from '../findings/index.js';
 import type { SummaryCheck } from '../orchestrator/index.js';
@@ -306,8 +306,7 @@ function summaryAge(summary: SummaryRead, now: number): number | null {
  * its output directory and its config.
  */
 export async function qaExtract(cwd: string, now: () => number = Date.now, out: string | null = null, suite: Suite = DEFAULT_SUITE): Promise<QaReport> {
-  const checkDir = out ?? suiteOutDir(cwd, suite);
-  const summary = await readSummary(checkDir);
+  const { dir, label, summary } = await readOutput(cwd, out ?? suiteOutDir(cwd, suite));
   const windowStart = summary.state === 'ok' ? runWindowStart(summary.summary) : null;
   const { covered, skipped } = coverage(summary);
   const context: SlotContext = { configured: configuredSlots(cwd, suite.configFile), ran: new Set(covered), suite };
@@ -315,14 +314,14 @@ export async function qaExtract(cwd: string, now: () => number = Date.now, out: 
   const instances = ARTIFACTS.flatMap((spec) => instancesOf(spec, summary));
   const read = await Promise.all(
     instances.map(async (instance) => {
-      const artifact = await readJsonArtifact(checkDir, instance.artifact, windowStart);
+      const artifact: ArtifactRead = dir === null ? { state: 'missing', file: null } : await readJsonArtifact(dir, instance.artifact, windowStart);
       const fold = artifact.state === 'ok' ? foldOf(instance.name, instance.spec.slot, artifact.value) : null;
       return { instance, artifact, fold };
     }),
   );
 
   return {
-    outLabel: outLabel(cwd, checkDir),
+    outLabel: label,
     suite,
     summary,
     summaryAgeMs: summaryAge(summary, now()),

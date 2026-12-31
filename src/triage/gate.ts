@@ -20,13 +20,12 @@
  * red and point at slots that never ran. See `../launch/refusal.ts`.
  */
 
-import { join } from 'node:path';
-
-import { asRecord, asStringOrNull, outDir, readSummary, writtenFrom } from '../artifacts/index.js';
+import { asRecord, asStringOrNull, outDir, readOutput, writtenFrom } from '../artifacts/index.js';
 import { CONFIG_ENV, DEFAULTS_ENV } from '../config.js';
+import { repoRoot } from '../contain.js';
 import { parseRecord } from '../json.js';
 import { detectPackageManager, entryArgv, entrySpawn, launchRefusal, resolveEntry } from '../launch/index.js';
-import { readText } from '../read.js';
+import { readInside } from '../read.js';
 import type { SpawnOutcome, TriageEnv } from './env.js';
 
 /** How the gate ended, in the reader's vocabulary. */
@@ -69,7 +68,7 @@ const VERDICT_BY_CODE: Readonly<Record<number, GateVerdict>> = { 0: 'green', 1: 
 
 /** Read `scripts.check` from `cwd`'s package.json, or `null` when there is none. */
 function readCheckScript(cwd: string): string | null {
-  const pkg = parseRecord(readText(join(cwd, 'package.json')));
+  const pkg = parseRecord(readInside(repoRoot(cwd), 'package.json'));
   return asStringOrNull(asRecord(pkg?.['scripts'])[CHECK_SCRIPT]);
 }
 
@@ -104,8 +103,8 @@ export function suiteRunConflicts(cwd: string, env: Readonly<Record<string, stri
  * output happens to contain — the guard that keeps a check which merely
  * *printed* a package-manager error code from being read as a refusal to launch.
  */
-async function wroteSummary(dir: string, startedMs: number): Promise<boolean> {
-  const read = await readSummary(dir);
+async function wroteSummary(cwd: string, dir: string, startedMs: number): Promise<boolean> {
+  const { summary: read } = await readOutput(cwd, dir);
   return read.state === 'ok' && read.mtimeMs >= writtenFrom(startedMs);
 }
 
@@ -114,8 +113,8 @@ async function wroteSummary(dir: string, startedMs: number): Promise<boolean> {
  * started one. Only exit 1 is examined — 0 and 2 are checkride's own answers and
  * mean the pipeline ran, and everything else is already `off-contract`.
  */
-async function refusalFor(outcome: SpawnOutcome, dir: string, startedMs: number): Promise<string | null> {
-  if (outcome.code !== 1 || (await wroteSummary(dir, startedMs))) return null;
+async function refusalFor(outcome: SpawnOutcome, cwd: string, dir: string, startedMs: number): Promise<string | null> {
+  if (outcome.code !== 1 || (await wroteSummary(cwd, dir, startedMs))) return null;
   return launchRefusal(`${outcome.stdout}${outcome.stderr}`)?.cause ?? null;
 }
 
@@ -160,7 +159,7 @@ export async function runGate(
   // What's run, where `command` above is what's shown: the standalone binary runs itself for the `checkride` on `PATH`.
   const [command, ...args] = entrySpawn(entry, flags);
   const outcome = await env.spawn(command, args, { cwd, timeoutMs: env.timeoutMs, env: out.vars });
-  const refusal = await refusalFor(outcome, out.dir, base.startedMs);
+  const refusal = await refusalFor(outcome, cwd, out.dir, base.startedMs);
   return {
     ...base,
     verdict: verdictFor(outcome, refusal),
