@@ -9,9 +9,10 @@
  * is.
  */
 
-import { existsSync, readdirSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { readdirSync } from 'node:fs';
+import { posix, resolve } from 'node:path';
 
+import { locatedSync, workTree } from '../contain.js';
 import type { GitRunner } from '../git.js';
 import { PACKS } from '../packs/index.js';
 import { globRegExp, listFiles } from './files.js';
@@ -43,9 +44,10 @@ function isGlob(marker: string): boolean {
  * asked about, and an unreadable one holds no file.
  */
 export function markerAt(dir: string): (marker: string) => boolean {
+  const contain = workTree(dir);
   let names: readonly string[] | undefined;
   return (marker) => {
-    if (!isGlob(marker)) return existsSync(join(dir, marker));
+    if (!isGlob(marker)) return typeof locatedSync(contain, resolve(dir, marker)) === 'object';
     names ??= filesIn(dir);
     const pattern = globRegExp(marker);
     return names.some((name) => pattern.test(name));

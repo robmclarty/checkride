@@ -6,11 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Security
+
+- Configs, preset manifests and detection markers now resolve repo inputs
+  inside their work tree.
+
 ### Fixed
 
 - An unexplained audit failure, invalid severity or malformed count leaves
   the dependency check unverified. An interrupted fallow process cannot
   pass on the strength of a report it printed before it stopped.
+
+### Contract
+
+#### Not additive
+
+- Unsafe input paths now stop a command with exit 2. Keep package
+  presets inside the work tree.
 
 ## [0.28.1] - 2026-12-30
 

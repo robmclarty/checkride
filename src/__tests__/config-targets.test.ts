@@ -294,6 +294,17 @@ describe('a python target detects its tools by config file, pyproject.toml table
   const resolveAt = (config: CheckrideConfig = { targets: { py } }): Map<string, ResolvedCheck> =>
     new Map(resolveChecks({ slots: SLOTS, adapters: ADAPTERS, config, cwd: repo }).map((c) => [checkName(c), c]));
 
+  test('without git, targets can link to TOML and package.json files elsewhere in the repo', async () => {
+    await writeFile(join(repo, 'shared.toml'), '[tool.ruff]\n');
+    await symlink('../shared.toml', join(repo, 'py/pyproject.toml'));
+    await mkdir(join(repo, web.root), { recursive: true });
+    await writeFile(join(repo, 'shared.json'), '{"devDependencies":{"vitest":"1.0.0"}}');
+    await symlink('../../shared.json', join(repo, web.root, 'package.json'));
+    const checks = resolveAt({ targets: { py, web } });
+    expect(check(checks, 'py:lint').detectedBy).toBe('pyproject.toml: [tool.ruff]');
+    expect(check(checks, 'web:test').detectedBy).toBe('package.json: vitest');
+  });
+
   test('a bare pyproject.toml detects nothing, and the pack fills only the slots R5.7 names', async () => {
     await put('pyproject.toml', '[project]\nname = "x"\n');
     const checks = resolveAt();

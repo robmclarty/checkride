@@ -200,9 +200,16 @@ skipped, not failed — otherwise. This keeps a shared config safe across repos
 that don't all use the same tools: a check for a tool a given repo lacks quietly
 stands down instead of lighting up red. `detect` applies only to custom checks
 that run alongside the catalogue; a custom check that fills a built-in slot
-always runs.
+always runs. Use relative markers inside the repo. A marker that leads
+outside, even through a symlink to a missing file, stops the run with exit 2.
 
 ## Sharing presets with `extends`
+
+Checkride resolves each preset in the work tree holding the config. This
+includes the package's manifest and any entry in its `main` or `exports`.
+Install a shared preset in the work tree's `node_modules` or keep a JSON
+copy in the repo. If you pass `--config` or `--defaults` outside the repo,
+keep that file's presets in its own work tree or, outside git, beside it.
 
 Use `"extends"` to inherit a shared preset — a file path (`"./base.json"`) or an
 installed package (`"@acme/checkride-preset"`), or an array of them to layer

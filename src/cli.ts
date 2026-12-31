@@ -27,6 +27,7 @@ import { runtime } from './channel.js';
 import { ADAPTERS, SLOTS } from './adapters.js';
 import type { CheckrideConfig, Claim } from './config.js';
 import { claimingConfig, CONFIG_ENV, DEFAULTS_ENV, loadConfig, loadConfigFile, loadDefaultsFile, resolveChecks } from './config.js';
+import { hasMarker, locatedSync, underRoot, workTree } from './contain.js';
 import { runDoctor } from './doctor.js';
 import { errorMessage } from './errors.js';
 import { HARNESS_NAMES, type HarnessName, runGate } from './gate.js';
@@ -767,7 +768,10 @@ function namedFile(flag: string, value: string | undefined, variable: string, de
   const named = flagOrVariable(flag, value, variable, deps.env ?? process.env);
   if (named === null) return null;
   const path = resolve(deps.cwd, named.value);
-  if (!existsSync(path)) throw new Error(`${named.from} names a missing file: ${path}`);
+  const tree = workTree(deps.cwd);
+  const found = underRoot(tree, path) ? locatedSync(tree, path) : null;
+  if (found === 'outside') throw new Error(`${named.from} names a file that resolves outside the repository: ${path}`);
+  if (found === 'missing' || (found === null && !existsSync(path))) throw new Error(`${named.from} names a missing file: ${path}`);
   return path;
 }
 
@@ -1004,10 +1008,10 @@ function configFileName(flags: { suite?: string | undefined; config?: string | u
 
 /** True when a directory above `cwd` holds a file named `fileName`: without one, nothing above could claim it, and git isn't asked. */
 function configAbove(cwd: string, fileName: string): boolean {
-  let dir = resolve(cwd);
-  for (let parent = dirname(dir); parent !== dir; parent = dirname(dir)) {
-    if (existsSync(join(parent, fileName))) return true;
-    dir = parent;
+  const top = workTree(cwd).given;
+  for (let dir = resolve(cwd); dir !== top;) {
+    dir = dirname(dir);
+    if (hasMarker(join(dir, fileName))) return true;
   }
   return false;
 }
@@ -1124,7 +1128,7 @@ async function claimHere(deps: CliDeps): Promise<Claim | null> {
 async function dispatchInit(argv: string[], deps: CliDeps): Promise<number> {
   const options = parseInitArgs(argv);
   // Where there's no config `init` writes one, which makes the directory a project of its own, so nothing above claims it.
-  const claim = existsSync(join(deps.cwd, DEFAULT_SUITE.configFile)) ? await claimHere(deps) : null;
+  const claim = hasMarker(join(deps.cwd, DEFAULT_SUITE.configFile)) ? await claimHere(deps) : null;
   const result = await runInit({ ...options, cwd: deps.cwd, claim, stdout: deps.stdout, stderr: deps.stderr });
   return result.exitCode;
 }

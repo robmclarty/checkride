@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { forget, touched } from '../../test/helpers/fs-spy.js';
 import type { Located, Root } from '../contain.js';
-import { locatedAsync, locatedSync, repoRoot } from '../contain.js';
+import { assertWritablePath, locatedAsync, locatedSync, repoRoot } from '../contain.js';
 
 vi.mock('node:fs', async (original) => {
   const { spied } = await import('../../test/helpers/fs-spy.js');
@@ -56,6 +56,31 @@ async function where(path: string): Promise<{ at: Located; asked: string[] }> {
 
 /** True for a path the repository holds, in either spelling of its root. */
 const inRepo = (path: string): boolean => path.startsWith(`${real}/`) || path === real || path.startsWith(`${dir}/`) || path === dir;
+
+describe('paths a writer owns', () => {
+  test('allows regular files and new directories, under either spelling of the root', () => {
+    for (const path of ['docs/voice/sample.md', join(dir, 'new', 'out'), join(real, 'other')]) {
+      expect(() => assertWritablePath(dir, path)).not.toThrow();
+    }
+  });
+
+  test('refuses links at any depth, even inside or dangling', async () => {
+    await symlink(outside, join(dir, 'linked'));
+    await symlink('missing', join(dir, 'dangling'));
+    await symlink('docs', join(dir, 'also'));
+    forget();
+    for (const path of ['linked/secret.md', 'dangling', 'also/new']) {
+      expect(() => assertWritablePath(dir, path)).toThrow('symlink');
+    }
+    expect(touched().every((t) => inRepo(t.path))).toBe(true);
+  });
+
+  test('refuses a path outside, a file in the middle, or a directory as a file', () => {
+    for (const path of ['../other', outside, 'docs/voice/sample.md/deeper', 'docs', '.']) {
+      expect(() => assertWritablePath(dir, path)).toThrow('refusing to use');
+    }
+  });
+});
 
 describe('a path inside the repository', () => {
   test('a file is where it is, by its real path', async () => {
@@ -105,6 +130,12 @@ describe('a symlink that stays inside', () => {
     await symlink('docs', join(dir, 'd'));
     await symlink(join('..', 'd', 'voice'), join(dir, 'docs', 'again'));
     expect((await where('docs/again/sample.md')).at).toEqual({ inside: join(real, 'docs', 'voice', 'sample.md') });
+  });
+
+  test('a parent segment in a link climbs from the directory an earlier link reached', async () => {
+    await symlink('docs/voice', join(dir, 'v'));
+    await symlink('v/../voice/sample.md', join(dir, 'sample'));
+    expect((await where('sample')).at).toEqual({ inside: join(real, 'docs', 'voice', 'sample.md') });
   });
 
   test('to the root', async () => {
@@ -163,6 +194,13 @@ describe('a path that leaves the repository is outside, and nothing outside is t
     await symlink(outside, join(dir, 'docs', 'out'));
     await symlink(join('docs', 'out'), join(dir, 'hop'));
     expect(await outsideOf('hop/secret.md')).toBe('outside');
+  });
+
+  test.each(['relative', 'absolute'])('a %s link cannot hide a step above the repo after another link', async (form) => {
+    await symlink('..', join(dir, 'docs', 'up'));
+    const start = form === 'absolute' ? `${dir}/docs/` : 'docs/';
+    await symlink(`${start}up/../outside/secret.md`, join(dir, 'hop'));
+    expect(await outsideOf('hop')).toBe('outside');
   });
 
   test('a link to the parent of the repository', async () => {

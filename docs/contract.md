@@ -1030,6 +1030,14 @@ behave as they do without the flag. `gate` takes neither: it strips
 `CHECKRIDE_CONFIG` from the check it spawns, which always reads the repo's own
 config.
 
+Root configs, included configs and `extends` chains stay inside the work
+tree, including package manifests and package entry points. A file the
+caller explicitly names outside the checkout starts its own chain in that
+file's work tree or, outside git, its directory. Paths inside the checks
+still refer to the checkout. A `detect` marker must be relative and resolve
+inside the checkout. A path that leads out is exit 2 whether or not its
+destination exists.
+
 **`--defaults <path>` and `CHECKRIDE_DEFAULTS` layer a config below
 detection.** Run and `doctor` read the named file as a defaults layer, which
 fills only what the repo leaves empty. A slot that no entry of the repo's

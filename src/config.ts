@@ -23,15 +23,14 @@
  * checks join only where the repo declares none of that name.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
+import { lstatSync, readFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 
 import type { Adapter, AdapterOptions, Order, SchemaRule as SchemaRuleFields, Slot, TableSignal } from './adapters.js';
 import { SCHEMA_SLOT, SLOTS } from './adapters.js';
 import { runtime } from './channel.js';
 import type { Root } from './contain.js';
-import { locatedSync, realPath, repoRoot } from './contain.js';
+import { locatedSync, realPath, repoRoot, underRoot, workTree } from './contain.js';
 import { errorMessage } from './errors.js';
 import { isRecord, isStringArray, keysOf, parseRecord, withoutMark } from './json.js';
 import { schemaRulesProblem } from './schema/index.js';
@@ -40,7 +39,8 @@ import { declaresItsChecks, DEFAULT_SUITE } from './suite.js';
 import { chainCanRun, dirsUpTo, execTool, jsLockfileMajor, pinChain, pinDeclaration } from './launch/index.js';
 import type { Pack } from './packs/index.js';
 import { packNamed, PACKS } from './packs/index.js';
-import { readText } from './read.js';
+import { presetFile } from './preset.js';
+import { readInside } from './read.js';
 import type { DeclaringFile, Target, TsTarget } from './targets/index.js';
 import {
   checkEntries,
@@ -51,6 +51,7 @@ import {
   configuredTargets,
   declaresLocal,
   declaresTargets,
+  hasParentSegment,
   heldByLocal,
   implicitPack,
   includedDir,
@@ -727,14 +728,7 @@ function applyOptIn(check: ResolvedCheck, entry: SlotConfig | undefined, context
  * the chain of a local target's file, whose presets hand over only what such
  * a file may hold.
  */
-type Chain = { stack: readonly string[]; label: string; root: string; warn?: ConfigWarning; repo?: RepoShape; local?: LocalChain };
-
-/**
- * What marks a chain as a local target's: `file`, the local file the chain
- * started from, as a message names it, and `contain`, the repository every
- * path the chain names is read inside.
- */
-type LocalChain = { file: string; contain: Root };
+type Chain = { stack: readonly string[]; label: string; root: string; contain: Root; warn?: ConfigWarning; repo?: RepoShape; local?: string };
 
 /**
  * The repo a config chain configures, as its presets' tool picks need it
@@ -745,14 +739,19 @@ type LocalChain = { file: string; contain: Root };
  */
 type RepoShape = { pack: string; targets: boolean };
 
-/** The chain a root config file starts, named `file` in every error, for the repo at `cwd` when it's given. */
-function rootChain(file: string, warn?: ConfigWarning, cwd?: string): Chain {
+/**
+ * A config's whole chain stays in its tree. Only a file named by the caller
+ * can start a chain elsewhere, as when --config points into a base checkout.
+ */
+function rootChain(file: string, cwd: string, warn?: ConfigWarning, source: 'repo' | 'named' | 'defaults' = 'repo'): Chain {
+  const repo = workTree(cwd);
   return {
     stack: [],
     label: file,
     root: file,
+    contain: source === 'repo' || underRoot(repo, file) ? repo : workTree(dirname(file)),
     ...(warn !== undefined ? { warn } : {}),
-    ...(cwd !== undefined ? { repo: { pack: implicitPack(markerAt(cwd)), targets: false } } : {}),
+    ...(source !== 'defaults' ? { repo: { pack: implicitPack(markerAt(cwd)), targets: false } } : {}),
   };
 }
 
@@ -881,9 +880,10 @@ function extending(presets: Merged, own: Record<string, unknown>, repo: RepoShap
 }
 
 /** Read and parse a config file into an object, or throw a friendly error. */
-function parseConfigJson(absPath: string, chain: Chain): Record<string, unknown> {
+function parseConfigJson(absPath: string, chain: Pick<Chain, 'root' | 'label'>): Record<string, unknown> {
   let raw: unknown;
   try {
+    if (!lstatSync(absPath).isFile()) throw new Error(`${chain.label} must be a regular file`);
     raw = JSON.parse(withoutMark(readFileSync(absPath, 'utf8')));
   } catch (err) {
     const reason = errorMessage(err);
@@ -924,18 +924,10 @@ function assertExtendsEntry(spec: unknown, chain: Chain): asserts spec is string
  */
 function resolveExtends(specs: readonly unknown[], absPath: string, chain: Chain): Merged {
   const { label, root } = chain;
-  const require = createRequire(absPath);
   let merged = unmoved({});
   for (const spec of specs) {
     assertExtendsEntry(spec, chain);
-    let baseAbs: string;
-    try {
-      baseAbs = require.resolve(spec);
-    } catch (err) {
-      const reason = errorMessage(err);
-      invalidConfig(`cannot resolve extends "${spec}" (in ${label}): ${reason}`, err, root);
-    }
-    if (chain.local !== undefined && isFilePath(spec)) baseAbs = containedPreset(baseAbs, spec, chain, chain.local);
+    const baseAbs = presetPath(absPath, spec, chain);
     const base = resolveConfigFile(baseAbs, { ...chain, stack: [...chain.stack, absPath], label: relative(process.cwd(), baseAbs) });
     const problem = presetProblem(base.keys, spec, label) ?? presetIncludeProblem(base.keys, spec, chain);
     if (problem !== null) invalidConfig(problem, undefined, root);
@@ -955,17 +947,30 @@ function presetIncludeProblem(base: Record<string, unknown>, spec: string, chain
 }
 
 /**
- * The real path of the preset file at `abs`, which a file in a local
- * target's chain names as `spec`, or the config error for one that resolves
- * outside the repository: a local file is read under the containment rule
- * (`./contain.ts`), and so is every path it names.
+ * Refuse a preset outside the tree before asking whether it exists. A
+ * missing file inside can still be a shorthand for a .json file.
  */
-function containedPreset(abs: string, spec: string, chain: Chain, local: LocalChain): string {
-  const where = locatedSync(local.contain, abs);
+function containedPreset(abs: string, spec: string, chain: Chain): string | null {
+  const where = locatedSync(chain.contain, abs);
   if (where === 'outside') {
-    invalidConfig(`extends "${spec}" (in ${chain.label}) resolves outside the repository, where a local target's file reads nothing`, undefined, chain.root);
+    const who = chain.local === undefined ? 'checkride reads no config' : "a local target's file reads nothing";
+    invalidConfig(`extends "${spec}" (in ${chain.label}) resolves outside the repository, where ${who}`, undefined, chain.root);
   }
-  return where === 'missing' ? abs : where.inside;
+  return where === 'missing' ? null : where.inside;
+}
+
+/** Resolve a file or an installed preset without probing outside the chain's tree. */
+function presetPath(from: string, spec: string, chain: Chain): string {
+  const problem = `cannot resolve extends "${spec}" (in ${chain.label})`;
+  let path: string | null;
+  try {
+    path = presetFile(from, spec, isFilePath(spec), chain.contain.real, (abs) => containedPreset(abs, spec, chain));
+  } catch (err) {
+    if (isRecord(err) && 'configReason' in err) throw err;
+    invalidConfig(`${problem}: ${errorMessage(err)}`, err, chain.root);
+  }
+  if (path === null) invalidConfig(`${problem}: file not found`, undefined, chain.root);
+  return path;
 }
 
 /**
@@ -989,7 +994,7 @@ function resolveConfigFile(absPath: string, chain: Chain): Merged {
 
 /** The warnings for what the file `parsed`, which `chain` names, holds that nothing reads: a local chain's by what a local file holds. */
 function keyWarnings(parsed: Record<string, unknown>, chain: Chain): string[] {
-  return chain.local === undefined ? unknownKeyWarnings(parsed, chain.label) : unreadWarnings(parsed, chain.label, chain.local.file, REPO_SLOTS);
+  return chain.local === undefined ? unknownKeyWarnings(parsed, chain.label) : unreadWarnings(parsed, chain.label, chain.local, REPO_SLOTS);
 }
 
 /**
@@ -1189,7 +1194,7 @@ function readIncludedFile(file: string, by: string, read: LocalRead): Record<str
   const where = locatedSync(read.contain, join(read.cwd, file));
   if (where === 'missing') invalidConfig(`${by} includes ${file}, which is missing`, undefined, read.label);
   if (where === 'outside') invalidConfig(`${by} includes ${file}, which resolves outside the repository, where checkride reads no config`, undefined, read.label);
-  const parsed = parseConfigJson(where.inside, { stack: [], label: file, root: read.label });
+  const parsed = parseConfigJson(where.inside, { label: file, root: read.label });
   const problem = includedFileProblem(parsed, file);
   if (problem !== null) invalidConfig(problem, undefined, read.label);
   return parsed;
@@ -1224,7 +1229,7 @@ function readLocalFile(name: string, file: string, read: LocalRead): Record<stri
   if (where === 'outside') {
     invalidConfig(`targets.${name} is local, and its file ${file} resolves outside the repository, where checkride reads no config`, undefined, read.label);
   }
-  const chain: Chain = { stack: [], label: file, root: read.label, local: { file, contain: read.contain }, ...(read.warn === undefined ? {} : { warn: read.warn }) };
+  const chain: Chain = { stack: [], label: file, root: read.label, local: file, contain: read.contain, ...(read.warn === undefined ? {} : { warn: read.warn }) };
   const parsed = parseConfigJson(where.inside, chain);
   const problem = localFileProblem(parsed, file, CONFIG_KEYS);
   if (problem !== null) invalidConfig(problem, undefined, read.label);
@@ -1282,7 +1287,7 @@ export function claimingConfig(cwd: string, top: string, fileName: string = CONF
   const from = realPath(cwd);
   const above = dirsUpTo(from, realPath(top)).slice(1);
   for (const root of above.toReversed()) {
-    const whole = existsSync(join(root, fileName)) ? candidateConfig(root, fileName) : null;
+    const whole = candidateConfig(root, fileName);
     if (whole === null) continue;
     const below = relative(root, from).split(sep).join('/');
     const claimed = claimedTargets(whole, below);
@@ -1304,15 +1309,15 @@ function candidateConfig(root: string, fileName: string): CheckrideConfig | null
     const config = loadConfig(root, undefined, fileName);
     return config === null ? null : composed(config, root, fileName);
   } catch (error) {
-    if (!mayClaim(join(root, fileName))) return null;
+    if (!mayClaim(root, fileName)) return null;
     const reason = errorMessage(error);
     throw new Error(`${reason} (in ${join(root, fileName)}, the config above this directory)`, { cause: error });
   }
 }
 
 /** True when the config file at `path`, read as plain JSON, declares a local target or includes a file: the two ways a config claims a directory below it. */
-function mayClaim(path: string): boolean {
-  const raw = parseRecord(readText(path));
+function mayClaim(root: string, file: string): boolean {
+  const raw = parseRecord(readInside(workTree(root), join(root, file)));
   if (raw === null) return false;
   // A local target's own file has an `include` too, a list of globs, beside its `lang`.
   return declaresLocal(raw['targets']) || (raw['include'] !== undefined && raw['lang'] === undefined);
@@ -1359,12 +1364,13 @@ function includedAt(whole: CheckrideConfig, below: string): string[] | null {
  * file nor an included one. Such a file is a project of its own.
  */
 function crossesAnother(whole: CheckrideConfig, root: string, below: string, fileName: string): boolean {
+  const contain = repoRoot(root);
   const locals = Object.values(whole.targets ?? {}).flatMap((target) => (target.local === true ? [localFileOf(target.root, fileName)] : []));
   const parts = new Set([...locals, ...(INCLUDED_BY.get(whole) ?? new Map<string, string>()).keys()]);
   const segments = below.split('/');
   return segments.some((_, i) => {
     const file = localFileOf(segments.slice(0, i + 1).join('/'), fileName);
-    return !parts.has(file) && existsSync(join(root, file));
+    return !parts.has(file) && locatedSync(contain, file) !== 'missing';
   });
 }
 
@@ -1380,7 +1386,19 @@ function crossesAnother(whole: CheckrideConfig, root: string, below: string, fil
  * about each key a local file or its preset holds that nothing reads.
  */
 export function composedConfig(config: CheckrideConfig | null, cwd: string, suite: Suite = DEFAULT_SUITE, warn?: ConfigWarning): CheckrideConfig | null {
-  return config === null ? null : composed(config, cwd, suite.configFile, warn);
+  if (config === null) return null;
+  const whole = composed(config, cwd, suite.configFile, warn);
+  // A programmatic caller can supply targets without ever loading a config
+  // file. Check their roots before any per-target dependency or pin lookup.
+  if (whole.targets !== undefined) {
+    const tree = workTree(cwd);
+    for (const { name, root } of configuredTargets(whole) ?? []) {
+      if (isAbsoluteForm(root) || hasParentSegment(root) || locatedSync(tree, resolve(cwd, root)) === 'outside') {
+        invalidConfig(`targets.${name}.root ${show(root)} must be a relative directory inside the repository`, undefined, labelOf(config));
+      }
+    }
+  }
+  return whole;
 }
 
 /**
@@ -1399,9 +1417,28 @@ export function composedConfig(config: CheckrideConfig | null, cwd: string, suit
  * is what folds it in.
  */
 export function loadConfig(cwd: string, warn?: ConfigWarning, file: string = CONFIG_FILE): CheckrideConfig | null {
-  const path = join(cwd, file);
-  if (!existsSync(path)) return null;
-  return validated(resolveConfigFile(path, rootChain(file, warn, cwd)).keys, cwd, file, { file, ...(warn === undefined ? {} : { warn }) });
+  const chain = rootChain(file, cwd, warn);
+  const path = configSource(resolve(cwd, file), chain);
+  if (path === null) return null;
+  return validated(resolveConfigFile(path, chain).keys, cwd, file, { file, ...(warn === undefined ? {} : { warn }) });
+}
+
+/** The root config itself gets the same check as a file it includes. */
+function configSource(path: string, chain: Chain): string | null {
+  const at = locatedSync(chain.contain, path);
+  if (at === 'outside') invalidConfig(`${chain.label} resolves outside the repository, where checkride reads no config`, undefined, chain.root);
+  if (at === 'missing') {
+    if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) invalidConfig(`${chain.label} is a broken symlink`, undefined, chain.root);
+    return null;
+  }
+  return at.inside;
+}
+
+/** A file the caller explicitly named can't stand down as an absent default config does. */
+function namedSource(path: string, chain: Chain): Record<string, unknown> {
+  const at = configSource(path, chain);
+  if (at === null) invalidConfig('file not found', undefined, chain.root);
+  return resolveConfigFile(at, chain).keys;
 }
 
 /**
@@ -1410,8 +1447,9 @@ export function loadConfig(cwd: string, warn?: ConfigWarning, file: string = CON
  * as a repo's own, and take the files its `include` lists for configs.
  */
 export function holdsLocalFile(cwd: string): boolean {
-  const path = join(cwd, CONFIG_FILE);
-  return existsSync(path) && resolveConfigFile(path, rootChain(CONFIG_FILE)).keys['lang'] !== undefined;
+  const chain = rootChain(CONFIG_FILE, cwd);
+  const path = configSource(resolve(cwd, CONFIG_FILE), chain);
+  return path !== null && resolveConfigFile(path, chain).keys['lang'] !== undefined;
 }
 
 /**
@@ -1424,7 +1462,7 @@ export function holdsLocalFile(cwd: string): boolean {
 export function validateConfigObject(raw: Record<string, unknown>, path: string, cwd: string): CheckrideConfig {
   const { extends: ext, ...own } = raw;
   const label = relative(cwd, path) === CONFIG_FILE ? CONFIG_FILE : path;
-  const presets = resolveExtends(normalizeExtends(ext), path, rootedChain(rootChain(label, undefined, cwd), own));
+  const presets = resolveExtends(normalizeExtends(ext), path, rootedChain(rootChain(label, cwd), own));
   return validated(laidOver(presets, unmoved(own)).keys, cwd, label, { file: CONFIG_FILE });
 }
 
@@ -1439,7 +1477,7 @@ export function validateConfigObject(raw: Record<string, unknown>, path: string,
  * since a named file that is missing is a usage error, not "no config".
  */
 export function loadConfigFile(path: string, cwd: string, warn?: ConfigWarning): CheckrideConfig {
-  return validated(resolveConfigFile(path, rootChain(path, warn, cwd)).keys, cwd, path, { file: CONFIG_FILE, named: true, ...(warn === undefined ? {} : { warn }) });
+  return validated(namedSource(path, rootChain(path, cwd, warn, 'named')), cwd, path, { file: CONFIG_FILE, named: true, ...(warn === undefined ? {} : { warn }) });
 }
 
 /** What says which config a command that reads only the baseline's files runs with: one already loaded, or a file `--config` or `CHECKRIDE_CONFIG` named. */
@@ -1569,7 +1607,7 @@ function checkDefaultsEntries(config: CheckrideConfig): void {
  * caller has already confirmed the file exists.
  */
 export function loadDefaultsFile(path: string, cwd: string, warn?: ConfigWarning): CheckrideConfig {
-  const config = resolveConfigFile(path, rootChain(path)).keys;
+  const config = namedSource(path, rootChain(path, cwd, undefined, 'defaults'));
   const problem = shapeProblem(config, cwd, 'defaults') ?? defaultsKeyProblem(config);
   if (problem !== null) invalidConfig(problem, undefined, path);
   relabeled(path, () => checkDefaultsEntries(config));
@@ -1644,8 +1682,8 @@ type Manifest = { scripts: ReadonlySet<string>; deps: ReadonlySet<string> };
 const EMPTY_MANIFEST: Manifest = { scripts: new Set(), deps: new Set() };
 
 /** Read `cwd`'s package.json script names and combined dep names; empty on any read/parse failure. */
-function readManifest(cwd: string): Manifest {
-  const pkg = parseRecord(readText(join(cwd, 'package.json')));
+function readManifest(cwd: string, contain: Root): Manifest {
+  const pkg = parseRecord(readInside(contain, resolve(cwd, 'package.json')));
   return { scripts: new Set(keysOf(pkg?.['scripts'])), deps: new Set([...keysOf(pkg?.['dependencies']), ...keysOf(pkg?.['devDependencies'])]) };
 }
 
@@ -1707,9 +1745,9 @@ const NO_DETECTION: Detection = {
  * for a package below it, as oxlint finds tsgolint in any `node_modules/.bin`
  * above where it runs.
  */
-function declaredUpTo(dir: string, repo: string): ReadonlySet<string> | null {
-  const found = dirsUpTo(dir, repo).filter((d) => existsSync(join(d, 'package.json')));
-  return found.length === 0 ? null : new Set(found.flatMap((d) => [...readManifest(d).deps]));
+function declaredUpTo(dir: string, repo: string, contain: Root): ReadonlySet<string> | null {
+  const found = dirsUpTo(dir, repo).filter((d) => typeof locatedSync(contain, join(d, 'package.json')) === 'object');
+  return found.length === 0 ? null : new Set(found.flatMap((d) => [...readManifest(d, contain).deps]));
 }
 
 /** `read`, called at most once for each argument, on first use: detection reads a package.json chain, or an installed copy, only for a row that asks. */
@@ -1785,12 +1823,9 @@ function tomlTableHeader(text: string, table: string): string | null {
 }
 
 /** The header of the table `signal` names in the file it names under `dir`, or `null` when the file can't be read or opens none. */
-function tableAt(dir: string, signal: TableSignal): string | null {
-  try {
-    return tomlTableHeader(readFileSync(join(dir, signal.file), 'utf8'), signal.table);
-  } catch {
-    return null;
-  }
+function tableAt(dir: string, signal: TableSignal, contain: Root): string | null {
+  const text = readInside(contain, resolve(dir, signal.file));
+  return text === null ? null : tomlTableHeader(text, signal.table);
 }
 
 /**
@@ -1813,10 +1848,11 @@ function depSignal(a: Adapter, manifest: Manifest): Signal | undefined {
  * a dependency or a script says the tool should run, not how, so none counts.
  */
 export function configuredBy(adapter: Adapter, dir: string): string | null {
-  const file = adapter.detect.find((f) => existsSync(join(dir, f)));
+  const contain = workTree(dir);
+  const file = adapter.detect.find((f) => typeof locatedSync(contain, resolve(dir, f)) === 'object');
   if (file !== undefined) return file;
   for (const signal of adapter.detectTable ?? []) {
-    const header = tableAt(dir, signal);
+    const header = tableAt(dir, signal, contain);
     if (header !== null) return `${signal.file}: ${header}`;
   }
   return null;
@@ -2316,6 +2352,15 @@ type ResolveInput = {
   manifest?: { scripts: ReadonlySet<string>; deps: ReadonlySet<string> };
 };
 
+/** A marker outside the repo gives the same answer whether it exists or not. */
+function markerProbe(dir: string, contain: Root): (file: string) => boolean {
+  return (file) => {
+    const found = isAbsoluteForm(file) ? 'outside' : locatedSync(contain, resolve(dir, file));
+    if (found === 'outside') invalidConfig(`detect file ${show(file)} must be a relative path inside the repository`);
+    return found !== 'missing';
+  };
+}
+
 /**
  * Detection at `root`, a directory relative to the repo root, with `.` for the
  * root itself, for a check of `pack`. A pin declares a tool through that
@@ -2323,22 +2368,24 @@ type ResolveInput = {
  */
 function detectionAt(input: ResolveInput, root: string, pack?: string): Detection {
   const cwd = input.cwd ?? process.cwd();
+  const dir = join(cwd, root);
+  const contain = workTree(cwd);
   const injected = input.fileExists;
   const fileExists = injected
     ? (file: string) => injected(root === '.' ? file : posix.join(root, file))
-    : (file: string) => existsSync(join(cwd, root, file));
+    : markerProbe(dir, contain);
   // Read package.json only against an explicit `cwd`; a caller that injects just
   // `fileExists` (a test, `inventory`) wants detection driven by that alone, not
   // the ambient process cwd — so it gets an empty manifest unless one is passed.
-  const manifest = input.manifest ?? (input.cwd !== undefined ? readManifest(join(input.cwd, root)) : EMPTY_MANIFEST);
+  const manifest = input.manifest ?? (input.cwd !== undefined ? readManifest(dir, contain) : EMPTY_MANIFEST);
   // Pins and TOML tables are read off disk only against an explicit `cwd`, for the same reason.
   const repo = input.cwd;
   const pinned = repo !== undefined
-    ? (bin: string) => pinDeclaration(bin, { cwd: join(repo, root), repo, pins: pinChain(pack) })
+    ? (bin: string) => pinDeclaration(bin, { cwd: dir, repo, pins: pinChain(pack) })
     : () => null;
-  const tableIn = repo !== undefined ? (signal: TableSignal) => tableAt(join(repo, root), signal) : () => null;
-  const declared = repo !== undefined ? once(() => declaredUpTo(join(repo, root), repo)) : () => null;
-  const major = repo !== undefined ? once((tool: string) => jsLockfileMajor(join(repo, root), repo, tool)) : () => undefined;
+  const tableIn = repo !== undefined ? (signal: TableSignal) => tableAt(dir, signal, contain) : () => null;
+  const declared = repo !== undefined ? once(() => declaredUpTo(dir, repo, contain)) : () => null;
+  const major = repo !== undefined ? once((tool: string) => jsLockfileMajor(dir, repo, tool)) : () => undefined;
   return { fileExists, tableIn, manifest, pinned, admits: (adapter) => chainCanRun(pack, adapter), declared, major, declaredOnly: declaredOnlyOf(input) };
 }
 

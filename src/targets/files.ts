@@ -17,11 +17,11 @@
  */
 
 import type { Dirent } from 'node:fs';
-import { closeSync, existsSync, lstatSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
+import { join, posix, resolve } from 'node:path';
 
 import type { Root } from '../contain.js';
-import { locatedSync, workTree } from '../contain.js';
+import { hasMarker, locatedSync, workTree } from '../contain.js';
 import type { GitRunner } from '../git.js';
 import { realGit } from '../git.js';
 import { PACKS } from '../packs/index.js';
@@ -197,18 +197,16 @@ function hasShellShebang(abs: string): boolean {
 }
 
 /**
- * True when `abs` is a regular file, or a symlink to one inside `contain`, the
- * git work tree. A deleted or dangling path isn't, and neither is a link that
- * leads out of it, whose file is some other tree's to check (`../contain.ts`).
+ * The regular file inside the work tree to read. A directory git still
+ * lists files under can itself have been replaced by a link.
  */
-function isRepoFile(contain: Root, abs: string): boolean {
+function repoFile(contain: Root, abs: string): string | null {
+  const at = locatedSync(contain, abs);
+  if (typeof at !== 'object') return null;
   try {
-    const entry = lstatSync(abs);
-    if (!entry.isSymbolicLink()) return entry.isFile();
-    const at = locatedSync(contain, abs);
-    return typeof at === 'object' && statSync(at.inside).isFile();
+    return lstatSync(at.inside).isFile() ? at.inside : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -264,7 +262,7 @@ const GO_SKIP: ReadonlySet<string> = new Set(['vendor', 'testdata', 'node_module
  */
 function inGoModule(name: string, abs: string): boolean {
   if (GO_SKIP.has(name) || name.startsWith('.') || name.startsWith('_')) return false;
-  return !existsSync(join(abs, 'go.mod'));
+  return !hasMarker(join(abs, 'go.mod'));
 }
 
 /**
@@ -288,7 +286,10 @@ export function goSourceFiles(dir: string): string[] {
 export async function listFiles(repo: string, root: string, git: GitRunner, what: string): Promise<string[]> {
   const listed = await git(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', root]);
   if (!listed.ok) {
-    if (listed.error === 'missing' || listed.error === 'not-a-repo') return walk(join(repo, root), skipping(WALK_SKIP));
+    if (listed.error === 'missing' || listed.error === 'not-a-repo') {
+      const at = locatedSync(workTree(repo), resolve(repo, root));
+      return typeof at === 'object' ? walk(at.inside, skipping(WALK_SKIP)) : [];
+    }
     throw new Error(`can't list the files of ${what}: ${listed.detail}`);
   }
   const strip = root === '.' ? '' : `${root}/`;
@@ -297,7 +298,8 @@ export async function listFiles(repo: string, root: string, git: GitRunner, what
 }
 
 /** True when the target keeps `path`: an `include` glob matches it, or with none, the default does. */
-function included(path: string, abs: string, include: readonly RegExp[] | null): boolean {
+function included(path: string, abs: string | null, include: readonly RegExp[] | null): boolean {
+  if (abs === null) return false;
   if (include !== null) return include.some((re) => re.test(path));
   if (DEFAULT_GLOBS.some((re) => re.test(path))) return true;
   return posix.extname(path) === '' && hasShellShebang(abs);
@@ -305,8 +307,7 @@ function included(path: string, abs: string, include: readonly RegExp[] | null):
 
 /** True for a file a bash target keeps with no `include` (R11.2), by its path from `repo`: a `.sh` or `.bash` file, or an extensionless one with a shell shebang. */
 export function isDefaultShellFile(repo: string, path: string, contain: Root): boolean {
-  const abs = join(repo, path);
-  return isRepoFile(contain, abs) && included(path, abs, null);
+  return included(path, repoFile(contain, resolve(repo, path)), null);
 }
 
 /**
@@ -315,13 +316,12 @@ export function isDefaultShellFile(repo: string, path: string, contain: Root): b
  * it ({@link NO_FILES_REASON}).
  */
 export async function targetFiles(repo: string, target: FileListTarget, git: GitRunner = realGit(repo)): Promise<string[]> {
-  const root = join(repo, target.root);
+  const root = resolve(repo, target.root);
   const contain = workTree(repo);
   const include = target.include === undefined ? null : target.include.map(globRegExp);
   const exclude = (target.exclude ?? []).map(globRegExp);
   const kept = (await listFiles(repo, target.root, git, `target '${target.name}'`)).filter((path) => {
-    const abs = join(root, path);
-    return !excluded(path, exclude) && isRepoFile(contain, abs) && included(path, abs, include);
+    return !excluded(path, exclude) && included(path, repoFile(contain, resolve(root, path)), include);
   });
   return kept.toSorted();
 }

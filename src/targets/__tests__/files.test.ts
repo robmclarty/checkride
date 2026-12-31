@@ -195,6 +195,20 @@ describe('targetFiles', () => {
     expect(isDefaultShellFile(app, 'scripts/deploy.sh', workTree(app))).toBe(true);
   });
 
+  test('a directory in git’s list can now be a link, and only scripts inside the work tree count', async () => {
+    await put('outside/run', '#!/bin/sh\n');
+    await put('outside/lib.sh');
+    await put('tree/src/run', '#!/bin/sh\n');
+    const tree = join(repo, 'tree');
+    await symlink('../outside', join(tree, 'old'));
+    await symlink('src', join(tree, 'new'));
+    const tracked = 'old/run\0old/lib.sh\0new/run\0';
+    expect(await targetFiles(tree, { name: 'shell', root: '.' }, () => Promise.resolve({ ok: true, stdout: tracked }))).toEqual(['new/run']);
+    expect(await targetFiles(tree, { name: 'shell', root: 'old' }, missing)).toEqual([]);
+    expect(isDefaultShellFile(tree, 'old/run', workTree(tree))).toBe(false);
+    expect(isDefaultShellFile(tree, 'new/run', workTree(tree))).toBe(true);
+  });
+
   test('in a git repo, lists tracked and untracked files but never ignored or deleted ones', async () => {
     git('init', '-q');
     await put('.gitignore', 'build/\n*.gen.sh\n');
@@ -268,5 +282,14 @@ describe('goSourceFiles', () => {
     }
     expect(goSourceFiles(repo)).toEqual(['internal/x/x.go', 'main.go', 'main_test.go']);
     expect(goSourceFiles(join(repo, 'tools'))).toEqual(['deep/d.go', 'tools.go']);
+  });
+
+  test('a go.mod link marks a nested module without consulting its target', async () => {
+    await mkdir(join(repo, 'nested'));
+    await writeFile(join(repo, 'nested', 'tool.go'), '');
+    await symlink('../manifest', join(repo, 'nested', 'go.mod'));
+    expect(goSourceFiles(repo)).toEqual([]);
+    await writeFile(join(repo, 'manifest'), 'module nested\n');
+    expect(goSourceFiles(repo)).toEqual([]);
   });
 });

@@ -140,6 +140,7 @@ name = "domain"
 patterns = [
   "src/suite.ts",
   "src/config.ts",
+  "src/preset.ts",
   "src/target-files.ts",
   "src/baseline/**",
   "src/targets/**",
