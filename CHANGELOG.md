@@ -16,6 +16,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A shared `--out` directory can hold other files without letting a check
   clear them by name. Atomic writes use a new, unpredictable temporary file
   and preserve existing file permissions subject to the process umask.
+- A generated mise scaffold pins the same Node release the security suite
+  audits. The dependency audit guidance limits advisory exceptions to
+  projects that have applied and verified the matching patches.
 
 ### Fixed
 

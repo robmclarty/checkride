@@ -407,6 +407,12 @@ describe('the pin policy reads the same wherever it is written', () => {
     expect(minor).toContain('Only the npm channel is affected');
   });
 
+  test('the npm fallback instructions pin the same Node the release embeds', () => {
+    const node = read('build', 'sea', '.node-version').trim();
+    expect(DISTRIBUTION).toContain(`node = "${node}"`);
+    expect(DISTRIBUTION).toContain(`mise use node@${node} `);
+  });
+
   test('the braces example ignores only the advisory its patch addresses', () => {
     const snippet = /\n```yaml\n(patchedDependencies:[\s\S]*?)```/.exec(TOOLS)?.[1] ?? '';
     expect(parse(snippet)).toEqual({

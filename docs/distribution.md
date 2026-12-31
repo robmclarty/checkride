@@ -160,12 +160,12 @@ binary, pins `npm:checkride` with `node` beside it:
 
 ```toml
 [tools]
-node = "22.18.0"
+node = "26.15.1"
 "npm:checkride" = { version = "<version>", allow_low_downloads = true }
 ```
 
 ```bash
-mise use node@22.18.0 'npm:checkride[allow_low_downloads=true]@<version>'
+mise use node@26.15.1 'npm:checkride[allow_low_downloads=true]@<version>'
 mise trust                   # once per clone
 mise install                 # every pin, node and checkride among them
 mise exec -- checkride
@@ -174,7 +174,9 @@ mise exec -- checkride
 Keep the quotes: zsh reads unquoted brackets as a glob and refuses the
 command. The npm package runs on Node, so `node` is a pin like any other
 tool's: mise installs it, and nothing on the machine's `PATH` has to provide
-it. The [entry command](./packs.md#the-entry-command) reads this pin the way
+it. On hosts without a binary, `init --lang go|rust` pins the same Node
+the release embeds. Update older pins in your own `mise.toml` when you
+upgrade. The [entry command](./packs.md#the-entry-command) reads this pin the way
 it reads the `github:` one.
 
 mise's npm backend refuses a package with fewer than 1000 weekly downloads

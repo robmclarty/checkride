@@ -2057,6 +2057,7 @@ describe('new-project generation for another language (--lang)', () => {
 
   /** A machine a release carries a binary for, and three it carries none for. */
   const GLIBC_LINUX = { platform: 'linux', arch: 'x64', glibc: true };
+  const nodePin = async (): Promise<string> => `node = "${(await readFile(join(repoRoot, 'build', 'sea', '.node-version'), 'utf8')).trim()}"`;
   const NO_BINARY = [
     [{ platform: 'linux', arch: 'x64', glibc: false }, 'linux-x64 (musl)'],
     [{ platform: 'win32', arch: 'x64', glibc: false }, 'win32-x64'],
@@ -2093,7 +2094,7 @@ describe('new-project generation for another language (--lang)', () => {
     await runInit({ cwd: dir, lang: 'go', name: 'demo', host, stdout: out });
     expect((await readFile(join(dir, 'mise.toml'), 'utf8')).split('\n').slice(0, 4)).toEqual([
       '[tools]',
-      'node = "22.18.0"',
+      await nodePin(),
       `"npm:checkride" = { version = "${await version()}", allow_low_downloads = true }`,
       'go = "1.27.5"',
     ]);
@@ -2114,7 +2115,7 @@ describe('new-project generation for another language (--lang)', () => {
 
   test('without a host given, the scaffold is for this machine', async () => {
     await runInit({ cwd: dir, lang: 'go', name: 'demo' });
-    const pin = hasBinary(currentHost()) ? `"github:robmclarty/checkride" = "${await version()}"` : 'node = "22.18.0"';
+    const pin = hasBinary(currentHost()) ? `"github:robmclarty/checkride" = "${await version()}"` : await nodePin();
     expect((await readFile(join(dir, 'mise.toml'), 'utf8')).split('\n')[1]).toBe(pin);
   });
 

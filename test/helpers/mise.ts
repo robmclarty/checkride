@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
 import { describe } from 'vitest';
@@ -36,7 +37,8 @@ function swapPin(toml: string, lines: string): string {
  * `mise.toml` needs to start from.
  */
 export function withNpmPin(toml: string): string {
-  return swapPin(toml, `node = "22.18.0"\n"${MISE_IDS.npm}" = { version = "$1", allow_low_downloads = true }`);
+  const node = readFileSync(new URL('../../build/sea/.node-version', import.meta.url), 'utf8').trim();
+  return swapPin(toml, `node = "${node}"\n"${MISE_IDS.npm}" = { version = "$1", allow_low_downloads = true }`);
 }
 
 /**

@@ -1122,8 +1122,9 @@ type CheckridePin = { tools: string; setup: readonly string[]; note: string | nu
 function checkridePin(host: Host): CheckridePin {
   const version = packageVersion();
   if (hasBinary(host)) return { tools: `"${MISE_IDS.binary}" = "${version}"\n`, setup: ['mise install'], note: null };
+  // Pin the same Node the security suite audits and the binary embeds.
   return {
-    tools: `node = "22.18.0"\n"${MISE_IDS.npm}" = { version = "${version}", allow_low_downloads = true }\n`,
+    tools: `node = "26.15.1"\n"${MISE_IDS.npm}" = { version = "${version}", allow_low_downloads = true }\n`,
     setup: ['mise trust', 'mise install'],
     note: `no standalone binary ships for ${hostName(host)}, so mise.toml pins checkride from npm, with node beside it.`,
   };
