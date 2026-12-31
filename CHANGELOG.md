@@ -19,6 +19,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A wrapper that exits successfully can no longer hide a fresh red
+  summary or one that ran no checks.
 - An unexplained audit failure, invalid severity or malformed count leaves
   the dependency check unverified. An interrupted fallow process cannot
   pass on the strength of a report it printed before it stopped.
@@ -33,6 +35,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Unsafe input and output paths now stop a command with exit 2. Keep package
   presets inside the work tree. Use a fresh output directory when a previous
   version left reports there without an inventory.
+- The gate blocks on a fresh failed or empty run even when the script exits
+  0. A script with no fresh summary still supplies its own exit status.
 
 #### Additive
 

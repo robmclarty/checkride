@@ -2019,6 +2019,10 @@ when green. Under `--harness cursor` it **always exits 0** and carries the
 verdict as `{"followup_message": …}` on stdout, because Cursor reads a non-zero
 stop hook as a broken hook and lets the turn end.
 
+If a wrapper returns 0 but this run's summary reports a failure or no
+executed check, the gate blocks the turn. A check script that writes no
+fresh summary still supplies its verdict through its own exit status.
+
 **A launch that never happened is not a red.** A package manager can refuse to
 start the check script and exit non-zero for it — pnpm answers an `engines.node`
 mismatch with `ERR_PNPM_UNSUPPORTED_ENGINE` and exit 1, exactly as a failing test

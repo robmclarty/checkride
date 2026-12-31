@@ -27,7 +27,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -138,6 +138,67 @@ describe('gate verdicts', () => {
     expect(result.refusal).toBeNull();
     expect(systemMessage).toContain('checkride red');
     expect(reason).toContain('read .check/summary.json');
+  });
+
+  test.each(['claude', 'cursor'] as const)('%s blocks a wrapper that loses a failed check’s exit status', async (harness) => {
+    const stdout = capture();
+    const spawn: GateSpawn = async (...args) => {
+      await failingRun(dir, DIGEST)(...args);
+      return 0;
+    };
+    await mkdir(join(dir, '.check'));
+    await writeFile(join(dir, DIRTY_MARKER), '');
+    const result = await runGate({ cwd: dir, harness, spawn, stdout, stderr: capture(), pinEnv: bare(), ifDirty: true });
+    expect(result).toMatchObject({ green: false, exitCode: harness === 'cursor' ? 0 : 2 });
+    const body = JSON.parse(stdout.text()) as { reason?: string; followup_message?: string };
+    expect(body.reason ?? body.followup_message).toContain(DIGEST.trimEnd());
+    expect(existsSync(join(dir, DIRTY_MARKER))).toBe(true);
+  });
+
+  test('a wrapper that exits 0 after running no checks still owes a strict run', async () => {
+    const stdout = capture();
+    const spawn: GateSpawn = async () => {
+      await mkdir(join(dir, '.check'));
+      const summary = { schema_version: 1, timestamp: new Date().toISOString(), ok: true, checks_run: 0, total_duration_ms: 1, checks: [] };
+      await writeFile(join(dir, '.check', 'summary.json'), JSON.stringify(summary));
+      return 0;
+    };
+    const result = await runGate({ cwd: dir, spawn, stdout, stderr: capture(), pinEnv: bare() });
+    expect(result).toMatchObject({ exitCode: 2, green: false });
+    expect(stdout.text()).toContain('0 checks ran');
+  });
+
+  test('a missing or stale summary leaves the verdict to the wrapper', async () => {
+    const gate = { cwd: dir, spawn: () => Promise.resolve(0), stdout: capture(), stderr: capture(), pinEnv: bare(), now: () => Date.now() + 60_000 };
+    expect((await runGate(gate)).green).toBe(true);
+    await runGate({ ...gate, spawn: failingRun(dir, DIGEST) });
+    expect((await runGate(gate)).green).toBe(true);
+  });
+
+  test('the gate leaves a linked marker directory alone, even if it changes during a run', async () => {
+    await mkdir(join(dir, 'shared'));
+    await writeFile(join(dir, 'shared', '.dirty'), 'keep');
+    const spawn: GateSpawn = async () => {
+      await symlink('shared', join(dir, '.check'));
+      return 0;
+    };
+    const gate = { cwd: dir, spawn, stdout: capture(), stderr: capture(), pinEnv: bare() };
+    expect(await runGate(gate)).toMatchObject({ exitCode: 2, green: false, refusal: expect.stringContaining('symlink') });
+    expect(await runGate({ ...gate, ifDirty: true })).toMatchObject({ exitCode: 2, green: false });
+    expect(await readFile(join(dir, 'shared', '.dirty'), 'utf8')).toBe('keep');
+  });
+
+  test('a digest reached through a link is never relayed to the agent', async () => {
+    const stdout = capture();
+    const spawn: GateSpawn = async (...args) => {
+      await failingRun(dir, null)(...args);
+      await writeFile(join(dir, 'other.md'), 'unrelated text');
+      await symlink('../other.md', join(dir, '.check', 'digest.md'));
+      return 1;
+    };
+    await runGate({ cwd: dir, spawn, stdout, stderr: capture(), pinEnv: bare() });
+    expect(stdout.text()).toContain('read .check/summary.json');
+    expect(stdout.text()).not.toContain('unrelated text');
   });
 
   /**

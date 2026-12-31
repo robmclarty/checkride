@@ -414,6 +414,10 @@ agent is blocked from stopping until the configuration is fixed — which is the
 point of a definition-of-done gate. CI remains the other, branch-protecting
 backstop — see [Running checkride in CI](./ci.md).
 
+A fresh summary showing a failure or zero checks also blocks the turn when a
+wrapper loses checkride's exit status and exits 0. When a repo's check script
+produces no fresh summary, the gate still uses the script's exit status.
+
 Repos that adopted an earlier checkride carry the old inline `Stop` and
 `PostToolUse` commands in settings.json; the next `agent-setup` (or `init`)
 migrates them in place to the script form — each detected by its own sentinel,

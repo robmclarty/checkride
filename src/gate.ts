@@ -47,6 +47,7 @@ import { formatDuration, OUT_ENV, readSummary, type SummaryRead, writtenFrom } f
 import { runtime } from './channel.js';
 import type { CheckrideConfig, GateProfile } from './config.js';
 import { CONFIG_ENV, DEFAULTS_ENV, holdsLocalFile, loadConfig, resolveChecks } from './config.js';
+import { assertWritablePath } from './contain.js';
 import { DIGEST_FILE, withinBudget } from './digest/index.js';
 import { errorMessage } from './errors.js';
 import { BASE_ENV } from './git.js';
@@ -167,7 +168,13 @@ function editMarkers(dirs: readonly string[]): ReadonlyMap<string, number | null
 
 /** Clear each marker that no edit has touched since `markers` were read. */
 function clearMarkers(markers: ReadonlyMap<string, number | null>): void {
-  for (const [marker, readAt] of markers) if (markerTime(marker) === readAt) rmSync(marker, { force: true });
+  for (const [marker, readAt] of markers) if (readAt !== null && markerTime(marker) === readAt) rmSync(marker, { force: true });
+}
+
+/** The gate must never read or clear a marker through a linked directory. */
+function checkMarkers(cwd: string, hookCwd: string): void {
+  assertWritablePath(cwd, DIRTY_MARKER);
+  if (hookCwd !== cwd) assertWritablePath(hookCwd, DIRTY_MARKER);
 }
 
 /**
@@ -325,6 +332,7 @@ export type GateResult = {
 function deferredToCursor(cwd: string, env: Record<string, string | undefined>): boolean {
   if (!env['CURSOR_PROJECT_DIR']) return false;
   try {
+    assertWritablePath(cwd, CURSOR_HOOKS_FILE);
     return readFileSync(join(cwd, CURSOR_HOOKS_FILE), 'utf8').includes(GATE_SCRIPT_SENTINEL);
   } catch {
     return false;
@@ -517,6 +525,18 @@ function ranChecks(checks: readonly SummaryCheck[]): SummaryCheck[] {
 }
 
 /**
+ * A wrapper can lose checkride's exit status. A fresh summary still tells
+ * us what ran, so honour its failures and the gate's `--strict` even then.
+ * Without one the repo's check script remains the authority.
+ */
+function passed(code: number | null, read: SummaryRead, fresh: boolean): boolean {
+  if (code !== 0) return false;
+  if (!fresh || read.state !== 'ok') return true;
+  const ran = ranChecks(read.summary.checks);
+  return read.summary.ok && read.summary.checks_run > 0 && ran.length > 0 && ran.every((c) => c.ok);
+}
+
+/**
  * The verdict's parenthetical: what the run says about itself, comma-joined
  * into one clause — the check count, the profile's narrowing words when one is
  * active, and the slowest check when naming it is insight rather than noise.
@@ -547,12 +567,11 @@ function greenDetail(ran: readonly SummaryCheck[], narrowing: string | null): st
 /** `2 of 15 failed: lint, test; without mutation` — what a red run says, with the narrowing after it. */
 function redDetail(ran: readonly SummaryCheck[], narrowing: string | null): string {
   const failed = ran.filter((c) => !c.ok).map((c) => c.name);
-  // Red with nothing failing means the check script itself died (or --strict
-  // caught a vacuous run); say the honest thing rather than name no slots.
+  // A wrapper may fail after the last successful check, or run none at all.
   const detail =
-    failed.length === 0
-      ? `${ran.length} checks ran, none failed; the check script itself failed`
-      : `${failed.length} of ${ran.length} failed: ${failed.join(', ')}`;
+    failed.length > 0
+      ? `${failed.length} of ${ran.length} failed: ${failed.join(', ')}`
+      : ran.length === 0 ? '0 checks ran, and the gate requires at least one' : `${ran.length} checks ran, none failed; the check script itself failed`;
   return narrowing === null ? detail : `${detail}; ${narrowing}`;
 }
 
@@ -583,9 +602,10 @@ function isFresh(read: SummaryRead, startedAt: number): boolean {
  * past the budget, as a release before 0.19 could write, is held to it
  * ({@link withinBudget}), since the verdict hands it to the agent whole.
  */
-async function freshDigest(dir: string, startedAt: number): Promise<string | null> {
-  const path = join(dir, DIGEST_FILE);
+async function freshDigest(cwd: string, suite: Suite, startedAt: number): Promise<string | null> {
+  const path = join(suiteOutDir(cwd, suite), DIGEST_FILE);
   try {
+    assertWritablePath(cwd, digestPath(suite));
     const { mtimeMs } = await stat(path);
     if (mtimeMs < writtenFrom(startedAt)) return null;
     const text = await readFile(path, 'utf8');
@@ -1074,6 +1094,19 @@ function gateContext(options: GateOptions): GateContext {
   };
 }
 
+/** A broken accounting path is a repo error. Answer in the harness's protocol even when the check could not run. */
+function unsafePath(context: GateContext, error: unknown): GateResult {
+  const refusal = errorMessage(error);
+  const verdict = {
+    status: 'checkride could not verify the turn',
+    instruction: `checkride: ${refusal} Restore a regular file in the project and run the gate again.`,
+    refusal,
+    standDown: false,
+    digest: null,
+  };
+  return { exitCode: reportRed(context.harness, context, verdict, context.env), ran: true, green: false, refusal };
+}
+
 /**
  * Run the gate and answer in `harness`'s protocol.
  *
@@ -1084,7 +1117,8 @@ function gateContext(options: GateOptions): GateContext {
  * either harness renders for a human.
  */
 export async function runGate(options: GateOptions = {}): Promise<GateResult> {
-  const { cwd, hookCwd, harness, stdout, stderr, spawn: run, env, pinEnv, now } = gateContext(options);
+  const context = gateContext(options);
+  const { cwd, hookCwd, harness, stdout, stderr, spawn: run, env, pinEnv, now } = context;
 
   // Cursor running this repo's Claude hooks alongside its own. Stand down before
   // reading a marker: the native Cursor gate owns both the verdict and the
@@ -1096,6 +1130,11 @@ export async function runGate(options: GateOptions = {}): Promise<GateResult> {
   // Read before the run starts. An edit that lands while the pipeline runs
   // touches a marker again, and that edit wasn't checked, so a green may clear
   // only the markers it started from.
+  try {
+    checkMarkers(cwd, hookCwd);
+  } catch (error) {
+    return unsafePath(context, error);
+  }
   const markers = editMarkers([cwd, hookCwd]);
 
   // No edit marker → this turn touched no files → nothing to gate. Stop hooks
@@ -1119,13 +1158,18 @@ export async function runGate(options: GateOptions = {}): Promise<GateResult> {
   const output = recording(stderr);
   const [command, ...args] = gateArgv(entry, profile, suite);
   const code = await run(command, args, { cwd, stderr: output, env: childEnv });
-  const green = code === 0;
   // The run wrote `<cwd>/.check`, or the suite's directory under it, since CHECKRIDE_OUT was stripped above.
   const out = suiteOutDir(cwd, suite);
+  try {
+    checkMarkers(cwd, hookCwd);
+    assertWritablePath(cwd, summaryPath(suite));
+  } catch (error) {
+    return unsafePath(context, error);
+  }
   const summary = await readSummary(out);
   const fresh = isFresh(summary, startedAt);
 
-  if (green) {
+  if (passed(code, summary, fresh)) {
     // A marker is the default suite's: a named suite's green says nothing about the check the hook owes.
     if (suite.name === undefined) clearMarkers(markers);
     reportGreen(harness, stdout, headline('green', '✔', now() - startedAt, gateDetail(summary, fresh, true, profile)), env);
@@ -1138,7 +1182,7 @@ export async function runGate(options: GateOptions = {}): Promise<GateResult> {
     elapsedMs: now() - startedAt,
     summary,
     fresh,
-    digest: fresh ? await freshDigest(out, startedAt) : null,
+    digest: fresh ? await freshDigest(cwd, suite, startedAt) : null,
     output: output.text(),
     alignment,
     running: () => pinEnv.running(),
