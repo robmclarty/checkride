@@ -22,6 +22,7 @@ import { asRecordArray, asStringOrNull } from './json.js';
 import { isInside, SNIPPETS_DIR, SUITES_DIR } from './out.js';
 import { isArtifactName } from './raw.js';
 import type { SummaryRead } from './summary.js';
+import type { Conflict } from './tracked.js';
 
 /**
  * A name a summary may list as a target, as V1 has every target name be: one
@@ -108,9 +109,9 @@ async function folderBelow(root: Root, file: string): Promise<string | null> {
 }
 
 /** Remove `file`, a path below `root`, then each folder it named on the way that this leaves empty, up to `root` itself. */
-async function removeBelow(root: Root, file: string): Promise<void> {
+async function removeBelow(root: Root, file: string, tracked: Conflict | null): Promise<void> {
   const folder = await folderBelow(root, file);
-  if (folder === null) return;
+  if (folder === null || tracked?.(join(root.given, file))) return;
   await removeFile(join(folder, basename(file)));
   // oxlint-disable-next-line no-await-in-loop -- a folder can only be empty once the one inside it is gone.
   for (let at = folder; at !== root.real; at = dirname(at)) await removeIfEmpty(at);
@@ -127,18 +128,17 @@ async function removeBelow(root: Root, file: string): Promise<void> {
  */
 export async function pruneDroppedTargets(
   out: string, repo: string, kept: readonly string[],
-  { read, owned, tracked }: { read: SummaryRead; owned: ReadonlyMap<string, unknown> | null; tracked: ReadonlyMap<string, unknown> | null },
+  { read, owned, tracked }: { read: SummaryRead; owned: ReadonlyMap<string, unknown> | null; tracked: Conflict | null },
 ): Promise<void> {
   const dropped = listedTargets(read).filter((t) => !kept.includes(t.name));
-  const ours = (path: string): boolean => (owned ? owned.has(path) : !tracked?.has(path.toLowerCase()));
   await Promise.all(
     dropped.map(async (t) => {
-      const files = t.files.filter((file) => ours(`${t.name}/${file}`));
+      const files = owned ? t.files.filter((file) => owned.has(`${t.name}/${file}`)) : t.files;
       if (owned && files.length === 0) return;
       const dir = join(out, t.name);
       if (!(await prunable(dir, repo, t.root))) return;
       const root = repoRoot(dir);
-      await Promise.all(files.map((file) => removeBelow(root, file)));
+      await Promise.all(files.map((file) => removeBelow(root, file, tracked)));
       await removeIfEmpty(dir);
     }),
   );

@@ -26,6 +26,7 @@
  * "Contract" entry in CHANGELOG.md, not a quiet edit here.
  */
 
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -201,6 +202,42 @@ describe('gate verdicts', () => {
     expect(await runGate(gate)).toMatchObject({ exitCode: 2, green: false, refusal: expect.stringContaining('.dirty is a symlink') });
     expect(await readlink(join(dir, DIRTY_MARKER))).toBe('../notes');
     expect(await readFile(join(dir, 'notes'), 'utf8')).toBe('keep');
+  });
+
+  test.each(['before', 'during'])('the gate keeps a marker tracked %s a run where .check links', async (when) => {
+    await mkdir(join(dir, 'reports'));
+    await symlink('reports', join(dir, '.check'));
+    const marker = join(dir, 'reports/.dirty');
+    await writeFile(marker, 'mine');
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    const track = () => execFileSync('git', ['add', 'reports/.dirty'], { cwd: dir });
+    if (when === 'before') track();
+    const spawn: GateSpawn = () => {
+      expect(when).toBe('during');
+      track();
+      return Promise.resolve(0);
+    };
+    const gate = { cwd: dir, spawn, stdout: capture(), stderr: capture(), pinEnv: bare(), ifDirty: true };
+    expect(await runGate(gate)).toMatchObject({ exitCode: 2, green: false, refusal: expect.stringContaining('git tracks reports/.dirty') });
+    expect(await readFile(marker, 'utf8')).toBe('mine');
+  });
+
+  test('the gate leaves a linked marker alone if git cannot list it', async () => {
+    await mkdir(join(dir, 'reports'));
+    await symlink('reports', join(dir, '.check'));
+    await writeFile(join(dir, 'reports/.dirty'), 'mine');
+    await writeFile(join(dir, '.git'), 'gitdir: /nowhere\n');
+    const gate = { cwd: dir, spawn: () => Promise.resolve(0), stdout: capture(), stderr: capture(), pinEnv: bare(), ifDirty: true };
+    expect(await runGate(gate)).toMatchObject({ exitCode: 2, green: false, refusal: expect.stringContaining('git cannot verify') });
+    expect(await readFile(join(dir, 'reports/.dirty'), 'utf8')).toBe('mine');
+  });
+
+  test('a marker the hook cannot create in a nested repository does not excuse the gate', async () => {
+    await mkdir(join(dir, 'reports/.git'), { recursive: true });
+    await symlink('reports', join(dir, '.check'));
+    const gate = { cwd: dir, spawn: () => Promise.resolve(0), stdout: capture(), stderr: capture(), pinEnv: bare(), ifDirty: true };
+    expect(await runGate(gate)).toMatchObject({ exitCode: 2, green: false, refusal: expect.stringContaining('git cannot verify') });
+    expect(existsSync(join(dir, 'reports/.dirty'))).toBe(false);
   });
 
   test('a `.check` that links to a directory of the repo gates as the directory itself does, and stays a link', async () => {

@@ -1,4 +1,4 @@
-import { spawn as nodeSpawn } from 'node:child_process';
+import { execFileSync, spawn as nodeSpawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -432,6 +432,35 @@ describe('checkSnippets (fixture repo, real subprocess)', () => {
     expect((await checkSnippets(options)).ok).toBe(true);
     expect(existsSync(join(out, 'README_md__2.ts'))).toBe(false);
     expect(await readFile(join(out, 'docs_older_md__1.ts'), 'utf8')).toBe('mine');
+  });
+
+  test.each(['tsconfig.json', 'README_md__1.ts'])('a linked scratch directory keeps a tracked %s', async (name) => {
+    await writeFile(join(dir, 'README.md'), tagged('const x = 1;'));
+    await mkdir(join(dir, 'reports/doc-snippets'), { recursive: true });
+    await symlink('reports', join(dir, '.check'));
+    const file = `reports/doc-snippets/${name}`;
+    await writeFile(join(dir, file), 'mine');
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    execFileSync('git', ['add', file], { cwd: dir });
+    const spawn: SnippetSpawn = () => { throw new Error(`unexpected tsc with tracked ${name}`); };
+    const result = await checkSnippets({ cwd: dir, mode: 'dist', pm: 'pnpm', spawn, scratch: '.check' });
+    expect(result).toMatchObject({ ok: false, stderr: expect.stringContaining(`git tracks ${file}`) });
+    expect(await readFile(join(dir, file), 'utf8')).toBe('mine');
+  });
+
+  test('a tracked stale snippet stays in a linked directory even if it bears the check’s mark', async () => {
+    await mkdir(join(dir, 'reports'));
+    await symlink('reports', join(dir, '.check'));
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    const first = tagged('const x = 1;');
+    await writeFile(join(dir, 'README.md'), first + tagged('const y = 2;'));
+    const options = { cwd: dir, mode: 'dist', pm: 'pnpm', spawn: passingSpawn, scratch: '.check' } as const;
+    expect((await checkSnippets(options)).ok).toBe(true);
+    const file = 'reports/doc-snippets/README_md__2.ts';
+    execFileSync('git', ['add', file], { cwd: dir });
+    await writeFile(join(dir, 'README.md'), first);
+    expect((await checkSnippets(options)).ok).toBe(true);
+    expect(await readFile(join(dir, file), 'utf8')).toContain('const y = 2;');
   });
 
   test('a named suite’s scratch is its own: the snippets compile from there, and the default suite’s files stay', async () => {

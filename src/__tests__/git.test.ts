@@ -280,8 +280,17 @@ describe.skipIf(!gitAvailable)('trackedBelow in a real repository', () => {
     gitIn('add', '.');
     await writeFile(join(dir, 'a*/untracked.json'), '{}');
     expect(await trackedBelow(realGit(dir), 'a*')).toEqual(['deep/one.json', 'say "hi".json']);
+    expect(await trackedBelow(realGit(dir), 'A*')).toEqual(['deep/one.json', 'say "hi".json']);
     expect(await trackedBelow(realGit(dir), '')).toEqual(files.toSorted());
     expect(await trackedBelow(realGit(dir), 'not-there')).toEqual([]);
+  });
+
+  test('the spelling of a directory in the index need not match its spelling in a link', async () => {
+    await mkdir(join(dir, 'Café'));
+    await writeFile(join(dir, 'Café/report.json'), '{}');
+    gitIn('init', '-q');
+    gitIn('add', '.');
+    expect(await trackedBelow(realGit(dir), 'cafe\u0301')).toEqual(['report.json']);
   });
 
   test('is null when git can’t say, which is no answer that nothing is tracked', async () => {

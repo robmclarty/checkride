@@ -1,4 +1,4 @@
-import { spawn as nodeSpawn } from 'node:child_process';
+import { execFileSync, spawn as nodeSpawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -260,7 +260,7 @@ describe('checkSmoke (real subprocess)', () => {
       'index.cjs': '',
       'build/note': '',
     });
-    await mkdir(join(dir, '.git'));
+    execFileSync('git', ['init', '-q'], { cwd: dir });
     const cwd = join(dir, 'app');
     await symlink('../build', join(cwd, '.check'));
     const result = await checkSmoke({ cwd, spawn: realSpawn, scratch: '.check' });

@@ -43,7 +43,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { ADAPTERS, SLOTS } from './adapters.js';
-import { assertOutputFile, formatDuration, OUT_ENV, outDir, readSummary, SUMMARY_FILE, type SummaryRead, writtenFrom } from './artifacts/index.js';
+import { assertOutputFile, formatDuration, OUT_ENV, outDir, readSummary, scratchFiles, SUMMARY_FILE, type SummaryRead, writtenFrom } from './artifacts/index.js';
 import { runtime } from './channel.js';
 import type { CheckrideConfig, GateProfile } from './config.js';
 import { CONFIG_ENV, DEFAULTS_ENV, holdsLocalFile, loadConfig, resolveChecks } from './config.js';
@@ -172,9 +172,12 @@ function clearMarkers(markers: ReadonlyMap<string, number | null>): void {
   for (const [marker, readAt] of markers) if (readAt !== null && markerTime(marker) === readAt) rmSync(marker, { force: true });
 }
 
-/** The gate must never read or clear a marker outside the repository, or through a link among the run's own files. */
-function checkMarkers(cwd: string, hookCwd: string): void {
-  for (const dir of new Set([cwd, hookCwd])) assertOutputFile(dir, outDir(dir), join(dir, DIRTY_MARKER));
+/** The gate clears only its own markers, including where a linked directory holds tracked files. */
+async function checkMarkers(cwd: string, hookCwd: string): Promise<void> {
+  await Promise.all([...new Set([cwd, hookCwd])].map(async (dir) => {
+    const guard = await scratchFiles(dir, outDir(dir), 'marker');
+    guard.check(join(dir, DIRTY_MARKER));
+  }));
 }
 
 /**
@@ -1127,7 +1130,7 @@ export async function runGate(options: GateOptions = {}): Promise<GateResult> {
   // touches a marker again, and that edit wasn't checked, so a green may clear
   // only the markers it started from.
   try {
-    checkMarkers(cwd, hookCwd);
+    await checkMarkers(cwd, hookCwd);
   } catch (error) {
     return unsafePath(context, error);
   }
@@ -1157,7 +1160,7 @@ export async function runGate(options: GateOptions = {}): Promise<GateResult> {
   // The run wrote `<cwd>/.check`, or the suite's directory under it, since CHECKRIDE_OUT was stripped above.
   const out = suiteOutDir(cwd, suite);
   try {
-    checkMarkers(cwd, hookCwd);
+    await checkMarkers(cwd, hookCwd);
     assertOutputFile(cwd, out, SUMMARY_FILE);
   } catch (error) {
     return unsafePath(context, error);

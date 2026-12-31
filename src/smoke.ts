@@ -38,9 +38,8 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { prepareScratch, scratchDir } from './artifacts/index.js';
+import { prepareScratch, scratchDir, scratchFiles } from './artifacts/index.js';
 import { writeFileAtomic } from './atomic.js';
-import { assertUnlinked } from './contain.js';
 import { errorMessage } from './errors.js';
 import { isRecord, withoutMark } from './json.js';
 import type { CheckOutcome } from './links.js';
@@ -489,7 +488,8 @@ export async function checkSmoke(opts: {
   try {
     const unwritable = await prepareScratch(cwd, scratch);
     if (unwritable !== null) return { ok: true, exit_code: 0, stdout: '', stderr: '', skip: unwritable };
-    assertUnlinked(scratchDir(cwd, scratch), probePath);
+    const files = await scratchFiles(cwd, scratchDir(cwd, scratch));
+    files.check(probePath);
     await writeFileAtomic(probePath, `const TARGETS = ${JSON.stringify(plan)};\n${PROBE_BODY}`);
   } catch (error) {
     return builtInError('smoke', errorMessage(error));

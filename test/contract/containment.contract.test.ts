@@ -238,6 +238,29 @@ describe('the files a run can replace', () => {
       expect(await readFile(report, 'utf8')).toBe('mine');
     });
 
+    test('a nested repository under the linked directory keeps its own tracked files', async () => {
+      const file = 'child/probe.json';
+      await config({ checks: { probe: { ...probe, outputFile: file } } });
+      git('init', '-q', 'src/child');
+      await writeFile(join(cwd, 'src', file), 'mine');
+      git('-C', 'src/child', 'add', 'probe.json');
+      expect(await run('--only', 'probe')).toMatchObject({ code: 2, error: expect.stringContaining('nested repository') });
+      expect(await readFile(join(cwd, 'src', file), 'utf8')).toBe('mine');
+      expect(existsSync(join(cwd, 'ran'))).toBe(false);
+    });
+
+    test('a linked smoke probe keeps a tracked file even when --out sends the reports elsewhere', async () => {
+      await config({ checks: { smoke: 'smoke' } });
+      await config({ name: 'probe', main: './index.js' }, 'package.json');
+      await writeFile(join(cwd, 'index.js'), 'module.exports = 1;');
+      const file = 'src/smoke-probe.mjs';
+      await writeFile(join(cwd, file), 'mine');
+      git('add', file);
+      expect(await run('--only', 'smoke', '--out', 'reports')).toMatchObject({ code: 1 });
+      expect(await readFile(join(cwd, 'reports/smoke.stderr.txt'), 'utf8')).toContain(`git tracks ${file}`);
+      expect(await readFile(join(cwd, file), 'utf8')).toBe('mine');
+    });
+
     test.each(['a repository', 'none'])('it replaces what git doesn’t track, so a run that was killed can’t stop the next one (%s)', async (kind) => {
       await writeFile(join(cwd, 'src/main.ts'), 'mine');
       git('add', 'src');

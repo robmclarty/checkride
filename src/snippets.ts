@@ -47,7 +47,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, open, readdir, rm } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 
-import { prepareScratch, scratchDir, SNIPPETS_DIR } from './artifacts/index.js';
+import { type Conflict, prepareScratch, scratchDir, scratchFiles, SNIPPETS_DIR } from './artifacts/index.js';
 import { writeFileAtomic } from './atomic.js';
 import { assertUnlinked } from './contain.js';
 import { errorMessage } from './errors.js';
@@ -314,14 +314,13 @@ async function generatedSnippet(file: string): Promise<boolean> {
 }
 
 /** An older file belongs to this check only when it bears both its name and its mark. */
-async function clearOldSnippets(root: string, dir: string, keep: ReadonlySet<string>): Promise<void> {
+async function clearOldSnippets(root: string, dir: string, keep: ReadonlySet<string>, conflict: Conflict): Promise<void> {
   assertUnlinked(root, dir, 'directory');
   const files = await readdir(dir, { withFileTypes: true });
   const stale = files.filter((file) => file.isFile() && /^[a-zA-Z0-9_]+__\d+\.ts$/.test(file.name) && !keep.has(file.name));
   await Promise.all(stale.map(async ({ name }) => {
     const file = join(dir, name);
-    assertUnlinked(root, file);
-    if (await generatedSnippet(file)) {
+    if (!conflict(file) && await generatedSnippet(file)) {
       assertUnlinked(root, file);
       await rm(file, { force: true });
     }
@@ -333,17 +332,18 @@ async function emitSnippets(cwd: string, scratch: string, entries: readonly Snip
   const root = scratchDir(cwd, scratch);
   const dir = join(root, SNIPPETS_DIR);
   const files = entries.map((entry) => entry.name);
-  for (const file of [...files, 'tsconfig.json']) assertUnlinked(root, join(dir, file));
+  const guard = await scratchFiles(cwd, root);
+  for (const file of [...files, 'tsconfig.json']) guard.check(join(dir, file));
   await mkdir(dir, { recursive: true });
-  await clearOldSnippets(root, dir, new Set(files));
+  await clearOldSnippets(root, dir, new Set(files), guard.conflict);
   await Promise.all(entries.map((entry) => {
     const file = join(dir, entry.name);
-    assertUnlinked(root, file);
+    guard.check(file);
     return writeFileAtomic(file, entry.code + GENERATED);
   }));
   const up = upFrom(scratch);
   const tsconfig = generateSnippetTsconfig({ extendsPath: `${up}/tsconfig.json`, up, files, ...mapping });
-  assertUnlinked(root, join(dir, 'tsconfig.json'));
+  guard.check(join(dir, 'tsconfig.json'));
   await writeFileAtomic(join(dir, 'tsconfig.json'), `${JSON.stringify(tsconfig, null, 2)}\n`);
 }
 

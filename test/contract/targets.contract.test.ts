@@ -321,6 +321,18 @@ describe('multi-target runs', () => {
       expect(await readdir(join(dir, 'reports/old'))).toEqual(['probe.stdout.txt']);
     });
 
+    test('a dropped target cannot clear reports in a nested repository under a linked .check', async () => {
+      await mkdir(join(dir, 'reports'));
+      await symlink('reports', join(dir, '.check'));
+      execFileSync('git', ['init', '-q'], { cwd: dir });
+      await run(withOld);
+      const child = join(dir, 'reports/old');
+      execFileSync('git', ['init', '-q'], { cwd: child });
+      execFileSync('git', ['add', 'probe.stdout.txt'], { cwd: child });
+      await run(webOnly);
+      expect(existsSync(join(child, 'probe.stdout.txt'))).toBe(true);
+    });
+
     test("a dropped target's directory that holds its own root is never deleted", async () => {
       // An output directory pointed at the targets' parent puts `<out>/old` on
       // `apps/old` itself, which a prune must not take with it.

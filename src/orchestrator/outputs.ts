@@ -7,15 +7,14 @@
  */
 
 import { lstatSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 
 import type { Adapter } from '../adapters.js';
-import type { SummaryRead } from '../artifacts/index.js';
-import { assertOutputDirectory, isArtifactName, readSummary, SNIPPETS_DIR, SUITES_DIR, SUMMARY_FILE } from '../artifacts/index.js';
+import type { Conflict, SummaryRead } from '../artifacts/index.js';
+import { assertOutputDirectory, isArtifactName, readSummary, SNIPPETS_DIR, SUITES_DIR, SUMMARY_FILE, trackedOutputs } from '../artifacts/index.js';
 import type { ResolvedCheck } from '../config.js';
-import { assertUnlinked, hasMarker, realPath, workTree, writablePath } from '../contain.js';
+import { assertUnlinked } from '../contain.js';
 import { DIGEST_FILE, writeDigest } from '../digest/index.js';
-import { realGit, trackedBelow } from '../git.js';
 import { isRecord } from '../json.js';
 import { isAvailableUnder } from '../launch/index.js';
 import { suiteOutDir } from '../suite.js';
@@ -25,7 +24,7 @@ import { placeOf } from './place.js';
 import type { ArtifactStamp, Summary } from './types.js';
 
 /** An inventory is needed only when the directory can hold files from other sources, and git doesn't say which those are. */
-type Outputs = { read: SummaryRead; owned: Map<string, ArtifactStamp> | null; tracked: ReadonlyMap<string, string> | null };
+type Outputs = { read: SummaryRead; owned: Map<string, ArtifactStamp> | null; tracked: Conflict | null };
 
 /** Files that belong to the run as a whole or to the Stop hook. */
 const RESERVED = new Set([SUMMARY_FILE, DIGEST_FILE, '.dirty', SNIPPETS_DIR, SUITES_DIR]);
@@ -105,23 +104,6 @@ function unchanged(out: string, read: SummaryRead): Map<string, ArtifactStamp> {
   return owned;
 }
 
-/**
- * The files git tracks where a symlink leads to the suite's own directory:
- * each one's name there, in lower case as a filesystem that ignores case finds
- * it, and its real path from `cwd`. `.check` may link to `src`, and those
- * files are the repo's. The rest there stays checkride's: a run that was
- * killed records no inventory, and mustn't stop the next one. `null` when git
- * can't say, and for a directory of another repository, such as a submodule's.
- */
-async function trackedThere({ cwd, suite, out }: RunContext): Promise<ReadonlyMap<string, string> | null> {
-  const real = realPath(cwd);
-  const at = writablePath(cwd, out, 'directory');
-  const top = workTree(cwd).real;
-  if (at === suiteOutDir(real, suite) || !hasMarker(join(top, '.git'))) return new Map();
-  const files = workTree(at).real === top ? await trackedBelow(realGit(top), relative(top, at)) : null;
-  return files && new Map(files.map((file) => [file.toLowerCase(), relative(real, join(at, file))]));
-}
-
 /** Does an output still match what checkride saw when it last wrote it? */
 function matches(now: { size: number; mtimeMs: number }, previous?: ArtifactStamp): boolean {
   return previous !== undefined && now.size === previous.size && now.mtimeMs === previous.mtime_ms;
@@ -170,13 +152,11 @@ export async function prepareOutputs(base: RunContext, selected: readonly Resolv
   assertOutputDirectory(base.cwd, base.out);
   const read = await readSummary(base.out);
   const own = base.out === suiteOutDir(base.cwd, base.suite);
-  const tracked = own ? await trackedThere(base) : null;
+  const tracked = own ? await trackedOutputs(base.cwd, base.out) : null;
   const owned = tracked ? null : unchanged(base.out, read);
   for (const path of destinations({ ...base, owned }, selected, digest)) {
-    const file = tracked?.get(relative(base.out, path).toLowerCase());
-    if (file !== undefined) {
-      throw new Error(`refusing to replace ${path}: a symlink leads there, and git tracks ${file}. Point the symlink at a directory of its own, or run git rm --cached on that file if it is an old report.`);
-    }
+    const reason = tracked?.(path);
+    if (reason) throw new Error(reason);
   }
   return { read, owned, tracked };
 }

@@ -166,11 +166,19 @@ export async function changedPaths(git: GitRunner, base: ChangedBase): Promise<C
  * The files git tracks in the directory `dir`, each relative to it, or `null`
  * when git can't say. `dir` is relative to the top of the work tree, where
  * `git` has to run: a hook can set `GIT_DIR`, and git then takes whatever
- * directory it starts in for the top.
+ * directory it starts in for the top. Match the directory here too. Even on
+ * a volume that ignores case, a literal git pathspec can miss every file in
+ * `Src` when the symlink spells it `src`. Count components to drop the prefix,
+ * since the index and the link can also spell one character in different forms.
  */
 export async function trackedBelow(git: GitRunner, dir: string): Promise<string[] | null> {
-  const result = await git(['--literal-pathspecs', 'ls-files', '-z', '--', dir === '' ? '.' : dir]);
-  return result.ok ? entries(result.stdout).map((path) => path.slice(dir === '' ? 0 : dir.length + 1)) : null;
+  const result = await git(['ls-files', '-z']);
+  if (!result.ok) return null;
+  const paths = entries(result.stdout);
+  if (dir === '') return paths;
+  const prefix = `${dir.normalize().toLowerCase()}/`;
+  const depth = dir.split('/').length;
+  return paths.filter((path) => path.normalize().toLowerCase().startsWith(prefix)).map((path) => path.split('/').slice(depth).join('/'));
 }
 
 /**

@@ -29,3 +29,6 @@ export { parseSummary, readOutput, readSummary, SUPPORTED_SCHEMA_VERSION } from 
 export type { SummaryRead } from './summary.js';
 
 export { pruneDroppedTargets } from './targets.js';
+
+export { scratchFiles, trackedOutputs } from './tracked.js';
+export type { Conflict } from './tracked.js';
