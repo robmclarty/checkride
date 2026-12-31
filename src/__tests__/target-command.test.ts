@@ -7,7 +7,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -58,13 +58,35 @@ describe('runTargetAdd', () => {
     expect(existsSync(join(dir, 'checkride.config.json'))).toBe(false);
   });
 
-  test('a target root may not escape the repo or redirect a scaffold through a symlink', async () => {
+  test('a target root may not escape the repo, by its path or through a symlink', async () => {
+    const elsewhere = await mkdtemp(join(tmpdir(), 'checkride-elsewhere-'));
+    try {
+      await writeFile(join(elsewhere, 'setup.py'), '');
+      await symlink(elsewhere, join(dir, 'alias'));
+      await expect(add({ root: '../scripts' })).rejects.toThrow(/inside the repo/);
+      await expect(add({ name: 'py', lang: 'python', root: 'alias', add: ['lint'] })).rejects.toThrow(/inside the repo/);
+      expect(existsSync(join(elsewhere, 'ruff.toml'))).toBe(false);
+      expect(existsSync(join(dir, 'checkride.config.json'))).toBe(false);
+    } finally {
+      await rm(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  test('the config, the baseline and the scaffold are written through links that stay in the repo, and the links stay', async () => {
     await put('py/setup.py');
-    await symlink('py', join(dir, 'alias'));
-    await expect(add({ root: '../scripts' })).rejects.toThrow(/inside the repo/);
-    await expect(add({ name: 'py', lang: 'python', root: 'alias', add: ['lint'] })).rejects.toThrow(/symlink/);
-    expect(existsSync(join(dir, 'py/ruff.toml'))).toBe(false);
-    expect(existsSync(join(dir, 'checkride.config.json'))).toBe(false);
+    await put('.oxlintrc.json', '{}');
+    await put('meta/config.json', JSON.stringify({ checks: { lint: 'oxlint' } }));
+    await put('meta/baseline.json', JSON.stringify({ schema_version: 1, slots: { lint: ['src/a.ts:no-x:bad'] } }));
+    const links = { alias: 'py', 'checkride.config.json': 'meta/config.json', 'checkride.baseline.json': 'meta/baseline.json' };
+    await Promise.all(Object.entries(links).map(([path, target]) => symlink(target, join(dir, path))));
+    expect((await add({ name: 'py', lang: 'python', root: 'alias', add: ['lint'] })).exitCode).toBe(0);
+    expect(existsSync(join(dir, 'py/ruff.toml'))).toBe(true);
+    expect(JSON.parse(await read('meta/config.json'))).toMatchObject({ targets: { app: { lang: 'ts' }, py: { root: 'alias' } } });
+    expect(JSON.parse(await read('meta/baseline.json'))).toEqual({ schema_version: 1, slots: { 'app:lint': ['src/a.ts:no-x:bad'] } });
+    for (const [path, target] of Object.entries(links)) {
+      // oxlint-disable-next-line no-await-in-loop -- three small links, read in turn.
+      expect(await readlink(join(dir, path)), path).toBe(target);
+    }
   });
 
   test('converting a repo with a baseline keeps every grandfathered finding masked on the next full run (F22)', async () => {

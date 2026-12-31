@@ -79,9 +79,14 @@ the full `init` — use:
 pnpm exec checkride agent-setup   # "check" alias + AGENTS.md stanza + protect, nothing else
 ```
 
-Setup refuses to write through a symlink, including one in a parent directory
-or a dangling link. This also applies to `--force` and `--dry-run`. In an existing
+Setup follows a symlink that stays inside the repo. It writes the file the link
+names and leaves the link, so `AGENTS.md` can link to `CLAUDE.md`, and
+`.cursor/skills` to `.claude/skills`. It refuses one that leads out of the repo
+or to nothing, even with `--force`, and `--dry-run` says so first. In an existing
 repo, setup leaves a linked `CLAUDE.md` alone, so it can still point to `AGENTS.md`.
+
+If `.cursor` itself links to `.claude`, the two harnesses' scripts would be one
+file, so setup refuses to write both. Pick one with `--harness claude`.
 
 Both commands are idempotent (re-running is a no-op), take `--hook <a,b>` to
 choose which hooks to write (`--hook gate,dirty,protect` opts in to the gate),

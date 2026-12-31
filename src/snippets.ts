@@ -49,7 +49,7 @@ import { join, resolve, sep } from 'node:path';
 
 import { prepareScratch, scratchDir, SNIPPETS_DIR } from './artifacts/index.js';
 import { writeFileAtomic } from './atomic.js';
-import { assertWritablePath } from './contain.js';
+import { assertUnlinked } from './contain.js';
 import { errorMessage } from './errors.js';
 import { isRecord, isStringArray, parseRecord } from './json.js';
 import type { CheckOutcome } from './links.js';
@@ -314,16 +314,15 @@ async function generatedSnippet(file: string): Promise<boolean> {
 }
 
 /** An older file belongs to this check only when it bears both its name and its mark. */
-async function clearOldSnippets(cwd: string, folder: string, keep: ReadonlySet<string>): Promise<void> {
-  assertWritablePath(cwd, folder, 'directory');
-  const dir = scratchDir(cwd, folder);
+async function clearOldSnippets(root: string, dir: string, keep: ReadonlySet<string>): Promise<void> {
+  assertUnlinked(root, dir, 'directory');
   const files = await readdir(dir, { withFileTypes: true });
   const stale = files.filter((file) => file.isFile() && /^[a-zA-Z0-9_]+__\d+\.ts$/.test(file.name) && !keep.has(file.name));
   await Promise.all(stale.map(async ({ name }) => {
     const file = join(dir, name);
-    assertWritablePath(cwd, join(folder, name));
+    assertUnlinked(root, file);
     if (await generatedSnippet(file)) {
-      assertWritablePath(cwd, join(folder, name));
+      assertUnlinked(root, file);
       await rm(file, { force: true });
     }
   }));
@@ -331,19 +330,20 @@ async function clearOldSnippets(cwd: string, folder: string, keep: ReadonlySet<s
 
 /** Validate the whole set before writing even one snippet. No run owns the directory's other files. */
 async function emitSnippets(cwd: string, scratch: string, entries: readonly SnippetPlanEntry[], mapping: SnippetPaths): Promise<void> {
-  const folder = join(scratch, SNIPPETS_DIR);
-  const dir = scratchDir(cwd, folder);
+  const root = scratchDir(cwd, scratch);
+  const dir = join(root, SNIPPETS_DIR);
   const files = entries.map((entry) => entry.name);
-  for (const file of [...files, 'tsconfig.json']) assertWritablePath(cwd, join(folder, file));
+  for (const file of [...files, 'tsconfig.json']) assertUnlinked(root, join(dir, file));
   await mkdir(dir, { recursive: true });
-  await clearOldSnippets(cwd, folder, new Set(files));
+  await clearOldSnippets(root, dir, new Set(files));
   await Promise.all(entries.map((entry) => {
-    assertWritablePath(cwd, join(folder, entry.name));
-    return writeFileAtomic(join(dir, entry.name), entry.code + GENERATED);
+    const file = join(dir, entry.name);
+    assertUnlinked(root, file);
+    return writeFileAtomic(file, entry.code + GENERATED);
   }));
   const up = upFrom(scratch);
   const tsconfig = generateSnippetTsconfig({ extendsPath: `${up}/tsconfig.json`, up, files, ...mapping });
-  assertWritablePath(cwd, join(folder, 'tsconfig.json'));
+  assertUnlinked(root, join(dir, 'tsconfig.json'));
   await writeFileAtomic(join(dir, 'tsconfig.json'), `${JSON.stringify(tsconfig, null, 2)}\n`);
 }
 

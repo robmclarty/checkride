@@ -14,8 +14,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { writeFileAtomic } from '../atomic.js';
-import type { Root } from '../contain.js';
-import { assertWritablePath, locatedSync, repoRoot } from '../contain.js';
+import { locatedSync, workTree, writablePath } from '../contain.js';
 import { currentKey } from '../findings/index.js';
 import { isRecord, parseRecord } from '../json.js';
 import type { Tally } from './fingerprint.js';
@@ -277,8 +276,8 @@ export type BaselineRead = {
  * `file` is the baseline's name at the repo root, a named suite's when one
  * is given.
  */
-export function readBaselineStatus(cwd: string | Root, form: 'current' | 'as-written' = 'current', file: string = BASELINE_FILE): BaselineRead {
-  const at = locatedSync(typeof cwd === 'string' ? repoRoot(cwd) : cwd, file);
+export function readBaselineStatus(cwd: string, form: 'current' | 'as-written' = 'current', file: string = BASELINE_FILE): BaselineRead {
+  const at = locatedSync(workTree(cwd), resolve(cwd, file));
   if (at === 'outside') return { baseline: null, state: 'outside' };
   if (at === 'missing') return { baseline: null, state: 'absent' };
   let raw: string;
@@ -304,12 +303,12 @@ export function loadBaseline(cwd: string, file: string = BASELINE_FILE): Baselin
  * grandfather the same debt produce byte-identical files instead of a spurious
  * merge conflict over insertion order, and a merge that doubled a line is
  * written back as the set it always was. `file` names a suite's baseline in
- * place of the default one. The shape is a promised surface — see
+ * place of the default one. A link to a file the repo keeps elsewhere stays a
+ * link, and that file is written. The shape is a promised surface — see
  * `docs/contract.md` §`checkride.baseline.json`.
  */
 export async function writeBaseline(cwd: string, baseline: Baseline, file: string = BASELINE_FILE): Promise<void> {
-  assertWritablePath(cwd, file);
-  await writeFileAtomic(resolve(cwd, file), `${JSON.stringify(canonicalize(baseline), null, 2)}\n`);
+  await writeFileAtomic(writablePath(cwd, file), `${JSON.stringify(canonicalize(baseline), null, 2)}\n`);
 }
 
 /**

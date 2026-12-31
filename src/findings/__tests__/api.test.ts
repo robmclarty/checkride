@@ -125,7 +125,7 @@ describe('findingsFor', () => {
     expect(findings?.filter((f) => f.gates).map((f) => [f.slot, f.file])).toEqual([['lint', 'src/config.ts']]);
   });
 
-  test('refuses summary paths outside the run, including linked directories and streams', async () => {
+  test('refuses paths outside the run, linked directories and streams in it, and a run directory outside the repo', async () => {
     const out = join(dir, 'out');
     await mkdir(out);
     await writeFile(join(dir, 'lint.json'), oxlintOn('private.ts'));
@@ -136,7 +136,9 @@ describe('findingsFor', () => {
       expect(findingsFor(entry('lint', 'oxlint', { output_file }), out, { repoRoot: dir })).toBeNull();
     }
     expect(findingsFor(entry('../spell', 'cspell'), out, { repoRoot: dir })).toBeNull();
-    expect(findingsFor(entry('spell', 'cspell'), join(out, 'linked'), { repoRoot: dir })).toBeNull();
+    // A link to the run directory itself is followed while it stays in the repo.
+    expect(findingsFor(entry('spell', 'cspell'), join(out, 'linked'), { repoRoot: dir })).toHaveLength(4);
+    expect(findingsFor(entry('spell', 'cspell'), join(out, 'linked'), { repoRoot: out })).toBeNull();
   });
 
   test("a target's check reads under its directory, rebases from its cwd, and keeps its slot", async () => {

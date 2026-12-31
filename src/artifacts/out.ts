@@ -20,7 +20,7 @@ import { constants, realpathSync } from 'node:fs';
 import { access, mkdir } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 
-import { assertWritablePath, underRoot, workTree } from '../contain.js';
+import { assertUnlinked, underRoot, workTree, writablePath } from '../contain.js';
 
 /** The gitignored directory a run writes its artifacts into by default, relative to where it runs. */
 export const CHECK_DIR = '.check';
@@ -50,11 +50,27 @@ function externalRoot(path: string): string {
   return parse(path).root;
 }
 
-/** Check every component before resolving a display name, reading old results or creating the output directory. */
+/**
+ * Check the output directory `out` before resolving a display name for it,
+ * reading old results or creating it. In the work tree of `cwd` a link may
+ * lead to it as long as it stays there, so `.check` can be a link to a
+ * directory the repo keeps elsewhere. Outside the work tree no link may be on
+ * the way, since the directory it leads to could be anyone's.
+ */
 export function assertOutputDirectory(cwd: string, out: string): void {
-  const root = workTree(cwd);
   const path = resolve(out);
-  assertWritablePath(underRoot(root, path) ? root.given : externalRoot(path), path, 'directory');
+  if (underRoot(workTree(cwd), path)) writablePath(cwd, path, 'directory');
+  else assertUnlinked(externalRoot(path), path, 'directory');
+}
+
+/**
+ * Check `file`, a path in the output directory `out`, before reading, writing
+ * or clearing it: the directory as {@link assertOutputDirectory} does, and no
+ * link at all below it.
+ */
+export function assertOutputFile(cwd: string, out: string, file: string): void {
+  assertOutputDirectory(cwd, out);
+  assertUnlinked(out, file);
 }
 
 /**
@@ -129,10 +145,10 @@ export function scratchDir(root: string, under: string = CHECK_DIR): string {
  * relative to `root`, as {@link scratchDir} takes it.
  */
 export async function prepareScratch(root: string, under: string = CHECK_DIR): Promise<string | null> {
-  // A redirected directory is unsafe even if the destination is writable.
-  // Report it as a setup failure before mkdir can create anything through it.
-  assertWritablePath(root, under, 'directory');
   const dir = scratchDir(root, under);
+  // A directory that leads out of the repo is unsafe even if it's writable.
+  // Report it as a setup failure before mkdir can create anything through it.
+  assertOutputDirectory(root, dir);
   try {
     await mkdir(dir, { recursive: true });
     await access(dir, constants.W_OK);

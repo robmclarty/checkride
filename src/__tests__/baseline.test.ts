@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1082,13 +1082,37 @@ describe('readBaselineStatus', () => {
     expect(readBaselineStatus(dir).state).toBe('ok');
   });
 
-  test('a link to a regular file inside the repo can be read, but a writer leaves it alone', async () => {
+  test('a link to a file inside the repo is read and written there, and stays a link', async () => {
     const baseline = { schema_version: 1, slots: { lint: ['a'] } };
+    const file = join(dir, 'checkride.baseline.json');
     await writeBaseline(dir, baseline, 'shared.json');
-    await symlink('shared.json', join(dir, 'checkride.baseline.json'));
+    await symlink('shared.json', file);
     expect(loadBaseline(dir)).toEqual(baseline);
-    await expect(writeBaseline(dir, { schema_version: 1, slots: {} })).rejects.toThrow(/symlink/);
-    expect(loadBaseline(dir)).toEqual(baseline);
+    await writeBaseline(dir, { ...baseline, slots: {} });
+    expect(loadBaseline(dir, 'shared.json')).toEqual({ ...baseline, slots: {} });
+    expect(await readlink(file)).toBe('shared.json');
+  });
+
+  test('a package’s baseline can be a link to a file elsewhere in its repo', async () => {
+    const baseline = { schema_version: 1, slots: { lint: ['a'] } };
+    const web = join(dir, 'packages', 'web');
+    await Promise.all([mkdir(join(dir, '.git')), mkdir(web, { recursive: true }), mkdir(join(dir, 'baselines'))]);
+    await writeBaseline(dir, baseline, 'baselines/web.json');
+    await symlink('../../baselines/web.json', join(web, 'checkride.baseline.json'));
+    expect(readBaselineStatus(web)).toEqual({ baseline, state: 'ok' });
+    await writeBaseline(web, { ...baseline, slots: {} });
+    expect(loadBaseline(dir, 'baselines/web.json')).toEqual({ ...baseline, slots: {} });
+  });
+
+  test('a link out of the repo is never written', async () => {
+    const elsewhere = await mkdtemp(join(tmpdir(), 'checkride-elsewhere-'));
+    try {
+      await symlink(join(elsewhere, 'theirs.json'), join(dir, 'checkride.baseline.json'));
+      await expect(writeBaseline(dir, { schema_version: 1, slots: {} })).rejects.toThrow(/a symlink on the way leads outside the repository/);
+      expect(existsSync(join(elsewhere, 'theirs.json'))).toBe(false);
+    } finally {
+      await rm(elsewhere, { recursive: true, force: true });
+    }
   });
 });
 
@@ -1294,14 +1318,55 @@ describe('writing baseline shards', () => {
     expect(summed(captureShards(none, { schema_version: 1, slots: {} }))).toEqual([`${FILE}: `]);
   });
 
-  test('a target replaced by a link after planning a move is never written or cleared', async () => {
-    const saved = { schema_version: 1, slots: { 'web:lint': ['old'] } };
-    await put('shared/checkride.baseline.json', saved);
-    await symlink('shared', join(dir, 'web'));
+  test('a target replaced after planning a move by a link out of the repo is never written or cleared', async () => {
+    const elsewhere = await mkdtemp(join(tmpdir(), 'checkride-elsewhere-'));
+    try {
+      const saved = { schema_version: 1, slots: { 'web:lint': ['old'] } };
+      await writeBaseline(elsewhere, saved);
+      await symlink(elsewhere, join(dir, 'web'));
+      const next = { schema_version: 1, slots: { 'web:lint': ['new'] } };
+      await expect(writeShards(dir, map, [{ file: WEB, baseline: next }])).rejects.toThrow(/symlink/);
+      await expect(writeShards(dir, map, [{ file: WEB, baseline: null }])).rejects.toThrow(/symlink/);
+      expect(loadBaseline(elsewhere)).toEqual(saved);
+    } finally {
+      await rm(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  test('a target’s file may be a link inside the repo: it is written where it is, and only the link is removed', async () => {
+    await put('shared.json', { schema_version: 1, slots: { 'web:lint': ['old'] } });
+    await mkdir(join(dir, 'web'));
+    await symlink('../shared.json', join(dir, WEB));
     const next = { schema_version: 1, slots: { 'web:lint': ['new'] } };
-    await expect(writeShards(dir, [{ file: WEB, baseline: next }])).rejects.toThrow(/symlink/);
-    await expect(writeShards(dir, [{ file: WEB, baseline: null }])).rejects.toThrow(/symlink/);
-    expect(loadBaseline(join(dir, 'shared'))).toEqual(saved);
+    await writeShards(dir, map, [{ file: WEB, baseline: next }]);
+    expect(loadBaseline(dir, 'shared.json')).toEqual(next);
+    expect(await readlink(join(dir, WEB))).toBe('../shared.json');
+    await writeShards(dir, map, [{ file: WEB, baseline: null }]);
+    expect(existsSync(join(dir, WEB))).toBe(false);
+    expect(loadBaseline(dir, 'shared.json')).toEqual(next);
+  });
+
+  test('two files of a baseline that a link makes one are refused before a write, whichever of them changes', async () => {
+    const both = { schema_version: 1, slots: { spell: ['s'], 'web:lint': ['w'] } };
+    await put(FILE, both);
+    await mkdir(join(dir, 'web'));
+    await symlink(`../${FILE}`, join(dir, WEB));
+    for (const file of [FILE, WEB]) {
+      // oxlint-disable-next-line no-await-in-loop -- two cases, one after the other.
+      await expect(writeShards(dir, map, [{ file, baseline: { ...both, slots: {} } }])).rejects.toThrow(/a symlink makes it the same file as/);
+    }
+    expect(loadBaseline(dir)).toEqual(both);
+  });
+
+  test('a file of the map that leads out of the repo stops no other file’s write', async () => {
+    const elsewhere = await mkdtemp(join(tmpdir(), 'checkride-elsewhere-'));
+    try {
+      await symlink(elsewhere, join(dir, 'web'));
+      await writeShards(dir, map, [{ file: FILE, baseline: { schema_version: 1, slots: { spell: ['s'] } } }]);
+      expect(loadBaseline(dir)?.slots).toEqual({ spell: ['s'] });
+    } finally {
+      await rm(elsewhere, { recursive: true, force: true });
+    }
   });
 
   test("a root file that can't be parsed is replaced whole when no other file holds a key, whatever targets are declared", async () => {

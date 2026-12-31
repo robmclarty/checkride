@@ -38,16 +38,16 @@
  */
 
 import { spawn } from 'node:child_process';
-import { readFileSync, rmSync, statSync } from 'node:fs';
+import { rmSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { ADAPTERS, SLOTS } from './adapters.js';
-import { formatDuration, OUT_ENV, readSummary, type SummaryRead, writtenFrom } from './artifacts/index.js';
+import { assertOutputFile, formatDuration, OUT_ENV, outDir, readSummary, SUMMARY_FILE, type SummaryRead, writtenFrom } from './artifacts/index.js';
 import { runtime } from './channel.js';
 import type { CheckrideConfig, GateProfile } from './config.js';
 import { CONFIG_ENV, DEFAULTS_ENV, holdsLocalFile, loadConfig, resolveChecks } from './config.js';
-import { assertWritablePath } from './contain.js';
+import { workTree } from './contain.js';
 import { DIGEST_FILE, withinBudget } from './digest/index.js';
 import { errorMessage } from './errors.js';
 import { BASE_ENV } from './git.js';
@@ -72,6 +72,7 @@ import {
   resolveEntry,
   SPAWN_FAILED_MARKER,
 } from './launch/index.js';
+import { readInside } from './read.js';
 import type { Suite } from './suite.js';
 import { DEFAULT_SUITE, namedSuite, SUITE_ENV, suiteFlags, suiteOutDir } from './suite.js';
 import { tokenProblem } from './targets/index.js';
@@ -171,10 +172,9 @@ function clearMarkers(markers: ReadonlyMap<string, number | null>): void {
   for (const [marker, readAt] of markers) if (readAt !== null && markerTime(marker) === readAt) rmSync(marker, { force: true });
 }
 
-/** The gate must never read or clear a marker through a linked directory. */
+/** The gate must never read or clear a marker outside the repository, or through a link among the run's own files. */
 function checkMarkers(cwd: string, hookCwd: string): void {
-  assertWritablePath(cwd, DIRTY_MARKER);
-  if (hookCwd !== cwd) assertWritablePath(hookCwd, DIRTY_MARKER);
+  for (const dir of new Set([cwd, hookCwd])) assertOutputFile(dir, outDir(dir), join(dir, DIRTY_MARKER));
 }
 
 /**
@@ -331,12 +331,7 @@ export type GateResult = {
  */
 function deferredToCursor(cwd: string, env: Record<string, string | undefined>): boolean {
   if (!env['CURSOR_PROJECT_DIR']) return false;
-  try {
-    assertWritablePath(cwd, CURSOR_HOOKS_FILE);
-    return readFileSync(join(cwd, CURSOR_HOOKS_FILE), 'utf8').includes(GATE_SCRIPT_SENTINEL);
-  } catch {
-    return false;
-  }
+  return readInside(workTree(cwd), join(cwd, CURSOR_HOOKS_FILE))?.includes(GATE_SCRIPT_SENTINEL) ?? false;
 }
 
 /**
@@ -603,9 +598,10 @@ function isFresh(read: SummaryRead, startedAt: number): boolean {
  * ({@link withinBudget}), since the verdict hands it to the agent whole.
  */
 async function freshDigest(cwd: string, suite: Suite, startedAt: number): Promise<string | null> {
-  const path = join(suiteOutDir(cwd, suite), DIGEST_FILE);
+  const out = suiteOutDir(cwd, suite);
+  const path = join(out, DIGEST_FILE);
   try {
-    assertWritablePath(cwd, digestPath(suite));
+    assertOutputFile(cwd, out, path);
     const { mtimeMs } = await stat(path);
     if (mtimeMs < writtenFrom(startedAt)) return null;
     const text = await readFile(path, 'utf8');
@@ -1099,7 +1095,7 @@ function unsafePath(context: GateContext, error: unknown): GateResult {
   const refusal = errorMessage(error);
   const verdict = {
     status: 'checkride could not verify the turn',
-    instruction: `checkride: ${refusal} Restore a regular file in the project and run the gate again.`,
+    instruction: `checkride: ${refusal.replace(/\.?$/, '.')} Once that's fixed, run the gate again.`,
     refusal,
     standDown: false,
     digest: null,
@@ -1162,7 +1158,7 @@ export async function runGate(options: GateOptions = {}): Promise<GateResult> {
   const out = suiteOutDir(cwd, suite);
   try {
     checkMarkers(cwd, hookCwd);
-    assertWritablePath(cwd, summaryPath(suite));
+    assertOutputFile(cwd, out, SUMMARY_FILE);
   } catch (error) {
     return unsafePath(context, error);
   }

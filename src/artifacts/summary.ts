@@ -25,9 +25,9 @@
  */
 
 import { readFile, stat } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
-import { assertWritablePath } from '../contain.js';
+import { assertUnlinked } from '../contain.js';
 import type { Summary, SummaryCheck } from '../orchestrator/index.js';
 import type { JsonRecord } from './json.js';
 import { isRecord, parseJson } from './json.js';
@@ -123,11 +123,11 @@ export function parseSummary(raw: string, path: string, mtimeMs: number): Summar
   return { state: 'ok', path, mtimeMs, summary: value };
 }
 
-/** Read and classify the summary in the output directory `dir`. Never throws. */
+/** Read and classify the summary in the output directory `dir`, which the caller has checked (`assertOutputDirectory`). Never throws. */
 export async function readSummary(dir: string): Promise<SummaryRead> {
   const path = join(dir, SUMMARY_FILE);
   try {
-    assertWritablePath(dirname(resolve(dir)), resolve(path));
+    assertUnlinked(dir, SUMMARY_FILE);
     const [stats, raw] = await Promise.all([stat(path), readFile(path, 'utf8')]);
     return parseSummary(raw, path, stats.mtimeMs);
   } catch {

@@ -11,7 +11,7 @@ import type { Adapter } from '../adapters.js';
 import type { SummaryRead } from '../artifacts/index.js';
 import { assertOutputDirectory, isArtifactName, readSummary, SNIPPETS_DIR, SUITES_DIR, SUMMARY_FILE } from '../artifacts/index.js';
 import type { ResolvedCheck } from '../config.js';
-import { assertWritablePath } from '../contain.js';
+import { assertUnlinked } from '../contain.js';
 import { DIGEST_FILE, writeDigest } from '../digest/index.js';
 import { isRecord } from '../json.js';
 import { isAvailableUnder } from '../launch/index.js';
@@ -56,8 +56,8 @@ function writesReport(adapter: Adapter): boolean {
 
 /** Check the directory entries checkride hands to built-in tools, including their caches. */
 function toolDirectories(out: string, place: Place, adapter: Adapter): void {
-  if (adapter.name === 'trivy-config') assertWritablePath(out, join(place.dir, 'trivy-cache'), 'directory');
-  if (adapter.name === 'cargo-mutants') assertWritablePath(out, join(place.dir, 'mutants.out'), 'directory');
+  if (adapter.name === 'trivy-config') assertUnlinked(out, join(place.dir, 'trivy-cache'), 'directory');
+  if (adapter.name === 'cargo-mutants') assertUnlinked(out, join(place.dir, 'mutants.out'), 'directory');
 }
 
 /** Recheck the whole path immediately before clearing the slot. */
@@ -71,7 +71,7 @@ export function checkDestinations(ctx: RunContext, place: Place, adapter: Adapte
 function stamp(out: string, file: string): ArtifactStamp | null {
   if (!isArtifactName(file)) return null;
   try {
-    assertWritablePath(out, file);
+    assertUnlinked(out, file);
     const entry = lstatSync(join(out, file), { throwIfNoEntry: false });
     return entry?.isFile() ? { file, size: entry.size, mtime_ms: entry.mtimeMs } : null;
   } catch {
@@ -109,7 +109,7 @@ function matches(now: { size: number; mtimeMs: number }, previous?: ArtifactStam
 
 /** Recheck at the point of use. A check can change a file between preflight and the next wave. */
 export function destination(ctx: RunContext, file: string): string {
-  assertWritablePath(ctx.out, file);
+  assertUnlinked(ctx.out, file);
   const path = join(ctx.out, file);
   if (ctx.owned) {
     const now = lstatSync(path, { throwIfNoEntry: false });

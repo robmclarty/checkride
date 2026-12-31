@@ -4,7 +4,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -174,6 +174,22 @@ describe('the files a run can replace', () => {
     expect(await run('--only', 'probe')).toMatchObject({ code: 2, error: expect.stringContaining('symlink') });
     expect(await readFile(join(outside, 'data.json'), 'utf8')).toBe('mine');
     expect(existsSync(join(cwd, 'ran'))).toBe(false);
+  });
+
+  test.each([
+    ['the output directory', '.check', []],
+    ['a directory on the way to it', 'reports', ['--out', 'reports/ci']],
+  ])('%s can be a link to a directory of the repo, and stays one from run to run', async (_, link, out) => {
+    await config({ checks: { probe: { ...probe, outputFile: 'data/probe.json' } } });
+    await mkdir(join(cwd, 'build/checks'), { recursive: true });
+    await symlink('build/checks', join(cwd, link));
+    for (const attempt of ['first', 'second']) {
+      // oxlint-disable-next-line no-await-in-loop -- the second run clears what the first one left.
+      expect(await run('--only', 'probe', ...out), attempt).toEqual({ code: 0, error: '' });
+    }
+    expect(await readlink(join(cwd, link))).toBe('build/checks');
+    const kept = join(cwd, 'build/checks', ...(out.length === 0 ? [] : ['ci']));
+    expect((await readdir(kept)).toSorted()).toEqual(['data', 'probe.stderr.txt', 'summary.json']);
   });
 
   test('a shared directory keeps track of unchanged reports through partial runs and refuses to overwrite an edit', async () => {

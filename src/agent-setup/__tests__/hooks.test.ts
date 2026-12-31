@@ -12,7 +12,7 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -1026,52 +1026,158 @@ describe('harness detection', () => {
 
 describe('writeHooks', () => {
   let dir: string;
+  /** A directory that is no part of the repo at `dir`. */
+  let elsewhere: string;
   // A package.json makes the entry command a package-manager script, the repo these tests are about.
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'checkride-hook-'));
+    elsewhere = await mkdtemp(join(tmpdir(), 'checkride-elsewhere-'));
     await writeFile(join(dir, 'package.json'), '{"name":"x"}\n');
   });
-  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
-
-  test.each(['claude', 'cursor'])('%s marks edits without following links in the output path', async (harness) => {
-    const inline = applyHooks({}, ['dirty']).hooks?.PostToolUse?.[0]?.hooks?.[0]?.command ?? '';
-    const run = () => spawnSync('sh', ['-c', harness === 'claude' ? inline : dirtyScript()], {
-      cwd: dir, env: { PATH: '/usr/bin:/bin', CLAUDE_PROJECT_DIR: dir },
-    });
-    const check = join(dir, '.check');
-    await mkdir(join(dir, 'other'));
-    await symlink('other', check);
-    expect(run().status).toBe(0);
-    expect(existsSync(join(dir, 'other/.dirty'))).toBe(false);
-    await rm(check);
-    await mkdir(check);
-    await symlink('other', join(check, '.dirty'));
-    expect(run().status).toBe(0);
-    expect(existsSync(join(check, 'other'))).toBe(false);
-    await rm(join(check, '.dirty'));
-    expect(run().status).toBe(0);
-    expect(existsSync(join(check, '.dirty'))).toBe(true);
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+    await rm(elsewhere, { recursive: true, force: true });
   });
 
-  test('refuses linked hook directories before registering or removing a script', async () => {
+  describe.each(['claude', 'cursor'])('%s’s edit marker', (harness) => {
+    /** Mark an edit in the project at `project` as the harness does, from a directory that isn't the project's, after `stubs`. */
+    const run = (project: string, stubs = ''): unknown[] => {
+      const inline = applyHooks({}, ['dirty']).hooks?.PostToolUse?.[0]?.hooks?.[0]?.command ?? '';
+      const { status, stdout, stderr } = spawnSync('sh', ['-c', `${stubs}\n${harness === 'claude' ? inline : dirtyScript()}`], {
+        cwd: elsewhere, env: { PATH: '/usr/bin:/bin', CLAUDE_PROJECT_DIR: project }, encoding: 'utf8',
+      });
+      return [status, stdout, stderr];
+    };
+    const mark = (project = dir): void => expect(run(project)).toEqual([0, '', '']);
+
+    test('is made in `.check`, and so is the directory', async () => {
+      mark();
+      expect(await readdir(join(dir, '.check'))).toEqual(['.dirty']);
+      mark();
+      expect(await readdir(elsewhere)).toEqual([]);
+    });
+
+    test('is made through a `.check` that links to a directory of the repo, which stays a link', async () => {
+      await mkdir(join(dir, 'build'));
+      await symlink('build', join(dir, '.check'));
+      mark();
+      expect(await readdir(join(dir, 'build'))).toEqual(['.dirty']);
+      expect(await readlink(join(dir, '.check'))).toBe('build');
+    });
+
+    test.each(['directory', 'link to nothing'])('is made in a package whose `.check` links to the top of the repo, where `.git` is a %s', async (git) => {
+      await (git === 'directory' ? mkdir(join(dir, '.git')) : symlink('gone', join(dir, '.git')));
+      const web = join(dir, 'packages/web');
+      await mkdir(web, { recursive: true });
+      await mkdir(join(dir, '.check'));
+      await symlink('../../.check', join(web, '.check'));
+      mark(web);
+      expect(await readdir(join(dir, '.check'))).toEqual(['.dirty']);
+    });
+
+    // A container can hold its project there, and nothing may be written at the real one: stand in for what would.
+    test('is made in a project at the root of the filesystem', () => {
+      const stubs = [
+        'mkdir() { :; }',
+        'cd() { at=$1; }',
+        'pwd() { case "$at" in ./.check) echo /.check ;; *) echo / ;; esac; }',
+        'touch() { echo "touched $1"; }',
+      ];
+      expect(run('/', stubs.join('\n'))).toEqual([0, 'touched .check/.dirty\n', '']);
+    });
+
+    test('is not made outside the repo, whose name another may start with', async () => {
+      const longer = `${dir}-longer`;
+      try {
+        await mkdir(longer);
+        for (const out of [elsewhere, longer]) {
+          // oxlint-disable-next-line no-await-in-loop -- one `.check`, linked to each place in turn.
+          await symlink(out, join(dir, '.check'));
+          mark();
+          // oxlint-disable-next-line no-await-in-loop -- as above.
+          expect(await readdir(out)).toEqual([]);
+          // oxlint-disable-next-line no-await-in-loop -- as above.
+          await rm(join(dir, '.check'));
+        }
+      } finally {
+        await rm(longer, { recursive: true, force: true });
+      }
+    });
+
+    test('is not made through a link of its own', async () => {
+      await mkdir(join(dir, '.check'));
+      await symlink('other', join(dir, '.check/.dirty'));
+      mark();
+      expect(await readdir(join(dir, '.check'))).toEqual(['.dirty']);
+      expect(await readlink(join(dir, '.check/.dirty'))).toBe('other');
+    });
+  });
+
+  test('refuses hook directories linked out of the repo before registering or removing a script', async () => {
     const settings = join(dir, CLAUDE_SETTINGS_FILE);
     const options = { harnesses: ['claude'] } as const;
     await writeHooks(dir, { ...options, hooks: ['gate'] });
     const original = await readFile(settings, 'utf8');
-    await rename(join(dir, '.claude/hooks'), join(dir, 'other'));
-    await symlink('../other', join(dir, '.claude/hooks'));
-    await expect(writeHooks(dir, { ...options, remove: ['gate'] })).rejects.toThrow(/symlink/);
-    await expect(writeHooks(dir, { ...options, ...EVERY })).rejects.toThrow(/symlink/);
+    await rename(join(dir, '.claude/hooks'), join(elsewhere, 'hooks'));
+    await symlink(join(elsewhere, 'hooks'), join(dir, '.claude/hooks'));
+    const script = await readFile(join(dir, GATE_SCRIPT_FILE), 'utf8');
+    await expect(writeHooks(dir, { ...options, remove: ['gate'] })).rejects.toThrow(/a symlink on the way leads outside the repository/);
+    await expect(writeHooks(dir, { ...options, ...EVERY })).rejects.toThrow(/a symlink on the way leads outside the repository/);
     expect(await readFile(settings, 'utf8')).toBe(original);
-    expect(existsSync(join(dir, GATE_SCRIPT_FILE))).toBe(true);
+    expect(await readFile(join(dir, GATE_SCRIPT_FILE), 'utf8')).toBe(script);
   });
 
-  test('a linked settings file stops both harnesses before the first write', async () => {
+  test('writes and removes hooks through a directory the repo keeps elsewhere in itself, which stays a link', async () => {
+    const options = { harnesses: ['claude'] } as const;
+    await mkdir(join(dir, 'tools/claude'), { recursive: true });
+    await symlink('tools/claude', join(dir, '.claude'));
+    await writeHooks(dir, { ...options, hooks: ['gate'] });
+    expect(await readdir(join(dir, 'tools/claude/hooks'))).toEqual(['checkride-gate.sh']);
+    expect(await readFile(join(dir, 'tools/claude/settings.json'), 'utf8')).toContain('checkride-gate.sh');
+    expect((await writeHooks(dir, { ...options, hooks: ['gate'] })).files.every((f) => !f.changed)).toBe(true);
+    await writeHooks(dir, { ...options, hooks: [], remove: ['gate'] });
+    expect(await readdir(join(dir, 'tools/claude/hooks'))).toEqual([]);
+    expect(await readlink(join(dir, '.claude'))).toBe('tools/claude');
+  });
+
+  test('writes a settings file that is a link itself where it really is, and removes hooks from it there', async () => {
+    const options = { harnesses: ['claude'] } as const;
+    await mkdir(join(dir, '.claude'));
+    await mkdir(join(dir, 'shared'));
+    await writeFile(join(dir, 'shared/claude.json'), '{"model":"opus"}\n');
+    await symlink('../shared/claude.json', join(dir, CLAUDE_SETTINGS_FILE));
+    const settings = async (): Promise<unknown> => JSON.parse(await readFile(join(dir, 'shared/claude.json'), 'utf8'));
+    await writeHooks(dir, { ...options, hooks: ['gate'] });
+    expect(await settings()).toMatchObject({ model: 'opus', hooks: { Stop: [expect.anything()] } });
+    await writeHooks(dir, { ...options, hooks: [], remove: ['gate'] });
+    expect(await settings()).toEqual({ model: 'opus' });
+    expect(await readlink(join(dir, CLAUDE_SETTINGS_FILE))).toBe('../shared/claude.json');
+  });
+
+  test('a settings file linked out of the repo stops both harnesses before the first write', async () => {
     await mkdir(join(dir, '.cursor'));
-    await symlink('../package.json', join(dir, CURSOR_HOOKS_FILE));
-    await expect(writeHooks(dir, { ...EVERY, harnesses: ['claude', 'cursor'] })).rejects.toThrow(/symlink/);
+    await writeFile(join(elsewhere, 'hooks.json'), '{}\n');
+    await symlink(join(elsewhere, 'hooks.json'), join(dir, CURSOR_HOOKS_FILE));
+    await expect(writeHooks(dir, { ...EVERY, harnesses: ['claude', 'cursor'] })).rejects.toThrow(/a symlink on the way leads outside the repository/);
     expect(existsSync(join(dir, CLAUDE_SETTINGS_FILE))).toBe(false);
-    expect(await readFile(join(dir, 'package.json'), 'utf8')).toBe('{"name":"x"}\n');
+    expect(await readFile(join(elsewhere, 'hooks.json'), 'utf8')).toBe('{}\n');
+  });
+
+  // Each harness's script speaks its own protocol, under one file name: with one directory a link to the other, they'd be one file.
+  test('refuses to write one harness’s script over the other’s where a link makes them one file', async () => {
+    await mkdir(join(dir, '.claude'));
+    await symlink('.claude', join(dir, '.cursor'));
+    for (const dryRun of [true, false]) {
+      // oxlint-disable-next-line no-await-in-loop -- a dry run refuses what the real run would, and neither may write.
+      await expect(writeHooks(dir, { ...EVERY, harnesses: ['claude', 'cursor'], dryRun })).rejects.toThrow(/a symlink makes it the same file as/);
+      // oxlint-disable-next-line no-await-in-loop -- as above.
+      expect(await readdir(join(dir, '.claude'))).toEqual([]);
+    }
+    await writeHooks(dir, { ...EVERY, harnesses: ['claude'] });
+    const script = await readFile(join(dir, GATE_SCRIPT_FILE), 'utf8');
+    expect((await writeHooks(dir, { ...EVERY, harnesses: ['claude'] })).files.every((f) => !f.changed)).toBe(true);
+    await expect(writeHooks(dir, { ...EVERY, harnesses: ['cursor'] })).rejects.toThrow(`a symlink makes it the same file as ${GATE_SCRIPT_FILE}`);
+    expect(await readFile(join(dir, GATE_SCRIPT_FILE), 'utf8')).toBe(script);
   });
 
   test('writes one harness’s files, then a second run is a no-op', async () => {

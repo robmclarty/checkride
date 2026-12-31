@@ -882,13 +882,13 @@ describe("a local target's baseline file", () => {
     expect(err.text()).toContain('baseline: removed services/api/checkride.baseline.json, whose target is no longer local: the root file holds its keys now\n');
   });
 
-  test('a known link at one destination stops all writes before a move', async () => {
+  test('a link that makes two of the files one stops all writes before a move', async () => {
     const map = shardMap(BASELINE_FILE, turnedBack.targets);
     await put(BASELINE_FILE, WEB);
     await put(API_FILE, API);
     const changes = ratchetShards(readShards(dir, map), new Map());
     await symlink(join(dir, BASELINE_FILE), join(dir, WEB_FILE));
-    await expect(writeShards(dir, changes)).rejects.toThrow(/symlink/);
+    await expect(writeShards(dir, map, changes)).rejects.toThrow(/a symlink makes it the same file as/);
     expect(await slotsOf(BASELINE_FILE)).toEqual(WEB.slots);
     expect(await slotsOf(API_FILE)).toEqual(API.slots);
   });
@@ -896,7 +896,7 @@ describe("a local target's baseline file", () => {
   test('a source changed while the destination is being written survives cleanup', async () => {
     const map = shardMap(BASELINE_FILE, turnedBack.targets);
     await put(API_FILE, API);
-    const pending = writeShards(dir, ratchetShards(readShards(dir, map), new Map()));
+    const pending = writeShards(dir, map, ratchetShards(readShards(dir, map), new Map()));
     // The asynchronous destination write has started, but its completion
     // cannot run before this synchronous edit from a second writer.
     const newer = { schema_version: 1, slots: { 'api:lint': ['incoming'] } };
@@ -917,12 +917,12 @@ describe("a local target's baseline file", () => {
     const before = readShards(dir, map);
     const changes = ratchetShards(before, new Map());
     await rm(join(dir, 'web'), { recursive: true });
-    await expect(writeShards(dir, changes)).rejects.toThrow();
+    await expect(writeShards(dir, map, changes)).rejects.toThrow();
     expect(await slotsOf(API_FILE)).toEqual(API.slots);
     const interrupted = readShards(dir, map);
     expect(interrupted.baseline).toEqual(before.baseline);
     await mkdir(join(dir, 'web'));
-    await writeShards(dir, ratchetShards(interrupted, new Map()));
+    await writeShards(dir, map, ratchetShards(interrupted, new Map()));
     expect(await slotsOf(BASELINE_FILE)).toEqual(API.slots);
     expect(JSON.parse(await text(WEB_FILE))).toEqual({ ...WEB, counts, captured_with });
     expect(existsSync(join(dir, API_FILE))).toBe(false);

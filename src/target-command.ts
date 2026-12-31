@@ -19,7 +19,7 @@ import { join, posix } from 'node:path';
 
 import { ADAPTERS, SLOTS, TARGET_SLOTS } from './adapters.js';
 import { loadConfig, resolveChecks, validateConfigObject } from './config.js';
-import { assertWritablePath } from './contain.js';
+import { writablePath } from './contain.js';
 import { generatedSchemaUrl, scaffoldSlotConfigs } from './init.js';
 import type { Out } from './orchestrator/index.js';
 import type { Pack } from './packs/index.js';
@@ -121,10 +121,10 @@ export async function runTargetAdd(options: TargetAddOptions): Promise<TargetAdd
     targetSlots: TARGET_SLOTS,
     marked: !declaresTargets(raw) && implicitIsMarked(cwd),
   });
-  // Check the entire path from the repo root before committing a config that
-  // names these tools. A target can be a valid read through an internal link.
+  // Check each file from the repo root before committing a config that names
+  // these tools: outside git, the scaffold sees no further up than the target.
   const plan = await scaffoldSlotConfigs(join(cwd, root), add, { dryRun: true, pack: pack.name });
-  for (const file of plan.written) assertWritablePath(cwd, join(root, file));
+  for (const file of plan.written) writablePath(cwd, join(root, file));
   const files = await writeTargetChange(cwd, change, { dryRun, command: 'target add' });
   const scaffold = dryRun || plan.written.length === 0 ? plan : await scaffoldSlotConfigs(join(cwd, root), add, { dryRun, pack: pack.name });
   const scaffolded = scaffold.written.map((file) => posix.join(root, file));

@@ -16,6 +16,8 @@
  * branch neither config can carry (see {@link gateTail}).
  */
 
+import { posix } from 'node:path';
+
 import { DIRTY_MARKER, GATE_RETRY_ENV, type HarnessName } from '../gate.js';
 import type { EntryCommand, EntryLike } from '../launch/index.js';
 import { runtime } from '../channel.js';
@@ -612,6 +614,27 @@ export function gateScript(
   ].join('\n');
 }
 
+/** The directory the edit marker sits in. */
+const MARKER_DIR = posix.dirname(DIRTY_MARKER);
+
+/**
+ * Touch the edit marker, from the project's directory. Only where the gate will
+ * read it: `.check` may be a link, but one that leads out of the work tree gets
+ * no file. `top` is the nearest directory up that holds a `.git`, else the
+ * project's own, as `workTree` in `../contain.ts` finds it. The last `/` comes
+ * off `here`, so a project at `/` itself is matched like any other. Each line
+ * is a whole command, so they join with a newline in a script and a `;` in a
+ * config.
+ */
+export const MARK_EDIT: readonly string[] = [
+  `mkdir -p ${MARKER_DIR}`,
+  'here=$(pwd -P)',
+  'here=${here%/}',
+  'top=$here',
+  'until [ -z "$top" ] || [ -e "$top/.git" ] || [ -L "$top/.git" ]; do top=${top%/*}; done',
+  `case "$(cd ./${MARKER_DIR} && pwd -P)/" in "\${top:-$here}"/*) [ -L ${DIRTY_MARKER} ] || touch ${DIRTY_MARKER};; esac`,
+];
+
 /**
  * The dirty script: mark that this turn edited a file. A stop hook fires on
  * every turn, including pure-conversation ones; the marker is what lets the gate
@@ -632,7 +655,7 @@ export function dirtyScript(): string {
     '# The gate reads this marker under `--if-dirty` and clears it on green.',
     '',
     `cd ${PROJECT_DIR} || exit 0`,
-    `[ ! -L .check ] && mkdir -p .check && [ ! -L ${DIRTY_MARKER} ] && touch ${DIRTY_MARKER}`,
+    ...MARK_EDIT,
     'exit 0',
     '',
   ].join('\n');

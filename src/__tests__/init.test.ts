@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
-import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -412,6 +412,22 @@ describe('new-project generation (flat)', () => {
     expect(await readdir(dir)).toEqual([file]);
   });
 
+  test('even --force refuses a CLAUDE.md that is a link to AGENTS.md, which the pointer would overwrite', async () => {
+    await writeFile(join(dir, 'AGENTS.md'), '# Ours\n');
+    await symlink('AGENTS.md', join(dir, 'CLAUDE.md'));
+    await expect(runInit({ cwd: dir, shape: 'flat', name: 'demo', force: true })).rejects.toThrow('a symlink makes it the same file as AGENTS.md');
+    expect(await readFile(join(dir, 'AGENTS.md'), 'utf8')).toBe('# Ours\n');
+    expect((await readdir(dir)).toSorted()).toEqual(['AGENTS.md', 'CLAUDE.md']);
+  });
+
+  test('--force writes through a link to a directory the repo keeps elsewhere, and keeps the link', async () => {
+    await mkdir(join(dir, 'lib'));
+    await symlink('lib', join(dir, 'src'));
+    await runInit({ cwd: dir, shape: 'flat', name: 'demo', force: true });
+    expect(existsSync(join(dir, 'lib', 'demo.ts'))).toBe(true);
+    expect(await readlink(join(dir, 'src'))).toBe('lib');
+  });
+
   test('writes a complete flat project', async () => {
     const result = await runInit({ cwd: dir, shape: 'flat', name: 'demo', checkrideSpec: '^0.1.0' });
     expect(result.mode).toBe('new');
@@ -654,13 +670,37 @@ describe('existing-project adoption (idempotent)', () => {
   beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-existing-')); });
   afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
-  test.each(['package.json', '.gitignore', 'AGENTS.md'])('refuses an existing repo’s linked %s before changing any files', async (file) => {
-    await writeFile(join(dir, 'original'), '{}');
-    if (file !== 'package.json') await writeFile(join(dir, 'package.json'), '{}');
-    await symlink('original', join(dir, file));
-    await expect(runInit({ cwd: dir, probeFailures: noFailures, force: true })).rejects.toThrow(/symlink/);
-    expect(await readFile(join(dir, 'original'), 'utf8')).toBe('{}');
-    expect(existsSync(join(dir, 'checkride.config.json'))).toBe(false);
+  test.each([
+    ['package.json', '"check": "checkride"'],
+    ['.gitignore', '.check/'],
+    ['AGENTS.md', 'checkride:begin'],
+  ])('writes an existing repo’s %s through a link to a file it keeps elsewhere, and keeps the link', async (file, wrote) => {
+    await writeFile(join(dir, 'package.json'), '{}');
+    await rm(join(dir, file), { force: true });
+    await mkdir(join(dir, 'shared'));
+    await writeFile(join(dir, 'shared', 'original'), file === 'package.json' ? '{}' : 'kept\n');
+    await symlink('shared/original', join(dir, file));
+    await runInit({ cwd: dir, probeFailures: noFailures });
+    const text = await readFile(join(dir, 'shared', 'original'), 'utf8');
+    expect(text).toContain(wrote);
+    if (file !== 'package.json') expect(text).toContain('kept\n');
+    expect(await readlink(join(dir, file))).toBe('shared/original');
+    await runInit({ cwd: dir, probeFailures: noFailures });
+    expect(await readFile(join(dir, 'shared', 'original'), 'utf8')).toBe(text);
+  });
+
+  test.each(['package.json', '.gitignore', 'AGENTS.md', 'checkride.config.json'])('refuses an existing repo’s %s when it is a link out of the repo, before changing any files', async (file) => {
+    const elsewhere = await mkdtemp(join(tmpdir(), 'checkride-elsewhere-'));
+    try {
+      await writeFile(join(elsewhere, 'original'), '{}');
+      if (file !== 'package.json') await writeFile(join(dir, 'package.json'), '{}');
+      await symlink(join(elsewhere, 'original'), join(dir, file));
+      await expect(runInit({ cwd: dir, probeFailures: noFailures, force: true })).rejects.toThrow(/a symlink on the way leads outside the repository/);
+      expect(await readFile(join(elsewhere, 'original'), 'utf8')).toBe('{}');
+      expect((await readdir(dir)).toSorted()).toEqual([...new Set([file, 'package.json'])].toSorted());
+    } finally {
+      await rm(elsewhere, { recursive: true, force: true });
+    }
   });
 
   test('announces the detected package manager as the first line under the headline', async () => {
@@ -1546,6 +1586,22 @@ describe('CLAUDE.md loads AGENTS.md (existing mode)', () => {
     expect(await readFile(join(dir, 'AGENTS.md'), 'utf8')).not.toContain('@AGENTS.md');
   });
 
+  test('an AGENTS.md symlinked to CLAUDE.md gets its stanza there, and needs no import, dry run or not', async () => {
+    await writeFile(join(dir, 'CLAUDE.md'), '# Ours\n');
+    await symlink('CLAUDE.md', join(dir, 'AGENTS.md'));
+    for (const dryRun of [true, false]) {
+      // oxlint-disable-next-line no-await-in-loop -- the dry run comes first, and must leave nothing for the real one to find.
+      const { written } = await runInit({ cwd: dir, probeFailures: noFailures, hook: false, dryRun });
+      expect(written).toContain('AGENTS.md (refreshed stanza)');
+      expect(written.filter((f) => f.startsWith('CLAUDE.md'))).toEqual([]);
+    }
+    expect(await claude()).toContain('checkride:begin');
+    expect(await claude()).toContain('# Ours\n');
+    expect(await claude()).not.toContain('@AGENTS.md');
+    expect(await readlink(join(dir, 'AGENTS.md'))).toBe('CLAUDE.md');
+    expect((await runInit({ cwd: dir, probeFailures: noFailures, hook: false })).written).toEqual([]);
+  });
+
   test('a CLAUDE.md symlinked anywhere else, dangling or not, is never written through', async () => {
     const outside = await mkdtemp(join(tmpdir(), 'checkride-claude-md-outside-'));
     try {
@@ -1704,6 +1760,15 @@ describe('runAgentSetup (existing repo, no full init)', () => {
     await expect(runAgentSetup({ cwd: dir, harnesses: ['cursor'] })).rejects.toThrow(/symlink/);
     expect(await readFile(join(dir, 'package.json'), 'utf8')).toBe('{}');
     expect(existsSync(join(dir, 'AGENTS.md'))).toBe(false);
+  });
+
+  test('skills are written through a link to a directory the repo keeps elsewhere, and the link stays', async () => {
+    await mkdir(join(dir, '.claude/skills'), { recursive: true });
+    await mkdir(join(dir, '.cursor'));
+    await symlink('../.claude/skills', join(dir, '.cursor/skills'));
+    await runAgentSetup({ cwd: dir, harnesses: ['cursor'] });
+    expect(await readdir(join(dir, '.claude/skills'))).toEqual(['checkride-check', 'checkride-qa']);
+    expect(await readlink(join(dir, '.cursor/skills'))).toBe('../.claude/skills');
   });
 
   test('refreshing the stanza leaves other hard links to the original file intact', async () => {

@@ -214,7 +214,7 @@ async function maybeRatchet(
     if (!ctx.json) writeLine(ctx.stderr, `\nbaseline: not ratcheted, because ${moved.join(', ')} changed while the run was going; the next full run prunes`);
     return;
   }
-  await writeShards(ctx.cwd, changes);
+  await writeShards(ctx.cwd, ctx.shards.map, changes);
   if (!ctx.json) writeLine(ctx.stderr, `\n${changes.map(ratchetedLine).join('\n')}`);
 }
 

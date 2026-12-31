@@ -38,7 +38,7 @@ import type { HarnessName } from '../gate.js';
 import { CURSOR_HOOKS_FILE } from '../gate.js';
 import type { EntryCommand, EntryLike } from '../launch/index.js';
 import { asEntry } from '../launch/index.js';
-import type { HarnessSpec, HookName, WriteOptions } from './harness.js';
+import type { HarnessFiles, HarnessSpec, HookName, WriteOptions } from './harness.js';
 import { GATE_TIMEOUT_SECONDS, HOOK_NAMES, writeHarnessHooks } from './harness.js';
 import type { HookFile } from './files.js';
 import { protectHookCommand } from './scripts.js';
@@ -346,13 +346,18 @@ function installedCursorHooks(config: CursorHooks = {}): HookName[] {
   return HOOK_NAMES.filter((name) => carried.has(name));
 }
 
+/** Where the Cursor hooks sit. */
+export const CURSOR_FILES: HarnessFiles = {
+  configFile: CURSOR_HOOKS_FILE,
+  scripts: { gate: GATE_SCRIPT_FILE, dirty: DIRTY_SCRIPT_FILE, protect: PROTECT_SCRIPT_FILE },
+};
+
 const SPEC: HarnessSpec<CursorHooks> = {
   name: HARNESS,
-  configFile: CURSOR_HOOKS_FILE,
+  ...CURSOR_FILES,
   // Cursor's config has no field that renders the gate's command in its UI, so
   // the package manager reaches its hooks only through the generated script.
   apply: applyCursorHooks,
-  scripts: { gate: GATE_SCRIPT_FILE, dirty: DIRTY_SCRIPT_FILE, protect: PROTECT_SCRIPT_FILE },
   inConfig: (entry) => (protectIsCommand(entry) ? ['protect'] : []),
   remove: removeCursorHooks,
   installed: installedCursorHooks,

@@ -812,11 +812,16 @@ byte-identical files, and a write that would change nothing is skipped. A hunk
 in `git diff` of this file is a change to the debt set or to the tools that
 captured it, never to its formatting.
 
-Writers refuse symlinks in a baseline's path. When checks move between
-baseline files, checkride writes the receiving files before removing any
-old copies. It checks for concurrent edits before the move and again before
-cleanup. A failed move can leave duplicate copies. Review the files and
-retry after resolving any conflict.
+A baseline file can be a symlink to a file elsewhere in the repo, or sit in a
+directory that is one. checkride reads and writes the file the link names,
+and the link stays. It never reads or writes a file outside the git work
+tree, and it writes nothing where a symlink would make two of the repo's
+baseline files one.
+
+When checks move between baseline files, checkride writes the receiving
+files before removing any old copies. It checks for concurrent edits before
+the move and again before cleanup. A failed move can leave duplicate copies.
+Review the files and retry after resolving any conflict.
 
 **Read is tolerant, and fails closed on the future.** A malformed baseline
 never breaks a run. A file that does not parse, or whose `slots` is not an
@@ -1560,10 +1565,13 @@ variable, so 0.14's argv holds, and the absolute path when one names it. With
 `targets` declared it's always absolute, and a target's check gets its own
 `<dir>/<target>` ([above](#checksummaryjson)).
 
-Checkride checks its own output paths before running the first check. It
-refuses a symlink in an output path, including the directory itself
-and any target or report subdirectory. In a directory other than the suite's
-own, an existing raw file or digest must match the last summary's
+Checkride checks its own output paths before running the first check. The
+output directory can be a symlink, or sit below one, while it stays inside the
+work tree, so `.check` can link to a directory the repo keeps elsewhere. One
+that leads out of the work tree is refused. So is a symlink anywhere below the
+output directory, a target or report subdirectory included, and one on the way
+to an output directory outside the work tree. In a directory other than the
+suite's own, an existing raw file or digest must match the last summary's
 `artifacts` entry before checkride will clear or replace it. An unrelated
 `summary.json` also stops the run. A collision is exit 2. Choose a fresh
 directory if an older run left files with no inventory. The inventory
@@ -1929,9 +1937,11 @@ file with uncommitted changes, one git doesn't track included.
   root file is recovered as in a repo with no target below its root.
 
 Setup checks the paths it will write, including parent directories, during
-both a dry run and a real run. `--force` cannot authorize writing through
-a symlink, including one whose destination is missing. This applies to
-`init`, `agent-setup`, hooks and target edits.
+both a dry run and a real run. It follows a symlink that stays inside the work
+tree: the file the link names is written, and the link stays. It refuses one
+that leads out of the work tree, into its `.git` or to nothing, and one that
+would make two of the files it writes the same file. `--force` authorizes none
+of these. This applies to `init`, `agent-setup`, hooks and target edits.
 
 **`hooks` manages hooks and touches nothing else.** `checkride hooks add [a,b]`
 and `checkride hooks remove <a,b>` write or tear out the harness config entries
@@ -2003,9 +2013,10 @@ Code reads AGENTS.md on its own only while a repo has no CLAUDE.md, so once
 one exists the stanza reaches Claude Code only through that import. `init`
 and `agent-setup` write a CLAUDE.md that imports AGENTS.md when there is
 none. They leave a CLAUDE.md alone when it already imports AGENTS.md (outside
-code) or carries the stanza itself, and they never write through a symlink:
-one to AGENTS.md already loads it, and one to anywhere else may not be the
-repo's file. They
+code) or carries the stanza itself, and when it is a symlink: one to AGENTS.md
+already loads it, and one to anywhere else may not be the repo's file. Where
+AGENTS.md is a symlink to CLAUDE.md the two are one file, so it gets the stanza
+and needs no import. They
 replace one that is exactly the pointer an earlier release wrote, which only
 linked to AGENTS.md. Any other CLAUDE.md keeps its text, and the import goes
 on a line of its own at the end, in the file's own line endings, in place of

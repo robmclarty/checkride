@@ -21,9 +21,9 @@
  */
 
 import { lstat, readdir } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
-import { assertWritablePath } from '../contain.js';
+import { assertUnlinked } from '../contain.js';
 import type { Freshness } from './freshness.js';
 import { classifyFreshness } from './freshness.js';
 
@@ -53,16 +53,17 @@ export function isArtifactName(path: string): boolean {
 }
 
 /**
- * The output directory can be a caller's own choice. The name, from a summary,
- * never is. Apply the writer's rule to the directory and every entry below it
- * before measuring, listing or opening anything. Missing streams are allowed.
+ * The path of `file` in the output directory `checkDir`, or `null` for one no
+ * run writes. The directory is the caller's to have checked
+ * (`assertOutputDirectory`). The name, from a summary, is anyone's, so apply
+ * the writer's rule to every entry below the directory before measuring,
+ * listing or opening anything. Missing streams are allowed.
  */
 export function checkedArtifactPath(checkDir: string, file: string): string | null {
   if (!isArtifactName(file)) return null;
-  const dir = resolve(checkDir);
-  const path = join(dir, file);
+  const path = join(resolve(checkDir), file);
   try {
-    assertWritablePath(dirname(dir), path);
+    assertUnlinked(checkDir, path);
     return path;
   } catch {
     return null;
@@ -98,14 +99,7 @@ export async function statArtifact(
  * unbounded read this module exists to prevent.
  */
 export async function listArtifacts(checkDir: string, windowStart: number | null): Promise<ArtifactFile[]> {
-  let names: string[];
-  try {
-    const dir = resolve(checkDir);
-    assertWritablePath(dirname(dir), dir, 'directory');
-    names = await readdir(dir);
-  } catch {
-    return [];
-  }
+  const names = await readdir(checkDir).catch((): string[] => []);
   const found = await Promise.all(
     names.toSorted().map((name) => statArtifact(checkDir, name, windowStart)),
   );

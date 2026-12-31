@@ -17,14 +17,13 @@
  * only because it has a branch config cannot express — see {@link GATE_SCRIPT_FILE}.
  */
 
-import { posix } from 'node:path';
-
 import type { HarnessName } from '../gate.js';
 import { DIRTY_MARKER } from '../gate.js';
 import type { EntryLike } from '../launch/index.js';
-import type { HarnessSpec, HookName, WriteOptions } from './harness.js';
+import type { HarnessFiles, HarnessSpec, HookName, WriteOptions } from './harness.js';
 import { gateStatusMessage, GATE_TIMEOUT_SECONDS, HOOK_NAMES, writeHarnessHooks } from './harness.js';
 import type { HookFile } from './files.js';
+import { MARK_EDIT } from './scripts.js';
 
 /** Project-shared Claude Code settings (committed), relative to the repo root. */
 export const CLAUDE_SETTINGS_FILE = '.claude/settings.json';
@@ -148,8 +147,8 @@ const run = (interpreter: string, file: string): string => `${interpreter} "\${C
 const EDIT_TOOLS = 'Edit|Write|NotebookEdit';
 
 /**
- * The `dirty` hook, inline. Check for links, make the directory, touch
- * the marker — with nothing in it a repo would want to customize, so a generated
+ * The `dirty` hook, inline: {@link MARK_EDIT} from the project's directory,
+ * with nothing in it a repo would want to customize, so a generated
  * file to hold it was a file for its own sake. It was inline before it became a
  * script, and {@link LEGACY_DIRTY_SENTINEL} recognizes both spellings.
  *
@@ -157,11 +156,7 @@ const EDIT_TOOLS = 'Edit|Write|NotebookEdit';
  * failure against the edit it was only observing. Failing to record a marker
  * costs one skipped gate; failing an edit costs the edit.
  */
-const DIRTY_COMMAND =
-  `[ ! -L "\${CLAUDE_PROJECT_DIR:-.}/${posix.dirname(DIRTY_MARKER)}" ] && ` +
-  `mkdir -p "\${CLAUDE_PROJECT_DIR:-.}/${posix.dirname(DIRTY_MARKER)}" && ` +
-  `[ ! -L "\${CLAUDE_PROJECT_DIR:-.}/${DIRTY_MARKER}" ] && ` +
-  `touch "\${CLAUDE_PROJECT_DIR:-.}/${DIRTY_MARKER}" || true`;
+const DIRTY_COMMAND = `cd "\${CLAUDE_PROJECT_DIR:-.}" || exit 0; ${MARK_EDIT.join('; ')} || true`;
 
 /**
  * The hook registry. Order is write order; sentinels key identity in settings.
@@ -382,11 +377,16 @@ function installedHooks(settings: ClaudeSettings = {}): HookName[] {
   return HOOK_NAMES.filter((name) => present.has(name));
 }
 
-const SPEC: HarnessSpec<ClaudeSettings> = {
-  name: HARNESS,
+/** Where the Claude Code hooks sit. */
+export const CLAUDE_FILES: HarnessFiles = {
   configFile: CLAUDE_SETTINGS_FILE,
   scripts: { gate: GATE_SCRIPT_FILE },
   retired: { dirty: DIRTY_SCRIPT_FILE, protect: PROTECT_SCRIPT_FILE },
+};
+
+const SPEC: HarnessSpec<ClaudeSettings> = {
+  name: HARNESS,
+  ...CLAUDE_FILES,
   apply: applyHooks,
   remove: removeHooks,
   installed: installedHooks,

@@ -32,11 +32,18 @@
  * outside is `outside` there and then, whether or not anything is at the
  * other end; one that lands inside is walked in turn. A `..` in the path as
  * given is resolved as text too, before the walk.
+ *
+ * Writes keep the same boundary by two rules. A file of the repo's own, such
+ * as its `AGENTS.md` or its baseline, is written where it really is
+ * ({@link writablePath}), so a link that stays inside is followed and stays a
+ * link. A report below the output directory may have no link on the way to it
+ * ({@link assertUnlinked}), since each run deletes and replaces its reports by
+ * name.
  */
 
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { lstat, readlink } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 /**
  * Where a path really is: `inside` the repository, with its real path, which
@@ -124,13 +131,88 @@ export function underRoot(root: Root, path: string): boolean {
   return segmentsUnder(root, resolve(root.given, path)) !== null;
 }
 
+/** What a writer expects at its destination. */
+type Kind = 'file' | 'directory';
+
+/** Only an ordinary file or directory may stand at a writer's destination. */
+function checkEntry(path: string, at: string, kind: Kind, entry: { isFile(): boolean; isDirectory(): boolean }): void {
+  if (kind === 'file' ? !entry.isFile() : !entry.isDirectory()) {
+    throw new Error(`refusing to use ${path}: expected a ${kind === 'file' ? 'regular file' : 'directory'} at ${at}`);
+  }
+}
+
+/** Does `path` pass through a `.git` below the root, in any case, as a filesystem that ignores case finds it? */
+function entersGit(root: Root, path: string): boolean {
+  return (segmentsUnder(root, path) ?? []).some((part) => part.toLowerCase() === '.git');
+}
+
+/** The refusal of a `path` that a link takes `where` no command writes. */
+function strayed(path: string, where: string): Error {
+  return new Error(`refusing to use ${path}: a symlink on the way leads ${where}. Point it inside the repository, or replace it with a copy.`);
+}
+
 /**
- * A writer may create missing entries, but may never follow a link, even
- * inside the tree: the file it would replace could belong to someone else.
- * Start at the directory the caller owns. Check each existing component
- * without following it, including a dangling link at the destination.
+ * Where the file or directory a command writes at `path`, read from `cwd`,
+ * really is. Each link on the way is followed while it stays in the work tree,
+ * as a read follows it, and what doesn't exist yet comes after the last part
+ * that does. Write to the path this returns: a new file renamed over `path`
+ * itself would replace a link there.
+ *
+ * A path outside the work tree is refused, and so is a link that leads out of
+ * it, into its `.git`, or to nothing.
  */
-export function assertWritablePath(root: string, path: string, kind: 'file' | 'directory' = 'file'): void {
+export function writablePath(cwd: string, path: string, kind: Kind = 'file'): string {
+  const root = workTree(cwd);
+  const given = resolve(cwd, path);
+  if (!underRoot(root, given)) throw new Error(`refusing to use ${path}: expected a ${kind} under ${root.given}`);
+  const missing: string[] = [];
+  let at = given;
+  let where = locatedSync(root, at);
+  while (where === 'missing') {
+    if (typeof probeSync(at) === 'object') throw new Error(`refusing to use ${path}: ${at} is a symlink to nothing. Create what it names, or remove it.`);
+    missing.unshift(basename(at));
+    at = dirname(at);
+    where = locatedSync(root, at);
+  }
+  if (where === 'outside') throw strayed(path, 'outside the repository');
+  if (entersGit(root, where.inside) && !entersGit(root, given)) throw strayed(path, 'into .git');
+  const entry = lstatSync(where.inside, { throwIfNoEntry: false });
+  if (entry !== undefined) checkEntry(path, where.inside, missing.length === 0 ? kind : 'directory', entry);
+  return join(where.inside, ...missing);
+}
+
+/**
+ * Refuse `paths`, the files one command writes from `cwd`, unless each can be
+ * written ({@link writablePath}) and no two are one file. A link can make two
+ * of them the same, and the second write would then undo the first. None of
+ * `paths` may be one of `others` either, the files of the same kind that the
+ * command leaves alone; one of those that can't be written is passed over.
+ */
+export function assertSeparate(cwd: string, paths: readonly string[], others: readonly string[] = []): void {
+  const named = new Map<string, string>();
+  for (const path of others) {
+    if (paths.includes(path)) continue;
+    try {
+      named.set(writablePath(cwd, path), path);
+    } catch {
+      // Whatever it names, no write of this command's lands there.
+    }
+  }
+  for (const path of new Set(paths)) {
+    const at = writablePath(cwd, path);
+    const other = named.get(at);
+    if (other !== undefined) throw new Error(`refusing to use ${path}: a symlink makes it the same file as ${other}. Give each a file of its own.`);
+    named.set(at, path);
+  }
+}
+
+/**
+ * Refuse `path` when anything on the way to it below `root` is a link, even
+ * one that stays inside: `root` is a directory whose entries checkride deletes
+ * and replaces by name. Whoever names `root` has checked it already. What
+ * doesn't exist yet is allowed.
+ */
+export function assertUnlinked(root: string, path: string, kind: Kind = 'file'): void {
   const base = repoRoot(root);
   const parts = segmentsUnder(base, resolve(base.given, path));
   if (parts === null || (parts.length === 0 && kind === 'file')) throw new Error(`refusing to use ${path}: expected a ${kind} under ${root}`);
@@ -139,15 +221,8 @@ export function assertWritablePath(root: string, path: string, kind: 'file' | 'd
     at = join(at, part);
     const entry = lstatSync(at, { throwIfNoEntry: false });
     if (entry === undefined) return;
-    if (entry.isSymbolicLink()) throw new Error(`refusing to use ${path}: ${at} is a symlink`);
+    if (entry.isSymbolicLink()) throw new Error(`refusing to use ${path}: ${at} is a symlink. Remove it, or replace it with a copy.`);
     checkEntry(path, at, i === parts.length - 1 ? kind : 'directory', entry);
-  }
-}
-
-/** Only an ordinary file or directory may stand at a writer's destination. */
-function checkEntry(path: string, at: string, kind: 'file' | 'directory', entry: { isFile(): boolean; isDirectory(): boolean }): void {
-  if (kind === 'file' ? !entry.isFile() : !entry.isDirectory()) {
-    throw new Error(`refusing to use ${path}: expected a ${kind === 'file' ? 'regular file' : 'directory'} at ${at}`);
   }
 }
 

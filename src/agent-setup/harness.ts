@@ -11,7 +11,7 @@
 
 import { relative } from 'node:path';
 
-import { assertWritablePath, realPath } from '../contain.js';
+import { assertUnlinked, realPath, writablePath } from '../contain.js';
 import { gatePreflight, type HarnessName } from '../gate.js';
 import type { EntryCommand, EntryLike } from '../launch/index.js';
 import { entryText, nearestPackageManager, resolveEntry } from '../launch/index.js';
@@ -117,6 +117,9 @@ export type HarnessSpec<T> = {
   installed: (config: T | undefined) => HookName[];
 };
 
+/** The part of a {@link HarnessSpec} that says which files are the harness's, whatever its config's shape. */
+export type HarnessFiles = Pick<HarnessSpec<unknown>, 'configFile' | 'scripts' | 'retired'>;
+
 export type WriteOptions = {
   /** The root of the repo the directory is part of, which says how checkride runs there. Omitted, the directory itself. */
   top?: string;
@@ -214,8 +217,8 @@ export async function writeHarnessHooks<T extends object>(
   });
   const drop = HOOK_NAMES.filter((name) => gone.includes(name)).map(scriptOf).filter((path) => path !== undefined);
   const sweep = touched.flatMap(unused).filter((path) => path !== undefined);
-  if (preflight !== null) assertWritablePath(top, preflight);
-  for (const path of [...pending.map((file) => file.path), ...drop, ...sweep]) assertWritablePath(cwd, path);
+  if (preflight !== null) assertUnlinked(top, preflight);
+  for (const path of [...pending.map((file) => file.path), ...drop, ...sweep]) writablePath(cwd, path);
   const config = await putJson<T>(
     cwd,
     spec.configFile,

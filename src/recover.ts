@@ -241,7 +241,7 @@ async function apply(ctx: RecoverContext, pick: string, exact: boolean, dryRun: 
     writeLine(ctx.stderr, `recover: nothing to write — ${describe(a.candidate)} changes nothing against the current file`);
     return emitApply(ctx, 'noop', a);
   }
-  await writeShards(ctx.cwd, a.changes, ctx.read);
+  await writeShards(ctx.cwd, ctx.read.map, a.changes, ctx.read);
   const dropped = a.delta.absentCount > 0 ? `, −${a.delta.absentCount} dropped (--exact)` : '';
   writeLine(
     ctx.stderr,

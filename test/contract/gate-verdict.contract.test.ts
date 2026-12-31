@@ -27,7 +27,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -175,17 +175,54 @@ describe('gate verdicts', () => {
     expect((await runGate(gate)).green).toBe(true);
   });
 
-  test('the gate leaves a linked marker directory alone, even if it changes during a run', async () => {
+  test('the gate leaves a marker outside the repo alone, even if its directory becomes a link there during a run', async () => {
+    const elsewhere = await mkdtemp(join(tmpdir(), 'checkride-elsewhere-'));
+    try {
+      await writeFile(join(elsewhere, '.dirty'), 'keep');
+      const spawn: GateSpawn = async () => {
+        await symlink(elsewhere, join(dir, '.check'));
+        return 0;
+      };
+      const gate = { cwd: dir, spawn, stdout: capture(), stderr: capture(), pinEnv: bare() };
+      const refused = { exitCode: 2, green: false, refusal: expect.stringContaining('a symlink on the way leads outside the repository') };
+      expect(await runGate(gate)).toMatchObject(refused);
+      expect(await runGate({ ...gate, ifDirty: true })).toMatchObject(refused);
+      expect(await readFile(join(elsewhere, '.dirty'), 'utf8')).toBe('keep');
+    } finally {
+      await rm(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  test('the gate leaves a marker that is a link itself alone', async () => {
+    await mkdir(join(dir, '.check'));
+    await writeFile(join(dir, 'notes'), 'keep');
+    await symlink('../notes', join(dir, DIRTY_MARKER));
+    const gate = { cwd: dir, spawn: () => Promise.resolve(0), stdout: capture(), stderr: capture(), pinEnv: bare(), ifDirty: true };
+    expect(await runGate(gate)).toMatchObject({ exitCode: 2, green: false, refusal: expect.stringContaining('.dirty is a symlink') });
+    expect(await readlink(join(dir, DIRTY_MARKER))).toBe('../notes');
+    expect(await readFile(join(dir, 'notes'), 'utf8')).toBe('keep');
+  });
+
+  test('a `.check` that links to a directory of the repo gates as the directory itself does, and stays a link', async () => {
     await mkdir(join(dir, 'shared'));
-    await writeFile(join(dir, 'shared', '.dirty'), 'keep');
-    const spawn: GateSpawn = async () => {
-      await symlink('shared', join(dir, '.check'));
-      return 0;
-    };
-    const gate = { cwd: dir, spawn, stdout: capture(), stderr: capture(), pinEnv: bare() };
-    expect(await runGate(gate)).toMatchObject({ exitCode: 2, green: false, refusal: expect.stringContaining('symlink') });
-    expect(await runGate({ ...gate, ifDirty: true })).toMatchObject({ exitCode: 2, green: false });
-    expect(await readFile(join(dir, 'shared', '.dirty'), 'utf8')).toBe('keep');
+    await symlink('shared', join(dir, '.check'));
+    let ran = 0;
+    const counted = (spawn: GateSpawn): GateSpawn => (...args) => ((ran += 1), spawn(...args));
+    const gate = { cwd: dir, stdout: capture(), stderr: capture(), pinEnv: bare(), ifDirty: true };
+    // Nothing was edited, so nothing runs.
+    expect(await runGate({ ...gate, spawn: counted(failingRun(dir, DIGEST)) })).toMatchObject({ exitCode: 0, green: true });
+    expect(ran).toBe(0);
+    // A red run's digest reaches the agent, and the marker waits for a green one.
+    await writeFile(join(dir, 'shared', '.dirty'), '');
+    const stdout = capture();
+    expect(await runGate({ ...gate, stdout, spawn: counted(failingRun(dir, DIGEST)) })).toMatchObject({ exitCode: 2, green: false });
+    expect((JSON.parse(stdout.text()) as { reason: string }).reason).toContain(DIGEST.trimEnd());
+    expect(await readdir(join(dir, 'shared'))).toContain('.dirty');
+    await rm(join(dir, 'shared', 'summary.json'));
+    expect(await runGate({ ...gate, spawn: counted(() => Promise.resolve(0)) })).toMatchObject({ exitCode: 0, green: true });
+    expect(ran).toBe(2);
+    expect(await readdir(join(dir, 'shared'))).not.toContain('.dirty');
+    expect(await readlink(join(dir, '.check'))).toBe('shared');
   });
 
   test('a digest reached through a link is never relayed to the agent', async () => {

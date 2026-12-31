@@ -39,7 +39,7 @@
 import { rm } from 'node:fs/promises';
 import { posix, resolve } from 'node:path';
 
-import { assertWritablePath, repoRoot } from '../contain.js';
+import { assertSeparate, writablePath } from '../contain.js';
 import { errorMessage } from '../errors.js';
 import { isRecord } from '../json.js';
 import type { Tally } from './fingerprint.js';
@@ -190,11 +190,10 @@ function together(map: ShardMap, files: readonly ShardRead[]): Baseline | null {
  * untouched.
  */
 export function readShards(cwd: string, map: ShardMap, form: 'current' | 'as-written' = 'current'): ShardsRead {
-  const contain = repoRoot(cwd);
-  const root = readBaselineStatus(contain, form, map.root);
+  const root = readBaselineStatus(cwd, form, map.root);
   const rootRead: ShardRead = { file: map.root, ...root };
   if (map.shards.length === 0) return { ...root, map, files: [rootRead] };
-  const files = [rootRead, ...map.shards.map(({ file }) => ({ file, ...readBaselineStatus(contain, form, file) }))];
+  const files = [rootRead, ...map.shards.map(({ file }) => ({ file, ...readBaselineStatus(cwd, form, file) }))];
   if (files.every((read) => read === rootRead || read.state === 'absent')) return { ...root, map, files };
   return { baseline: together(map, files), state: root.state, map, files };
 }
@@ -352,7 +351,8 @@ export function ratchetShards(read: ShardsRead, observed: ReadonlyMap<string, Ta
 async function writeBatch(cwd: string, changes: readonly ShardChange[]): Promise<void> {
   const results = await Promise.allSettled(changes.map(async ({ file, baseline }) => {
     if (baseline !== null) return writeBaseline(cwd, baseline, file);
-    assertWritablePath(cwd, file);
+    writablePath(cwd, file);
+    // Where `file` is a link itself, the link goes and what it names stays.
     return rm(resolve(cwd, file), { force: true });
   }));
   const failed = results.find((result) => result.status === 'rejected');
@@ -361,10 +361,9 @@ async function writeBatch(cwd: string, changes: readonly ShardChange[]): Promise
 
 /** No source can be discarded if either it or the copy it relies on changed during the move. */
 function verifyCopies(cwd: string, copies: readonly ShardChange[], originals: readonly ShardRead[]): void {
-  const root = repoRoot(cwd);
   const expected: ShardRead[] = [...originals, ...copies.map(({ file, baseline }) => ({ file, baseline, state: 'ok' as const }))];
   for (const before of expected) {
-    const after = readBaselineStatus(root, 'as-written', before.file);
+    const after = readBaselineStatus(cwd, 'as-written', before.file);
     if (!sameShard(before, { ...after, file: before.file })) {
       throw new Error(`${before.file} changed while moving baseline entries. Retry after checking the files.`);
     }
@@ -376,10 +375,14 @@ function verifyCopies(cwd: string, copies: readonly ShardChange[], originals: re
  * target left behind. If a write fails or the process stops between stages,
  * the next run reads the two copies as one and finishes the move. A command
  * writing from a snapshot taken before its checks or history scan supplies
- * `previous` to guard against racing another writer.
+ * `previous` to guard against racing another writer. `map` is the one that
+ * planned `changes`: where a link makes another of its files the same as a
+ * changed one, that file would lose its keys to the change, so nothing is written.
  */
-export async function writeShards(cwd: string, changes: readonly ShardChange[], previous?: ShardsRead): Promise<void> {
+export async function writeShards(cwd: string, map: ShardMap, changes: readonly ShardChange[], previous?: ShardsRead): Promise<void> {
   if (changes.length === 0) return;
+  // A known obstruction at any destination is reason to write none.
+  assertSeparate(cwd, changes.map(({ file }) => file), [map.root, ...map.shards.map(({ file }) => file)]);
   const moved = previous === undefined ? [] : movedShards(cwd, previous);
   if (moved.length > 0) throw new Error(`${moved.join(', ')} changed while preparing the baseline. Retry after checking the files.`);
   const copies: ShardChange[] = [];
@@ -387,8 +390,6 @@ export async function writeShards(cwd: string, changes: readonly ShardChange[], 
   const originals: ShardRead[] = [];
   for (const change of changes) {
     const { file, baseline, duringMove } = change;
-    // A known obstruction in either batch is reason to start neither.
-    assertWritablePath(cwd, file);
     const first = duringMove === undefined ? baseline : duringMove;
     if (first !== null) copies.push({ file, baseline: first });
     else originals.push({ file, ...readBaselineStatus(cwd, 'as-written', file) });

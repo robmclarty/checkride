@@ -4,6 +4,37 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+This release undoes part of 0.28.2, which refused more symlinks than it had
+to. If you skipped that version, read its notes too.
+
+### Fixed
+
+- **A symlink that stays inside the repo works again.** 0.28.2 refused every
+  symlink on the way to a file it writes. Where `AGENTS.md` links to
+  `CLAUDE.md`, or `.claude` or `.cursor/skills` to another folder of the repo,
+  `init`, `agent-setup` and `hooks` stopped with exit 2, and where `.check` is
+  a link, so did every run. checkride now writes the file a link names and
+  leaves the link in place. If 0.28.2 wrote the `dirty` hook in a repo whose
+  `.check` is a link, run `checkride hooks add dirty` again: that hook marks no
+  edits there, so the stop gate would let every turn end unchecked.
+- **A baseline that is a symlink is updated in the file it names.** 0.28.2
+  stopped a green run with exit 2 when it had entries to prune there. Earlier
+  releases put a copy in the link's place and left the file it named out of
+  date.
+
+### Contract
+
+#### Additive
+
+- A path checkride writes can hold a symlink that stays inside the work tree,
+  the output directory's own path included. These still stop a command with
+  exit 2: a symlink that leads out of the work tree, into its `.git` or to
+  nothing; one that makes two of the files being written the same file; any
+  below the output directory; and any on the way to an output directory outside
+  the work tree.
+
 ## [0.28.2] - 2026-12-31
 
 This release changes a surface: read "Not additive" under Contract before

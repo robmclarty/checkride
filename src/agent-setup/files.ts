@@ -4,14 +4,15 @@
  * Every write `agent-setup` makes is idempotent — a second run must report
  * `changed: false` for every file — so the writers never write blind: they read
  * first, compare, and only then touch the disk. `dryRun` computes the same
- * result without writing anything.
+ * result without writing anything. A file is read and written where it really
+ * is, so a link to one the repo keeps elsewhere stays a link.
  */
 
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { writeFileAtomic } from '../atomic.js';
-import { assertWritablePath } from '../contain.js';
+import { writablePath } from '../contain.js';
 import { errorMessage } from '../errors.js';
 import { inStyleOf, isRecord } from '../json.js';
 
@@ -24,13 +25,20 @@ export type HookFile = { path: string; changed: boolean; removed?: boolean };
 
 /** Read a file setup may replace. An unreadable file must never look absent to a writer. */
 export async function readSetupFile(cwd: string, rel: string): Promise<string | null> {
-  assertWritablePath(cwd, rel);
+  const path = writablePath(cwd, rel);
   try {
-    return await readFile(join(cwd, rel), 'utf8');
+    return await readFile(path, 'utf8');
   } catch (error) {
     if (isRecord(error) && error['code'] === 'ENOENT') return null;
     throw error;
   }
+}
+
+/** Write `content` to `cwd/rel`, creating its directories. */
+async function writeSetupFile(cwd: string, rel: string, content: string, mode?: number): Promise<void> {
+  const path = writablePath(cwd, rel);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFileAtomic(path, content, mode);
 }
 
 /** Write `content` to `cwd/rel` (creating directories) unless it already matches. */
@@ -40,32 +48,23 @@ export async function putFile(
   content: string,
   opts: { dryRun: boolean; executable?: boolean },
 ): Promise<HookFile> {
-  const path = join(cwd, rel);
-  const raw = await readSetupFile(cwd, rel);
-  const changed = raw !== content;
-  if (changed && !opts.dryRun) {
-    assertWritablePath(cwd, rel);
-    await mkdir(dirname(path), { recursive: true });
-    await writeFileAtomic(path, content, opts.executable ? 0o755 : undefined);
-  }
+  const changed = (await readSetupFile(cwd, rel)) !== content;
+  if (changed && !opts.dryRun) await writeSetupFile(cwd, rel, content, opts.executable ? 0o755 : undefined);
   return { path: rel, changed };
 }
 
 /**
  * Delete `cwd/rel` if it is there. Reports `changed: true` only when a file was
  * actually removed, so a second removal is the no-op every other write here is.
+ * Where `cwd/rel` is a link itself, the link goes and what it names stays.
  */
 export async function dropFile(
   cwd: string,
   rel: string,
   opts: { dryRun: boolean },
 ): Promise<HookFile> {
-  const path = join(cwd, rel);
   const changed = (await readSetupFile(cwd, rel)) !== null;
-  if (changed && !opts.dryRun) {
-    assertWritablePath(cwd, rel);
-    await rm(path, { force: true });
-  }
+  if (changed && !opts.dryRun) await rm(join(cwd, rel), { force: true });
   return { path: rel, changed, removed: true };
 }
 
@@ -107,17 +106,12 @@ export async function putJson<T>(
   merge: (current?: T) => T,
   opts: { dryRun: boolean; skipIfMissing?: boolean },
 ): Promise<HookFile> {
-  const path = join(cwd, rel);
   const { current, raw } = await readJson<T>(cwd, rel);
   if (raw === null && opts.skipIfMissing === true) return { path: rel, changed: false };
   // Taken first, since a merge may write into the value it's handed.
   const before = JSON.stringify(current);
   const next = merge(current);
   const changed = JSON.stringify(next) !== before;
-  if (changed && !opts.dryRun) {
-    assertWritablePath(cwd, rel);
-    await mkdir(dirname(path), { recursive: true });
-    await writeFileAtomic(path, inStyleOf(raw ?? '\n', next));
-  }
+  if (changed && !opts.dryRun) await writeSetupFile(cwd, rel, inStyleOf(raw ?? '\n', next));
   return { path: rel, changed };
 }

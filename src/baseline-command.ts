@@ -397,7 +397,7 @@ async function writeNarrowed(cwd: string, flags: string, previous: ShardsRead, c
     return previous.baseline ?? EMPTY_BASELINE;
   }
   const changes = rehomeShards(previous, captured.baseline, recorded);
-  await writeShards(cwd, changes);
+  await writeShards(cwd, previous.map, changes);
   const baseline = withEntriesOf(previous.baseline, captured.baseline, recorded);
   stderr.write('\n');
   for (const change of changes) {
@@ -434,7 +434,7 @@ export async function runBaseline(options: BaselineOptions): Promise<BaselineRes
     return { ok: true, exitCode: 0, baseline: await writeNarrowed(cwd, flags, baselineToNarrow(options, cwd, flags, suite), { captures, baseline }, stderr) };
   }
   const changes = captureShards(committed, baseline);
-  await writeShards(cwd, changes, committed);
+  await writeShards(cwd, committed.map, changes, committed);
 
   const slotNames = Object.keys(captures.slots);
   stderr.write('\n');
@@ -594,7 +594,7 @@ export async function runBaselineVersions(options: BaselineVersionsOptions): Pro
   const asWritten = readShards(cwd, committed.map, 'as-written');
   const moved = new Set(results.flatMap((r) => (r.outcome === 'rerecorded' ? [r.check] : [])));
   const changes = rerecordShards(asWritten, committed, rerecorded.baseline, moved);
-  await writeShards(cwd, changes, committed);
+  await writeShards(cwd, committed.map, changes, committed);
   const baseline = withEntriesOf(asWritten.baseline ?? committed.baseline, rerecorded.baseline, moved);
   const written = changes.length > 0;
   const names: ToolNames = new Map(result.summary.checks.map((c) => [c.name, { tool: c.adapter ?? c.name, toolchain: packToolchain(c.pack) }]));

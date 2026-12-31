@@ -20,7 +20,7 @@ export type { Freshness } from './freshness.js';
 
 export { asNumberOrNull, asRecord, asRecordArray, asStringOrNull, isRecord, parseJson } from './json.js';
 
-export { assertOutputDirectory, CHECK_DIR, isInside, namedOut, OUT_ENV, outDir, outLabel, prepareScratch, scratchDir, SNIPPETS_DIR, SUITES_DIR, SUMMARY_FILE } from './out.js';
+export { assertOutputDirectory, assertOutputFile, CHECK_DIR, isInside, namedOut, OUT_ENV, outDir, outLabel, prepareScratch, scratchDir, SNIPPETS_DIR, SUITES_DIR, SUMMARY_FILE } from './out.js';
 
 export { artifactStem, checkedArtifactPath, isArtifactName, listArtifacts, resolveRawOutput, statArtifact } from './raw.js';
 export type { ArtifactFile, RawOutput } from './raw.js';

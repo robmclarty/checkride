@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { forget, touched } from '../../test/helpers/fs-spy.js';
 import type { Located, Root } from '../contain.js';
-import { assertWritablePath, locatedAsync, locatedSync, repoRoot } from '../contain.js';
+import { assertSeparate, assertUnlinked, locatedAsync, locatedSync, repoRoot, writablePath } from '../contain.js';
 
 vi.mock('node:fs', async (original) => {
   const { spied } = await import('../../test/helpers/fs-spy.js');
@@ -57,10 +57,84 @@ async function where(path: string): Promise<{ at: Located; asked: string[] }> {
 /** True for a path the repository holds, in either spelling of its root. */
 const inRepo = (path: string): boolean => path.startsWith(`${real}/`) || path === real || path.startsWith(`${dir}/`) || path === dir;
 
-describe('paths a writer owns', () => {
+describe('where a command writes', () => {
+  // The work tree is the boundary, and its `.git` is where the search for one stops.
+  beforeEach(async () => {
+    await mkdir(join(dir, '.git', 'hooks'), { recursive: true });
+    await mkdir(join(dir, 'web'));
+  });
+
+  test('a file that is there, and one that is not yet, under either spelling of the root', () => {
+    expect(writablePath(dir, 'docs/voice/sample.md')).toBe(join(real, 'docs', 'voice', 'sample.md'));
+    expect(writablePath(dir, join(dir, 'new', 'out'))).toBe(join(real, 'new', 'out'));
+    expect(writablePath(dir, join(real, 'other'))).toBe(join(real, 'other'));
+    expect(writablePath(dir, 'docs', 'directory')).toBe(join(real, 'docs'));
+  });
+
+  test('a link that stays in the work tree is followed, and what does not exist yet comes after it', async () => {
+    await symlink('docs', join(dir, 'also'));
+    await symlink(join('voice', 'sample.md'), join(dir, 'docs', 'alias.md'));
+    await symlink(join('..', 'docs', 'voice', 'sample.md'), join(dir, 'web', 'up.md'));
+    expect(writablePath(dir, 'also/alias.md')).toBe(join(real, 'docs', 'voice', 'sample.md'));
+    expect(writablePath(dir, 'also/new/deep.md')).toBe(join(real, 'docs', 'new', 'deep.md'));
+    expect(writablePath(join(dir, 'web'), 'up.md')).toBe(join(real, 'docs', 'voice', 'sample.md'));
+  });
+
+  test('a link out of the work tree, into its .git or to nothing is refused with its fix, and nothing outside is touched', async () => {
+    await symlink(outside, join(dir, 'linked'));
+    await symlink(join('.git', 'hooks'), join(dir, 'hooks'));
+    await symlink('gone', join(dir, 'dangling'));
+    await symlink('loop', join(dir, 'loop'));
+    forget();
+    for (const path of ['linked/secret.md', 'linked/new/deep.md', 'linked']) {
+      expect(() => writablePath(dir, path)).toThrow(`refusing to use ${path}: a symlink on the way leads outside the repository. Point it inside the repository, or replace it with a copy.`);
+    }
+    expect(() => writablePath(dir, 'hooks/pre-commit')).toThrow('a symlink on the way leads into .git');
+    for (const path of ['dangling', 'dangling/new.md', 'loop']) {
+      expect(() => writablePath(dir, path)).toThrow(/is a symlink to nothing\. Create what it names, or remove it\./);
+    }
+    expect(touched().filter((t) => !inRepo(t.path))).toEqual([]);
+  });
+
+  test('a path into .git that passes no link is the caller’s own choice', () => {
+    expect(writablePath(dir, '.git/reports')).toBe(join(real, '.git', 'reports'));
+  });
+
+  test('refuses a path outside, a file in the middle, or the wrong kind of entry', () => {
+    for (const path of ['../other', outside, 'docs/voice/sample.md/deeper', 'docs', '.']) {
+      expect(() => writablePath(dir, path)).toThrow('refusing to use');
+    }
+    expect(() => writablePath(dir, 'docs/voice/sample.md', 'directory')).toThrow('expected a directory');
+  });
+});
+
+describe('two files a link makes one', () => {
+  beforeEach(async () => { await symlink(join('docs', 'voice', 'sample.md'), join(dir, 'alias.md')); });
+
+  test('are refused together, naming both, and are fine apart', () => {
+    expect(() => assertSeparate(dir, ['docs/voice/sample.md', 'other.md', 'alias.md'])).toThrow(
+      'refusing to use alias.md: a symlink makes it the same file as docs/voice/sample.md. Give each a file of its own.',
+    );
+    expect(() => assertSeparate(dir, ['alias.md', 'other.md', 'alias.md'])).not.toThrow();
+  });
+
+  test('a file the command leaves alone counts, unless nothing could be written there', async () => {
+    await symlink(outside, join(dir, 'linked'));
+    expect(() => assertSeparate(dir, ['alias.md'], ['docs/voice/sample.md'])).toThrow('the same file as docs/voice/sample.md');
+    expect(() => assertSeparate(dir, ['alias.md'], ['alias.md', 'linked/secret.md', 'other.md'])).not.toThrow();
+    expect(() => assertSeparate(dir, ['linked/secret.md'], [])).toThrow('outside the repository');
+  });
+
+  test('neither has to exist yet', async () => {
+    await symlink('docs', join(dir, 'also'));
+    expect(() => assertSeparate(dir, ['docs/new.md', 'also/new.md'])).toThrow('refusing to use also/new.md');
+  });
+});
+
+describe('a directory whose entries are deleted and replaced by name', () => {
   test('allows regular files and new directories, under either spelling of the root', () => {
     for (const path of ['docs/voice/sample.md', join(dir, 'new', 'out'), join(real, 'other')]) {
-      expect(() => assertWritablePath(dir, path)).not.toThrow();
+      expect(() => assertUnlinked(dir, path)).not.toThrow();
     }
   });
 
@@ -70,15 +144,20 @@ describe('paths a writer owns', () => {
     await symlink('docs', join(dir, 'also'));
     forget();
     for (const path of ['linked/secret.md', 'dangling', 'also/new']) {
-      expect(() => assertWritablePath(dir, path)).toThrow('symlink');
+      expect(() => assertUnlinked(dir, path)).toThrow(/is a symlink\. Remove it, or replace it with a copy\.$/);
     }
     expect(touched().every((t) => inRepo(t.path))).toBe(true);
   });
 
   test('refuses a path outside, a file in the middle, or a directory as a file', () => {
     for (const path of ['../other', outside, 'docs/voice/sample.md/deeper', 'docs', '.']) {
-      expect(() => assertWritablePath(dir, path)).toThrow('refusing to use');
+      expect(() => assertUnlinked(dir, path)).toThrow('refusing to use');
     }
+  });
+
+  test('may be reached through a link itself', async () => {
+    await symlink('docs', join(dir, 'also'));
+    expect(() => assertUnlinked(join(dir, 'also'), join(dir, 'also', 'voice', 'sample.md'))).not.toThrow();
   });
 });
 

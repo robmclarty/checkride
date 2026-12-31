@@ -131,7 +131,19 @@ describe('the readers in a multi-target run', () => {
     expect(text).toContain('## api:dead');
   });
 
-  test('neither reader follows a link above the output directory, even for its fallback inventory', async () => {
+  test('both readers read an output directory that links to one the repo keeps elsewhere, by its real name', async () => {
+    await mkdir(join(dir, 'build/checks'), { recursive: true });
+    await symlink('build/checks', join(dir, '.check'));
+    await lay({ 'summary.json': JSON.stringify(summaryOf([targetCheck('web', 'dead', { ok: false, exit_code: 1, output_file: 'web/dead.json' })])), 'web/dead.json': dead(1) });
+    const qa = await qaExtract(dir, () => Date.parse(RUN_END_ISO) + 60_000);
+    expect(qa.folds.map((f) => f.name)).toEqual(['web:dead']);
+    expect(renderQa(qa)).toContain('| `build/checks/web/dead.json` |');
+    const report = await triage(dir, envForReaders);
+    expect(report.failing.map((r) => [r.slot, r.raw?.chosen.file])).toEqual([['web:dead', 'web/dead.json']]);
+    expect(renderTriage(report)).toContain('`build/checks/web/dead.json`');
+  });
+
+  test('neither reader follows a link out of the repo above the output directory, even for its fallback inventory', async () => {
     await lay({ 'summary.json': JSON.stringify(summaryOf([targetCheck('web', 'dead')])), 'web/dead.json': dead(1) });
     const repo = join(dir, 'repo');
     await mkdir(repo);

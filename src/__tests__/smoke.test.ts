@@ -1,6 +1,6 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -217,17 +217,37 @@ describe('checkSmoke (real subprocess)', () => {
     expect(probes.every((probe) => existsSync(probe))).toBe(true);
   });
 
-  test.each(['.check', '.check/suites', '.check/suites/evals/smoke-probe.mjs'])('refuses a link at %s before writing or running a probe', async (linked) => {
-    await fixture({ main: 'entry.js' }, { 'entry.js': 'export {};', 'kept/probe.mjs': 'kept' });
-    const path = join(dir, linked);
-    await mkdir(join(path, '..'), { recursive: true });
-    await symlink(join(dir, 'kept', linked.endsWith('.mjs') ? 'probe.mjs' : ''), path);
-    const spawn: SmokeSpawn = () => { throw new Error(`unexpected probe at ${linked}`); };
-    const result = await checkSmoke({ cwd: dir, spawn, scratch: '.check/suites/evals' });
-    expect(result).toMatchObject({ ok: false, stderr: expect.stringContaining('symlink') });
-    expect(await readFile(join(dir, 'kept', 'probe.mjs'), 'utf8')).toBe('kept');
-    expect(existsSync(join(dir, 'kept', 'suites'))).toBe(false);
-    expect(existsSync(join(dir, 'kept', 'evals'))).toBe(false);
+  test.each(['.check', '.check/suites', '.check/suites/evals/smoke-probe.mjs'])('refuses a link out of the repo at %s before writing or running a probe', async (linked) => {
+    await fixture({ main: 'entry.js' }, { 'entry.js': 'export {};' });
+    const elsewhere = await mkdtemp(join(tmpdir(), 'checkride-elsewhere-'));
+    try {
+      await writeFile(join(elsewhere, 'probe.mjs'), 'kept');
+      const path = join(dir, linked);
+      await mkdir(join(path, '..'), { recursive: true });
+      await symlink(join(elsewhere, linked.endsWith('.mjs') ? 'probe.mjs' : ''), path);
+      const spawn: SmokeSpawn = () => { throw new Error(`unexpected probe at ${linked}`); };
+      const result = await checkSmoke({ cwd: dir, spawn, scratch: '.check/suites/evals' });
+      expect(result).toMatchObject({ ok: false, stderr: expect.stringContaining('symlink') });
+      expect(await readFile(join(elsewhere, 'probe.mjs'), 'utf8')).toBe('kept');
+      expect(await readdir(elsewhere)).toEqual(['probe.mjs']);
+    } finally {
+      await rm(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  test.each(['.check', '.check/suites'])('runs its probe through a link at %s to a directory the repo keeps elsewhere, and none below', async (linked) => {
+    await fixture({ main: 'entry.js' }, { 'entry.js': 'export {};', 'kept/note.txt': 'kept' });
+    await mkdir(join(dir, linked, '..'), { recursive: true });
+    await symlink(join(dir, 'kept'), join(dir, linked));
+    const probe = join('evals', 'smoke-probe.mjs');
+    const check = (): ReturnType<typeof checkSmoke> => checkSmoke({ cwd: dir, spawn: realSpawn, scratch: '.check/suites/evals' });
+    expect(await check()).toMatchObject({ ok: true });
+    const at = join(dir, 'kept', linked === '.check' ? 'suites' : '', probe);
+    expect(existsSync(at)).toBe(true);
+    await rm(at);
+    await symlink(join(dir, 'kept', 'note.txt'), at);
+    expect(await check()).toMatchObject({ ok: false, stderr: expect.stringContaining('symlink') });
+    expect(await readFile(join(dir, 'kept', 'note.txt'), 'utf8')).toBe('kept');
   });
 
   test('fails when a module throws on import', async () => {

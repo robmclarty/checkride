@@ -23,11 +23,13 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { assertSeparate, workTree } from '../contain.js';
 import { HARNESS_NAMES, type HarnessName } from '../gate.js';
-import { writeClaudeHooks } from './claude.js';
-import { writeCursorHooks } from './cursor.js';
+import { readInside } from '../read.js';
+import { CLAUDE_FILES, writeClaudeHooks } from './claude.js';
+import { CURSOR_FILES, writeCursorHooks } from './cursor.js';
 import type { HookFile } from './files.js';
-import { HOOK_NAMES, type HookName, type WriteOptions } from './harness.js';
+import { type HarnessFiles, HOOK_NAMES, type HookName, type WriteOptions } from './harness.js';
 
 export { HOOK_NAMES, type HookName };
 
@@ -35,6 +37,12 @@ export { HOOK_NAMES, type HookName };
 const WRITERS: Record<HarnessName, (cwd: string, opts: WriteOptions) => Promise<HookFile[]>> = {
   claude: writeClaudeHooks,
   cursor: writeCursorHooks,
+};
+
+/** Where each harness's hooks sit. */
+const FILES: Record<HarnessName, HarnessFiles> = {
+  claude: CLAUDE_FILES,
+  cursor: CURSOR_FILES,
 };
 
 /** The directory whose presence means a repo is already using that harness. */
@@ -54,6 +62,22 @@ const HARNESS_MARKER: Record<HarnessName, string> = {
  */
 export function detectHarnesses(cwd: string): HarnessName[] {
   return HARNESS_NAMES.filter((h) => h === 'claude' || existsSync(join(cwd, HARNESS_MARKER[h])));
+}
+
+/**
+ * The scripts that a run for the `selected` harnesses may not write another
+ * harness's version over: every one of a selected harness's, and those the
+ * config of any other runs. The names are the same under `.claude` and
+ * `.cursor`, so where one of the two is a link to the other, each pair is one
+ * file, and it can speak only one harness's protocol.
+ */
+function scriptsToKeep(cwd: string, selected: readonly HarnessName[]): string[] {
+  return HARNESS_NAMES.flatMap((h) => {
+    const { configFile, scripts, retired = {} } = FILES[h];
+    if (selected.includes(h)) return [...Object.values(scripts), ...Object.values(retired)];
+    const config = readInside(workTree(cwd), join(cwd, configFile)) ?? '';
+    return Object.values(scripts).filter((file) => config.includes(file));
+  });
 }
 
 /**
@@ -88,10 +112,12 @@ export async function writeHooks(
     ...(opts.hooks ? { hooks: opts.hooks } : {}),
     dryRun: opts.dryRun ?? false,
   };
+  // Check every destination before the first harness updates its registration.
+  const planned = (await Promise.all(harnesses.map((h) => WRITERS[h](cwd, { ...write, dryRun: true })))).flat();
+  assertSeparate(cwd, planned.map((file) => file.path), scriptsToKeep(cwd, harnesses));
+  if (write.dryRun === true) return { files: planned };
   // Concurrent: no two harnesses share a path, and `Promise.all` keeps the
   // reported order tied to the selection rather than to who finished first.
-  // Check every destination before the first harness updates its registration.
-  if (!write.dryRun && harnesses.length > 1) await Promise.all(harnesses.map((h) => WRITERS[h](cwd, { ...write, dryRun: true })));
   const perHarness = await Promise.all(harnesses.map((h) => WRITERS[h](cwd, write)));
   return { files: perHarness.flat() };
 }

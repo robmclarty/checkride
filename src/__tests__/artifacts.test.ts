@@ -251,7 +251,6 @@ describe('statArtifact', () => {
       expect(await statArtifact(check, file, null), file).toBeNull();
     }
     expect((await listArtifacts(check, null)).map((f) => f.file)).toEqual(['lint.json']);
-    expect(await listArtifacts(join(check, 'linked'), null)).toEqual([]);
     expect(await resolveRawOutput(check, 'linked/outside', '../outside.txt', null)).toBeNull();
   });
 
@@ -531,7 +530,7 @@ describe('pruneDroppedTargets (R9, D57)', () => {
     await writeFile(join(out, 'file'), 'not a directory\n');
     await pruneDroppedTargets(out, repo, []);
     expect(existsSync(join(out, 'linked', 'lint.json'))).toBe(true);
-    expect(await statArtifact(join(out, 'linked'), 'lint.json', null)).toBeNull();
+    expect(await statArtifact(out, 'linked/lint.json', null)).toBeNull();
     expect(await statArtifact(out, 'file', null)).not.toBeNull();
     // An output directory one level above the repo puts `<out>/repo` on the repo itself.
     const above = join(repo, '..');
