@@ -275,12 +275,17 @@ function baselineFiles(root: string): string[] {
  * also known by the file it leads to (`baselines`), whatever that is called.
  * The files in a folder a linked `.check` leads to are not known that way,
  * since the repo may keep files of its own there.
+ *
+ * A `..` in the path is read both ways: after the link before it, as the
+ * filesystem does, and by the text alone, as an editor that tidies a path
+ * before it writes does. The guard can't tell which the tool will do.
  */
 function accounting(target: string, root: string, base: string, baselines: readonly string[]): string | undefined {
-  const names = namesOf(fromDirectory(base, target));
-  const [real] = names;
-  const named = names.map((name) => byName(root, name)).find((below) => below !== undefined);
-  return named ?? (baselines.includes(real.toLowerCase()) ? fromRoot(root, real) : undefined);
+  const given = fromDirectory(base, target);
+  const readings = [namesOf(given), namesOf(resolve(given))];
+  const named = readings.flat().map((name) => byName(root, name)).find((below) => below !== undefined);
+  const real = readings.map(([first]) => first).find((path) => baselines.includes(path.toLowerCase()));
+  return named ?? (real === undefined ? undefined : fromRoot(root, real));
 }
 
 /**

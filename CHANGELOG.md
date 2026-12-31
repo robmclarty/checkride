@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+0.28.3 never reached npm: a test that failed only under CI stopped it from
+being published. Coming from 0.28.2 or earlier on npm, read the 0.28.3 notes
+before moving the pin, "Not additive" under Contract above all.
+
+### Fixed
+
+- **Under Cursor, `protect` again denies a write that reaches a baseline or
+  `.check` through a symlink after `..`.** 0.28.3 let one through where the
+  part before `..` was missing, a file or another symlink, as in
+  `missing/../alias.json`. An editor that tidies such a path before it writes
+  would have changed the baseline. If 0.28.3 wrote the hook as a script, run
+  `checkride hooks add protect` again.
+
+### Internal
+
+- The end-to-end tests for a preset package under Yarn's Plug'n'Play let Yarn
+  create a lockfile under CI, where it refuses to by default.
+
 ## [0.28.3] - 2026-12-31
 
 This release changes a surface: read "Not additive" under Contract before

@@ -74,6 +74,9 @@ const CASES: readonly Case[] = [
   { name: 'filePath', payload: callIn('filePath', '.check', 'z'), denies: '.check/z' },
   { name: 'relative_workspace_path', payload: call({ relative_workspace_path: 'checkride.baseline.json' }), denies: 'checkride.baseline.json' },
   { name: 'a path through a symlink into .check/', payload: callIn('file_path', 'alias', 'summary.json'), denies: '.check/summary.json' },
+  { name: 'the same behind a folder that is not there', payload: call({ file_path: 'missing/../alias/summary.json' }), denies: '.check/summary.json' },
+  { name: 'the same behind a file', payload: call({ file_path: 'protect.cjs/../alias/summary.json' }), denies: '.check/summary.json' },
+  { name: 'a source file behind a folder that is not there', payload: call({ file_path: 'missing/../src/a.ts' }), denies: null },
   // A local target's baseline sits at its own root, which only the config names: guarded by its name, at any depth.
   { name: 'a local target’s baseline, absolute', payload: callIn('file_path', 'web', 'checkride.baseline.json'), denies: 'web/checkride.baseline.json' },
   { name: 'a local target’s baseline, relative, two directories down', payload: call({ file_path: 'services/api/checkride.baseline.json' }), denies: 'services/api/checkride.baseline.json' },
@@ -271,6 +274,12 @@ const LINKED_CASES: readonly Case[] = [
   { name: 'the file a named suite’s baseline leads to', payload: call({ file_path: 'config/evals.json' }), denies: 'config/evals.json' },
   { name: 'the parent of a symlink in a baseline link', payload: call({ file_path: 'config/debt.json' }), denies: 'config/debt.json' },
   { name: 'the parent of a symlink in the path given', payload: call({ file_path: 'nested-folder/../quality.json' }), denies: 'config/quality.json' },
+  // An editor may drop the `..` before it writes, and then the link before it is never followed.
+  { name: 'a link to a baseline, behind a folder that is not there', payload: call({ file_path: 'missing/../alias.json' }), denies: 'checkride.baseline.json' },
+  { name: 'a link to a baseline, behind a symlink to another folder', payload: call({ file_path: 'nested-folder/../alias.json' }), denies: 'checkride.baseline.json' },
+  { name: 'a link to a linked .check, behind a symlink out of the project', payload: call({ file_path: 'outside/../reports/summary.json' }), denies: '.check/summary.json' },
+  { name: 'the file a baseline leads to, behind a symlink to another folder', payload: call({ file_path: 'nested-folder/../config/quality.json' }), denies: 'config/quality.json' },
+  { name: 'an ordinary file, behind a symlink to another folder', payload: call({ file_path: 'nested-folder/../src/a.ts' }), denies: null },
   { name: 'the file a lexical parent would have named', payload: call({ file_path: 'debt.json' }), denies: null },
   { name: 'the file a baseline leads to outside the project', payload: call({ file_path: '../shared.json' }), denies: '../shared.json' },
   // The shell goes by the same names.
