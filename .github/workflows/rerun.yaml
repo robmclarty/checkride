@@ -61,8 +61,9 @@ jobs:
 
           red='.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")'
           no_runner='(.runner_name // "") == ""'
-          # Release's last job fails on purpose when a platform's tarball is
-          # missing. That step failing alone is the missing runner's doing.
+          # Release's attest and upload jobs fail on purpose when a platform's
+          # tarball or attestation is missing. A real build or signing failure
+          # will also fail a different step and keep the run red.
           knock_on='[.steps[] | select(.conclusion == "failure") | .name] == ["Fail if a target is missing"]'
           waiting="$(jq -r "$red | select($no_runner) | .name" <<< "$jobs")"
           failed="$(jq -r "$red | select(($no_runner or $knock_on) | not) | .name" <<< "$jobs")"

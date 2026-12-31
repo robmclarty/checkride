@@ -221,18 +221,23 @@ Alpine takes the npm channel, and no Windows build does either.
 
 The binaries attach a few minutes after the release appears. npm is the
 primary channel, so a tag publishes to npm and creates its GitHub release
-without waiting for them, and each platform builds and is tested on its own:
-one that fails is left off, the others still attach, and `SHA256SUMS` lists
-exactly the tarballs the release holds. Check that a platform's tarball is
+without waiting for them. Each platform builds and runs its tests on its
+own runner. Before attaching a tarball, the release workflow verifies its
+attestation against the workflow, the tag and the commit that triggered the
+run. The signed filename and digest must match the platform's tarball.
+It checks the files on the release again before writing `SHA256SUMS`,
+including files from earlier attempts. Check that a platform's tarball is
 there before pointing a script or a pin at it:
 
 ```bash
-gh release view v<version> --repo robmclarty/checkride --json assets --jq '.assets[].name'
+gh release view v<version> --repo robmclarty/checkride --json assets \
+  --jq '.assets[] | select(.state == "uploaded" and .size > 0) | .name'
 ```
 
-A platform missing from that list, and from `SHA256SUMS`, failed its build
-for that release. The release workflow's run for the tag shows which, ends
-red, and can be re-run for the tag from the Actions tab.
+A platform whose build or verification fails stays off the release. The
+others can still ship. The release workflow's run for the tag shows what
+failed and ends red. [Retrying the release](../CONTRIBUTING.md#release-ritual)
+fills the gaps without replacing existing tarballs.
 
 ### Install from a release tarball
 
@@ -245,16 +250,24 @@ curl -fsSLO "$base/checkride-$version-$target.tar.gz"
 curl -fsSLO "$base/SHA256SUMS"
 ```
 
-Verify the download before running it. The checksum says the file is the one
-the release holds, and the attestation says the release workflow built it
-from this repository:
+Verify the download before running it. The checksum identifies the file
+on the release. The attestation ties it to the release workflow and the
+commit the tag names. Confirm the signed filename matches the platform
+you chose. These commands use `jq` and the GitHub CLI.
 
 ```bash
-shasum -a 256 --check --ignore-missing SHA256SUMS   # Linux: sha256sum --check --ignore-missing SHA256SUMS
-gh attestation verify "checkride-$version-$target.tar.gz" --repo robmclarty/checkride
+file="checkride-$version-$target.tar.gz"
+hash=$(shasum -a 256 "$file")   # Linux: hash=$(sha256sum "$file")
+grep -Fx -- "${hash:?}" SHA256SUMS
+commit=$(gh api "repos/robmclarty/checkride/commits/tags/v$version" --jq .sha)
+gh attestation verify "$file" --repo robmclarty/checkride \
+  --signer-workflow robmclarty/checkride/.github/workflows/release.yaml \
+  --source-ref "refs/tags/v$version" --source-digest "${commit:?}" --format json |
+  jq -e --arg file "$file" --arg hash "${hash%% *}" \
+    'any(.[].verificationResult.statement.subject[]; .name == $file and .digest.sha256 == $hash)'
 ```
 
-Then unpack it and put `checkride` on `PATH`:
+Once both checks pass, unpack it and put `checkride` on `PATH`:
 
 ```bash
 tar -xzf "checkride-$version-$target.tar.gz"

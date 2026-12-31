@@ -19,18 +19,19 @@ name: Release
 #     the tarballs and their checksums.
 # A tarball reaches the release only if its binary passed the binary e2e and a
 # run from the packed tarball on its own runner, and printed the version the
-# tag and package.json name. npm is the primary channel, and nothing here
-# holds it or the release back: each target stands alone, the ones that
-# passed are attached with a SHA256SUMS over exactly those, and a target that
-# failed leaves the run red.
+# tag and package.json name, with provenance verified for that commit.
+# npm and the release do not wait for binaries. Each platform ships on
+# its own merits and any failure leaves the run red.
 
 on:
   push:
     tags: ['v[0-9]*']
+  # Dispatch on the tag itself so the signing identity names the source ref
+  # and commit that the build checks out. See CONTRIBUTING.md for retries.
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to create a release for (e.g. v0.5.1)
+        description: Existing tag to release, also selected as the workflow ref
         required: true
         type: string
   # A dry run of the binary jobs, on a pull request that touches what they
@@ -52,6 +53,11 @@ on:
 # None for a job that doesn't name its own.
 permissions: {}
 
+# Two attempts at the same release must not race over its checksums.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     # Never on a pull request's dry run: only a tag, or a manual run, releases.
@@ -60,26 +66,47 @@ jobs:
     permissions:
       contents: write # create the release; no id-token, no npm token
     steps:
+      # Recheck the live tag on retries, even when the release already exists.
+      # The commits endpoint resolves both lightweight and annotated tags.
+      - name: Verify the release tag still points to this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/tags/$GITHUB_REF_NAME" || "$GITHUB_REF_NAME" != v[0-9]* ]]; then
+            echo "::error::run Release on a version tag"
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$INPUT_TAG" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::select the same tag as the workflow ref and tag input"
+            exit 1
+          fi
+          commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$GITHUB_REF_NAME" --jq .sha)"
+          if [ "$commit" != "$GITHUB_SHA" ]; then
+            echo "::error::release tag no longer points to $GITHUB_SHA"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Resolve tag and extract changelog notes
         id: notes
-        # Tag values reach the shell via env, never interpolated into the script,
-        # so a crafted tag name can't inject commands.
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
-          REF_NAME: ${{ github.ref_name }}
         run: |
-          TAG="${INPUT_TAG:-$REF_NAME}"
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          if [ "$TAG" != "v$(jq -r .version package.json)" ]; then
+            echo "::error::release tag does not match package.json"
+            exit 1
+          fi
           # CHANGELOG headings are bracketed and unprefixed (`## [0.5.1] - ...`);
           # the tag carries a leading `v`, so strip it to match.
           VERSION="${TAG#v}"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           NOTES_FILE="$(mktemp)"
           # Print the lines between `## [<version>]` and the next `## ` heading.
           awk -v ver="$VERSION" '
-            $0 ~ "^## \\[" ver "\\]" {found=1; next}
+            $2 == "[" ver "]" && $1 == "##" {found=1; next}
             found && /^## / {exit}
             found {print}
           ' CHANGELOG.md > "$NOTES_FILE"
@@ -92,11 +119,13 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.notes.outputs.tag }}
+          TAG: ${{ github.ref_name }}
           HAS_NOTES: ${{ steps.notes.outputs.has_notes }}
           NOTES_FILE: ${{ steps.notes.outputs.notes_file }}
         run: |
-          if [ "$HAS_NOTES" = "true" ]; then
+          if gh release view "$TAG" > /dev/null; then
+            echo "Release $TAG already exists."
+          elif [ "$HAS_NOTES" = "true" ]; then
             gh release create "$TAG" --title "$TAG" \
               --notes-file "$NOTES_FILE" --verify-tag
           else
@@ -126,21 +155,17 @@ jobs:
           - target: linux-arm64
             runner: ubuntu-24.04-arm
     env:
-      INPUT_TAG: ${{ inputs.tag }}
-      REF_NAME: ${{ github.ref_name }}
       TARGET: ${{ matrix.target }}
     steps:
       # The tag's own commit, on a manual run too: a binary is built from what
       # the tag froze, never from the default branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       # A pull request's dry run has no tag, so the steps below measure the
-      # binary against package.json's own version. A workflow's `env` outranks
-      # a value written to GITHUB_ENV, hence a name of its own, read only
-      # where neither a manual run's tag nor a pushed tag is there.
+      # binary against package.json's own version.
       - name: Take the dry run's version from package.json
         if: ${{ github.event_name == 'pull_request' }}
         run: |
@@ -191,7 +216,7 @@ jobs:
       - name: Verify the tag, package.json and the binary agree on the version
         run: |
           set -euo pipefail
-          tag="${INPUT_TAG:-${DRY_TAG:-$REF_NAME}}"
+          tag="${DRY_TAG:-$GITHUB_REF_NAME}"
           package="$(node -p "require('./package.json').version")"
           binary="$(./.sea/checkride --version)"
           echo "tag=$tag package.json=$package binary=$binary"
@@ -214,7 +239,7 @@ jobs:
         id: pack
         run: |
           set -euo pipefail
-          tag="${INPUT_TAG:-${DRY_TAG:-$REF_NAME}}"
+          tag="${DRY_TAG:-$GITHUB_REF_NAME}"
           tarball="checkride-${tag#v}-$TARGET.tar.gz"
           stage="$RUNNER_TEMP/stage"
           mkdir -p "$stage"
@@ -230,7 +255,7 @@ jobs:
           TARBALL: ${{ steps.pack.outputs.tarball }}
         run: |
           set -euo pipefail
-          tag="${INPUT_TAG:-${DRY_TAG:-$REF_NAME}}"
+          tag="${DRY_TAG:-$GITHUB_REF_NAME}"
           unpacked="$RUNNER_TEMP/unpacked"
           mkdir -p "$unpacked"
           tar -xzf "$RUNNER_TEMP/$TARBALL" -C "$unpacked"
@@ -266,11 +291,11 @@ jobs:
 
   attest:
     name: attest (${{ matrix.target }})
-    needs: binaries
+    needs: [release, binaries]
     # Each target stands alone: one that failed to build has no tarball, and
     # must not keep the others from being attested. Never on a pull request's
     # dry run, which signs nothing.
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.release.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       id-token: write # the OIDC identity the attestation is signed with
@@ -282,109 +307,157 @@ jobs:
     steps:
       # No checkout and no install: this job runs nothing from the repo, so
       # nothing a dependency does can sign with this workflow's identity.
-      # A pattern, and allowed to fail, so a target with no tarball is told
-      # apart below from one whose attestation broke.
+      # A pattern matches nothing when a runner was missing. A download
+      # error instead fails this step, so no partial file can be signed.
       - name: Download the tarball
-        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: binary-${{ matrix.target }}
           path: tarball
           merge-multiple: true
 
-      - name: Look for the tarball
+      # rerun.yaml recognizes this step if no runner took the build.
+      - name: Fail if a target is missing
         id: have
         env:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          found=false
-          for file in tarball/checkride-*-"$TARGET".tar.gz; do
-            if [ -f "$file" ]; then found=true; fi
-          done
-          echo "found=$found" >> "$GITHUB_OUTPUT"
-          if [ "$found" = false ]; then
-            echo "::warning::no $TARGET tarball to attest: its build failed"
+          file="tarball/checkride-${GITHUB_REF_NAME#v}-$TARGET.tar.gz"
+          if [ ! -f "$file" ]; then
+            echo "::error::no $file to attest"
+            exit 1
           fi
+          echo "tarball=$file" >> "$GITHUB_OUTPUT"
 
-      # One attestation per tarball, over its sha256: `gh attestation verify
-      # <tarball> --repo robmclarty/checkride` checks a download against it.
       - name: Attest build provenance
-        if: steps.have.outputs.found == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: tarball/*.tar.gz
+          subject-path: ${{ steps.have.outputs.tarball }}
 
   upload:
     name: attach binaries to the release
-    # npm is the primary channel and binaries never hold it back, so this runs
-    # whatever the other jobs did: every tarball that passed its own tests is
-    # attached, and SHA256SUMS covers exactly the tarballs the release then
-    # holds. It runs even if `release` failed because the release already
-    # exists (a manual re-run for a tag released earlier): the first step
-    # requires the release itself, whichever run created it. A target that
-    # failed has already failed its own job, and the last step fails this one
-    # too, so a run with a platform missing ends red for a human to see.
+    # One platform can fail while the others ship. The matrix verdict alone
+    # cannot decide which files to attach, so verify each separately.
     needs: [release, binaries, attest]
-    # Never on a pull request's dry run, which has no release to attach to.
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.release.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
-      contents: write # attach assets to the release; no id-token here
+      contents: write # attach assets to the release
+      attestations: read # verify them without permission to sign
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      INPUT_TAG: ${{ inputs.tag }}
-      REF_NAME: ${{ github.ref_name }}
     steps:
-      - name: Require the release
-        run: |
-          set -euo pipefail
-          gh release view "${INPUT_TAG:-$REF_NAME}" > /dev/null
-
       - name: Download the tarballs
-        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: binary-*
           path: assets
           merge-multiple: true
 
-      - name: Attach the tarballs that were built
+      - name: Verify and attach the tarballs and their checksums
         id: attach
         run: |
           set -euo pipefail
-          tag="${INPUT_TAG:-$REF_NAME}"
-          mkdir -p assets
-          missing=""
-          for target in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do
-            tarball="assets/checkride-${tag#v}-$target.tar.gz"
-            if [ -f "$tarball" ]; then
-              gh release upload "$tag" "$tarball" --clobber
-            else
-              missing="$missing $target"
+          tag="$GITHUB_REF_NAME"
+          # A retry of this job alone reuses the earlier release verdict.
+          commit="$(gh api "repos/$GH_REPO/commits/tags/$tag" --jq .sha)"
+          if [ "$commit" != "$GITHUB_SHA" ]; then
+            echo "::error::release tag no longer points to $GITHUB_SHA"
+            exit 1
+          fi
+          verify_tarball() {
+            # The CLI verifies the digest, but the same commit signs all four
+            # platforms. Match the name and digest on the very same subject.
+            local hash
+            hash="$(sha256sum "$1")" || return 1
+            gh attestation verify "$1" --repo "$GH_REPO" \
+              --signer-workflow "$GH_REPO/.github/workflows/release.yaml" \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --format json |
+              jq -e --arg file "${1##*/}" --arg hash "${hash%% *}" '
+                any(.[].verificationResult.statement.subject[];
+                  .name == $file and .digest.sha256 == $hash)
+              ' > /dev/null
+          }
+
+          # GitHub can leave a zero-byte "starter" asset after a failed
+          # upload. Never overwrite it or count it as a published file.
+          asset_state() {
+            jq -r --arg file "$1" '
+              first(.assets[] | select(.name == $file) |
+                if .state == "uploaded" and .size > 0 then "uploaded" else "incomplete" end)
+              // "missing"
+            ' <<< "$assets"
+          }
+          incomplete() {
+            echo "::error::$tag has an incomplete $1. Inspect the release, remove only a confirmed empty starter asset by hand, then rerun Release."
+          }
+
+          # On a retry, leave existing files in place and fill only the gaps.
+          assets="$(gh release view "$tag" --json assets)"
+          targets=(darwin-arm64 darwin-x64 linux-arm64 linux-x64)
+          failed=0
+          for target in "${targets[@]}"; do
+            file="checkride-${tag#v}-$target.tar.gz"
+            state="$(asset_state "$file")"
+            if [ "$state" != missing ] || [ ! -f "assets/$file" ]; then continue; fi
+            if ! verify_tarball "assets/$file"; then
+              echo "::error::could not verify provenance for $target"
+            elif ! gh release upload "$tag" "assets/$file"; then
+              echo "::error::upload failed for $target"
+              failed=1
             fi
+          done
+
+          # Check the files actually published, including earlier attempts.
+          # A broken upload doesn't block the other platforms. An unverified
+          # published tarball stops the checksum refresh.
+          assets="$(gh release view "$tag" --json assets)"
+          missing=""
+          files=()
+          mkdir held
+          for target in "${targets[@]}"; do
+            file="checkride-${tag#v}-$target.tar.gz"
+            state="$(asset_state "$file")"
+            if [ "$state" != uploaded ]; then
+              if [ "$state" = incomplete ]; then incomplete "$file"; failed=1; fi
+              missing="$missing $target"
+              continue
+            fi
+            gh release download "$tag" --pattern "$file" --dir held
+            if ! verify_tarball "held/$file"; then
+              echo "::error::published $file failed provenance verification. Review it before retrying."
+              exit 1
+            fi
+            files+=("$file")
           done
           echo "missing=$missing" >> "$GITHUB_OUTPUT"
 
-      # Over what the release holds, downloaded back: on a re-run that rebuilt
-      # only some targets, the others' tarballs are still there and still
-      # listed, and a release with no tarball gets no SHA256SUMS.
-      - name: Write and attach SHA256SUMS
-        run: |
-          set -euo pipefail
-          tag="${INPUT_TAG:-$REF_NAME}"
-          count="$(gh release view "$tag" --json assets --jq '[.assets[].name | select(test("^checkride-.*\\.tar\\.gz$"))] | length')"
-          if [ "$count" = 0 ]; then
-            echo "::warning::the release holds no tarball, so no SHA256SUMS was written"
-            exit 0
+          # Refresh only the generated list. If a previous list contains a
+          # line this run cannot confirm, leave it for a maintainer to review.
+          state="$(asset_state SHA256SUMS)"
+          if [ "$state" = incomplete ]; then incomplete SHA256SUMS; exit 1; fi
+          if [ "${#files[@]}" -gt 0 ]; then
+            cd held
+            sha256sum "${files[@]}" > SHA256SUMS
+            cat SHA256SUMS
+            if [ "$state" = missing ]; then
+              gh release upload "$tag" SHA256SUMS
+            else
+              gh release download "$tag" --pattern SHA256SUMS --dir previous
+              while IFS= read -r line || [ -n "$line" ]; do
+                if ! grep -Fxq -- "$line" SHA256SUMS; then
+                  echo "::error::existing SHA256SUMS disagrees with the verified downloads. Review it before retrying."
+                  exit 1
+                fi
+              done < previous/SHA256SUMS
+              if ! cmp -s previous/SHA256SUMS SHA256SUMS; then
+                gh release upload "$tag" SHA256SUMS --clobber
+              fi
+            fi
           fi
-          mkdir held
-          gh release download "$tag" --pattern 'checkride-*.tar.gz' --dir held
-          cd held
-          LC_ALL=C sha256sum checkride-*.tar.gz > SHA256SUMS
-          cat SHA256SUMS
-          gh release upload "$tag" SHA256SUMS --clobber
+          exit "$failed"
 
       - name: Fail if a target is missing
         env:

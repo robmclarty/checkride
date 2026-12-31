@@ -245,13 +245,11 @@ and 5; step 4 is still by hand.
      on a native runner for each of `darwin-arm64`, `darwin-x64`,
      `linux-x64` and `linux-arm64`, runs the binary e2e and a smoke test of
      the packed tarball there, and fails unless the tag, `package.json` and
-     the version the binary prints are equal. Separate jobs then attest each
-     `checkride-<version>-<os>-<arch>.tar.gz` and attach them, with
-     `SHA256SUMS`, to the release. Binaries never hold the npm publish or
-     the release back, and each target stands alone: the tarballs that
-     passed attach, `SHA256SUMS` lists exactly the ones the release holds,
-     and a target that failed leaves the run red. A manual run with a `tag`
-     input rebuilds and re-attaches them for a tag released earlier.
+     the version the binary prints are equal. Separate jobs attest each
+     tarball and verify its provenance against this workflow, the tag and
+     the commit that started the run before attaching it. A platform that
+     fails leaves the run red. The others still ship. The upload job
+     verifies every tarball on the release before writing `SHA256SUMS`.
 
    One-time setup, both required for the first run: **npmjs.com** — package
    settings → Trusted Publisher → GitHub Actions, repository
@@ -261,12 +259,26 @@ and 5; step 4 is still by hand.
 7. Approve the paused `publish` run, then smoke-test the published package
    (`npx checkride@latest --version`). A few minutes later, check the
    `release.yaml` run is green and the release page holds four tarballs and
-   `SHA256SUMS`
-   (`gh attestation verify <tarball> --repo robmclarty/checkride` checks one).
+   `SHA256SUMS`. [Verify a download](./docs/distribution.md#install-from-a-release-tarball)
+   against the tag and its commit.
    A red run names the target that failed; re-run it for the tag. When it's
    red because GitHub had no runner for a job, wait first:
    [.github/workflows/rerun.yaml](./.github/workflows/rerun.yaml) asks for
-   that job again, up to five attempts in all.
+   that job again, up to five attempts in all. A retry keeps the original
+   commit and fills in missing platforms without replacing existing tarballs.
+   To start a fresh run, use
+   `gh workflow run release.yaml --ref vX.Y.Z -f tag=vX.Y.Z`. Both values
+   must name the same existing tag so the attestation identifies the
+   commit that was built.
+
+   If GitHub interrupts an upload it can leave an empty asset in the
+   [`starter` state](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset).
+   The workflow still uploads the other platforms. Inspect the assets with
+   `gh release view vX.Y.Z --json assets --jq '.assets[] | [.name,.state,.size]'`.
+   Remove only a confirmed empty `starter` asset by hand before retrying.
+   A retry checks every published tarball and refreshes `SHA256SUMS` only
+   when the new list preserves every existing checksum. Investigate a
+   mismatch before making any changes to the release.
 
 ## Succession
 

@@ -58,7 +58,7 @@ describe('the re-run workflow', () => {
 
   test('forgives one failed step by name, and Release still has it', () => {
     expect(script).toContain(`["${MISSING_TARGET}"]`);
-    expect(workflow('release.yaml').jobs['upload']?.steps.map((step) => step.name)).toContain(MISSING_TARGET);
+    for (const job of ['attest', 'upload']) expect(workflow('release.yaml').jobs[job]?.steps.map((step) => step.name)).toContain(MISSING_TARGET);
   });
 });
 
@@ -105,7 +105,11 @@ describe.skipIf(skip)('the re-run workflow’s script', () => {
   });
 
   test('asks again when Release is also red for the tarball that job left missing, as in v0.27.5', () => {
-    expect(decide([passed('release'), noRunner('binary (darwin-arm64)'), passed('binary (linux-x64)'), failedAt('attach', MISSING_TARGET)]).asked).toBe(true);
+    expect(decide([passed('release'), noRunner('binary (darwin-arm64)'), passed('binary (linux-x64)'), failedAt('attest (darwin-arm64)', MISSING_TARGET), failedAt('attach', MISSING_TARGET)]).asked).toBe(true);
+  });
+
+  test('leaves a failed attestation red even when another platform got no runner', () => {
+    expect(decide([noRunner('binary (darwin-arm64)'), failedAt('attest (linux-x64)', 'Attest build provenance'), failedAt('attach', MISSING_TARGET)]).asked).toBe(false);
   });
 
   test('leaves a run alone when a job that ran has failed, even beside one that got no runner', () => {
@@ -119,7 +123,7 @@ describe.skipIf(skip)('the re-run workflow’s script', () => {
   });
 
   test('leaves Release alone when attaching failed at any other step', () => {
-    expect(decide([noRunner('binary (darwin-arm64)'), failedAt('attach', 'Attach the tarballs that were built')]).asked).toBe(false);
+    expect(decide([noRunner('binary (darwin-arm64)'), failedAt('attach', 'Verify and attach the tarballs and their checksums')]).asked).toBe(false);
   });
 
   test('leaves Release alone when a tarball is missing though every job got a runner', () => {
