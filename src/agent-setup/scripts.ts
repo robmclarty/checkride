@@ -622,17 +622,29 @@ const MARKER_DIR = posix.dirname(DIRTY_MARKER);
  * read it: `.check` may be a link, but one that leads out of the work tree gets
  * no file. `top` is the nearest directory up that holds a `.git`, else the
  * project's own, as `workTree` in `../contain.ts` finds it. The last `/` comes
- * off `here`, so a project at `/` itself is matched like any other. Each line
+ * off `here`, so a project at `/` itself is matched like any other. A link
+ * can't claim another repository's marker or a file git tracks. Run git at
+ * the top even when the hook sets GIT_DIR, as the gate does. Each line
  * is a whole command, so they join with a newline in a script and a `;` in a
  * config.
  */
 export const MARK_EDIT: readonly string[] = [
-  `mkdir -p ${MARKER_DIR}`,
-  'here=$(pwd -P)',
+  `mkdir -p ${MARKER_DIR} || exit 0`,
+  `[ ! -L ${DIRTY_MARKER} ] || exit 0`,
+  `if [ ! -L ${MARKER_DIR} ]; then touch ${DIRTY_MARKER}; exit 0; fi`,
+  'here=$(pwd -P) || exit 0',
   'here=${here%/}',
   'top=$here',
   'until [ -z "$top" ] || [ -e "$top/.git" ] || [ -L "$top/.git" ]; do top=${top%/*}; done',
-  `case "$(cd ./${MARKER_DIR} && pwd -P)/" in "\${top:-$here}"/*) [ -L ${DIRTY_MARKER} ] || touch ${DIRTY_MARKER};; esac`,
+  `out=$(cd ./${MARKER_DIR} && pwd -P) || exit 0`,
+  'root=${top:-$here}',
+  'case "$out/" in "$root"/*) ;; *) exit 0;; esac',
+  `marker="$out/${posix.basename(DIRTY_MARKER)}"`,
+  'rel=${marker#"$root"/}',
+  'case "/$rel" in */.[gG][iI][tT]/*) exit 0;; esac',
+  'while [ "$out" != "$root" ] && [ -n "$out" ]; do if [ -e "$out/.git" ] || [ -L "$out/.git" ]; then exit 0; fi; out=${out%/*}; done',
+  `if [ -n "$top" ]; then tracked=$(git -C "$top" ls-files -- ":(icase,literal)$rel" 2>/dev/null) || { [ ! -e ${DIRTY_MARKER} ] || exit 0; }; [ -z "$tracked" ] || exit 0; fi`,
+  `touch ${DIRTY_MARKER}`,
 ];
 
 /**
