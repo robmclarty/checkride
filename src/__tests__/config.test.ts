@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,7 @@ import { ADAPTERS, SLOTS } from '../adapters.js';
 import type { Adapter } from '../adapters.js';
 import { runCli } from '../cli.js';
 import type { CheckrideConfig, CustomCheck, ResolvedCheck, SlotConfig, UseConfig } from '../config.js';
-import { CONFIG_KEYS, configSchemaUrl, configuredSlots, loadConfig, loadConfigFile, resolveChecks } from '../config.js';
+import { CONFIG_KEYS, configSchemaUrl, configuredSlots, holdsLocalFile, loadConfig, loadConfigFile, resolveChecks } from '../config.js';
 import { isRecord } from '../json.js';
 import { PACKS } from '../packs/index.js';
 import { schemaRulesProblem } from '../schema/index.js';
@@ -1838,6 +1838,24 @@ describe('loadConfig', () => {
       JSON.stringify({ extends: '@acme/preset', checks: { lint: 'biome' } }),
     );
     expect(loadConfig(dir)).toEqual({ checks: { spell: false, lint: 'biome' } });
+  });
+
+  test('a config that links to a file elsewhere in the repo finds its presets beside the link', async () => {
+    const put = async (file: string, config: unknown): Promise<void> => {
+      await mkdir(dirname(join(dir, file)), { recursive: true });
+      await writeFile(join(dir, file), JSON.stringify(config));
+    };
+    await put('.git/HEAD', {});
+    await put('shared/config.json', { extends: ['./base.json', 'preset'] });
+    await put('shared/base.json', { checks: { lint: 'eslint' } });
+    await put('web/base.json', { checks: { lint: 'biome' } });
+    await put('web/node_modules/preset/package.json', { main: 'index.json' });
+    await put('web/node_modules/preset/index.json', { checks: { spell: false } });
+    await symlink('../shared/config.json', join(dir, 'web/checkride.config.json'));
+    const found = { checks: { lint: 'biome', spell: false } };
+    expect(loadConfig(join(dir, 'web'))).toEqual(found);
+    expect(loadConfigFile(join(dir, 'web/checkride.config.json'), dir)).toEqual(found);
+    expect(holdsLocalFile(join(dir, 'web'))).toBe(false);
   });
 
   test('merges an extends array left-to-right, local winning last', async () => {

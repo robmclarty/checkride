@@ -6,8 +6,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-This release undoes part of 0.28.2, which refused more symlinks than it had
-to. If you skipped that version, read its notes too.
+This release changes a surface: read "Not additive" under Contract before
+moving the pin. It undoes part of 0.28.2, which refused more symlinks than it
+had to. If you skipped that version, read its notes too.
 
 ### Fixed
 
@@ -29,8 +30,15 @@ to. If you skipped that version, read its notes too.
   read from the archive Yarn keeps it in, by default in your home folder. Only
   a process Yarn starts can find it, so run `yarn checkride`. Started another
   way, checkride exits 2 and says to run it like that.
+- **A config that is a symlink finds its relative `extends` beside the link
+  again.** 0.28.2 looked for them beside the file the link names.
 
 ### Contract
+
+#### Not additive
+
+- A config that is a symlink finds its relative `extends` beside the link, and
+  not beside the file it names, where 0.28.2 looked.
 
 #### Additive
 

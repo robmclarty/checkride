@@ -1068,6 +1068,9 @@ own package and the packages that package depends on, and no other file outside
 the work tree. A package that `link:` or `portal:` takes to a folder outside
 is refused.
 
+A config that is a symlink finds its relative `extends` beside the link. A
+local target's file finds them beside the file the link names.
+
 **`--defaults <path>` and `CHECKRIDE_DEFAULTS` layer a config below
 detection.** Run and `doctor` read the named file as a defaults layer, which
 fills only what the repo leaves empty. A slot that no entry of the repo's

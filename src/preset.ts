@@ -121,7 +121,7 @@ export function presetFile(from: string, spec: string, file: boolean, top: strin
   if (file) return pathPreset(resolve(dirname(from), spec), locate);
   const pkg = packageName(spec);
   if (pkg === null) return null;
-  for (const dir of dirsUpTo(dirname(from), top)) {
+  for (const dir of dirsUpTo(realPath(dirname(from)), top)) {
     const root = locate(join(dir, 'node_modules', pkg.name));
     if (root !== null) return packagePreset(root, pkg.key, locate);
   }

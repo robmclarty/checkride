@@ -24,7 +24,7 @@
  */
 
 import { lstatSync, readFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 
 import type { Adapter, AdapterOptions, Order, SchemaRule as SchemaRuleFields, Slot, TableSignal } from './adapters.js';
 import { SCHEMA_SLOT, SLOTS } from './adapters.js';
@@ -930,15 +930,16 @@ function assertExtendsEntry(spec: unknown, chain: Chain): asserts spec is string
 
 /**
  * Resolve and left-to-right merge every base config named in `specs`, which
- * the file at `absPath` extends. A local target's file takes from each only
- * what such a file may hold ({@link heldByLocal}).
+ * the file at `absPath` extends, each looked for `from` that file's path. A
+ * local target's file takes from each only what such a file may hold
+ * ({@link heldByLocal}).
  */
-function resolveExtends(specs: readonly unknown[], absPath: string, chain: Chain): Merged {
+function resolveExtends(specs: readonly unknown[], absPath: string, chain: Chain, from: string = absPath): Merged {
   const { label, root } = chain;
   let merged = unmoved({});
   for (const spec of specs) {
     assertExtendsEntry(spec, chain);
-    const { path: baseAbs, chain: within } = presetPath(absPath, spec, chain);
+    const { path: baseAbs, chain: within } = presetPath(from, spec, chain);
     const base = resolveConfigFile(baseAbs, { ...within, stack: [...chain.stack, absPath], label: relative(process.cwd(), baseAbs) });
     const problem = presetProblem(base.keys, spec, label) ?? presetIncludeProblem(base.keys, spec, chain);
     if (problem !== null) invalidConfig(problem, undefined, root);
@@ -984,7 +985,7 @@ const NOT_THROUGH_YARN = "Yarn's Plug'n'Play keeps this repo's packages, and onl
 /** The package `spec` names for the file at `from`, where a map Yarn loaded places it. */
 function placedByYarn(from: string, spec: string, chain: Chain): YarnPackage | null {
   if (isFilePath(spec)) return null;
-  return yarnPackage(chain.yarn?.issuer ?? from, spec);
+  return yarnPackage(chain.yarn?.issuer ?? join(realPath(dirname(from)), basename(from)), spec);
 }
 
 /**
@@ -1019,16 +1020,18 @@ function presetPath(from: string, spec: string, chain: Chain): { path: string; c
  * reported as it's read, before presets merge in, so a warning names the file
  * that holds the key, the repo's own or a preset. Each preset of a repo's
  * config has its tool picks placed where they can run ({@link placedPicks});
- * the repo's own stay where it wrote them.
+ * the repo's own stay where it wrote them. `from` is the path a command knows
+ * the root config by, where `absPath` is the file a link there leads to: its
+ * presets are found beside the link.
  */
-function resolveConfigFile(absPath: string, chain: Chain): Merged {
+function resolveConfigFile(absPath: string, chain: Chain, from: string = absPath): Merged {
   if (chain.stack.includes(absPath)) {
     invalidConfig(`circular extends: ${[...chain.stack, absPath].map((p) => relative(process.cwd(), p)).join(' -> ')}`, undefined, chain.root);
   }
   const parsed = parseConfigJson(absPath, chain);
   if (chain.warn !== undefined) for (const warning of keyWarnings(parsed, chain)) chain.warn(warning);
   const { extends: ext, ...own } = parsed;
-  const presets = resolveExtends(normalizeExtends(ext), absPath, rootedChain(chain, own));
+  const presets = resolveExtends(normalizeExtends(ext), absPath, rootedChain(chain, own), from);
   return chain.repo === undefined || chain.stack.length === 0 ? laidOver(presets, unmoved(own)) : extending(presets, own, chain.repo);
 }
 
@@ -1458,9 +1461,10 @@ export function composedConfig(config: CheckrideConfig | null, cwd: string, suit
  */
 export function loadConfig(cwd: string, warn?: ConfigWarning, file: string = CONFIG_FILE): CheckrideConfig | null {
   const chain = rootChain(file, cwd, warn);
-  const path = configSource(resolve(cwd, file), chain);
-  if (path === null) return null;
-  return validated(resolveConfigFile(path, chain).keys, cwd, file, { file, ...(warn === undefined ? {} : { warn }) });
+  const path = resolve(cwd, file);
+  const at = configSource(path, chain);
+  if (at === null) return null;
+  return validated(resolveConfigFile(at, chain, path).keys, cwd, file, { file, ...(warn === undefined ? {} : { warn }) });
 }
 
 /** The root config itself gets the same check as a file it includes. */
@@ -1478,7 +1482,7 @@ function configSource(path: string, chain: Chain): string | null {
 function namedSource(path: string, chain: Chain): Record<string, unknown> {
   const at = configSource(path, chain);
   if (at === null) invalidConfig('file not found', undefined, chain.root);
-  return resolveConfigFile(at, chain).keys;
+  return resolveConfigFile(at, chain, path).keys;
 }
 
 /**
@@ -1488,8 +1492,9 @@ function namedSource(path: string, chain: Chain): Record<string, unknown> {
  */
 export function holdsLocalFile(cwd: string): boolean {
   const chain = rootChain(CONFIG_FILE, cwd);
-  const path = configSource(resolve(cwd, CONFIG_FILE), chain);
-  return path !== null && resolveConfigFile(path, chain).keys['lang'] !== undefined;
+  const path = resolve(cwd, CONFIG_FILE);
+  const at = configSource(path, chain);
+  return at !== null && resolveConfigFile(at, chain, path).keys['lang'] !== undefined;
 }
 
 /**
