@@ -126,10 +126,7 @@ describe('signal forwarding (SIGINT, SIGTERM, SIGHUP, SIGQUIT)', () => {
       // pattern): the grandchild records its pid, both hang until killed. It
       // prints a line first, so its capture is there to be written as it dies.
       const pidFile = join(dir, 'gc.pid');
-      await writeFile(
-        join(dir, 'gc.js'),
-        `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`,
-      );
+      await writeFile(join(dir, 'gc.js'), liveChild(pidFile));
       await writeFile(
         join(dir, 'wrap.js'),
         `console.log('partial'); require('node:child_process').spawn(process.execPath, [${JSON.stringify(join(dir, 'gc.js'))}], { stdio: 'ignore' }); setInterval(() => {}, 1000);`,
@@ -188,7 +185,7 @@ describe('a fatal signal that arrives twice', () => {
 
   async function startStubbornRun(): Promise<{ proc: ReturnType<typeof spawn>; exited: Promise<string | null>; checkPid: number }> {
     const pidFile = join(dir, 'stubborn.pid');
-    await writeFile(join(dir, 'stubborn.js'), `process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
+    await writeFile(join(dir, 'stubborn.js'), `process.on('SIGTERM', () => {}); ${liveChild(pidFile)}`);
     await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'victim' }));
     await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({
       checks: { links: false, stubborn: { command: 'node', args: [join(dir, 'stubborn.js')] } },
@@ -218,6 +215,15 @@ describe('a fatal signal that arrives twice', () => {
     await expectGone(checkPid);
   }, 30_000);
 });
+
+/** Publish the pid only once it is complete. A reader can spot an empty file between open and write. */
+function liveChild(file: string): string {
+  return `const fs = require('node:fs');
+const file = ${JSON.stringify(file)};
+fs.writeFileSync(file + '.tmp', String(process.pid));
+fs.renameSync(file + '.tmp', file);
+setInterval(() => {}, 1000);`;
+}
 
 /** Poll for `file`, and read the pid a script wrote into it. */
 async function pidIn(file: string): Promise<number> {
@@ -301,7 +307,7 @@ describe('a signal to a command that starts a run of its own', () => {
       // run it started is a tree of its own, so it has to be told.
       const pidFile = join(dir, 'slow.pid');
       const deaf = check === 'a stubborn check' ? "process.on('SIGTERM', () => {}); " : '';
-      await writeFile(join(dir, 'slow.js'), `${deaf}require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
+      await writeFile(join(dir, 'slow.js'), `${deaf}${liveChild(pidFile)}`);
       await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'victim', scripts: { check: `node ${JSON.stringify(CLI)}` } }));
       await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({
         checks: { links: false, slow: { command: 'node', args: [join(dir, 'slow.js')] } },
