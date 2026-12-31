@@ -238,6 +238,18 @@ describe('the files a run can replace', () => {
       expect(await readFile(report, 'utf8')).toBe('mine');
     });
 
+    test.each([0, 42])('a check that redirects .check before exiting %i cannot redirect the run’s writes', async (status) => {
+      await mkdir(join(cwd, 'after'));
+      await writeFile(join(cwd, 'after/summary.json'), 'mine');
+      await writeFile(join(cwd, 'after/probe.stdout.txt'), 'also mine');
+      git('add', 'after');
+      const rotate = `const fs = require('node:fs'); fs.unlinkSync('.check'); fs.symlinkSync('after', '.check'); console.log('done'); process.exitCode = ${status};`;
+      await config({ checks: { probe: { ...probe, args: ['-e', rotate], skipExitCode: 42 } } });
+      expect(await run('--only', 'probe')).toMatchObject({ code: 2, error: expect.stringContaining('output directory changed') });
+      expect(await readFile(join(cwd, 'after/summary.json'), 'utf8')).toBe('mine');
+      expect(await readFile(join(cwd, 'after/probe.stdout.txt'), 'utf8')).toBe('also mine');
+    });
+
     test('a nested repository under the linked directory keeps its own tracked files', async () => {
       const file = 'child/probe.json';
       await config({ checks: { probe: { ...probe, outputFile: file } } });

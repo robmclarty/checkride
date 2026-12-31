@@ -55,12 +55,14 @@ function externalRoot(path: string): string {
  * reading old results or creating it. In the work tree of `cwd` a link may
  * lead to it as long as it stays there, so `.check` can be a link to a
  * directory the repo keeps elsewhere. Outside the work tree no link may be on
- * the way, since the directory it leads to could be anyone's.
+ * the way, since the directory it leads to could be anyone's. Return the
+ * destination so a run can recognize a link that changes between checks.
  */
-export function assertOutputDirectory(cwd: string, out: string): void {
+export function assertOutputDirectory(cwd: string, out: string): string {
   const path = resolve(out);
-  if (underRoot(workTree(cwd), path)) writablePath(cwd, path, 'directory');
-  else assertUnlinked(externalRoot(path), path, 'directory');
+  if (underRoot(workTree(cwd), path)) return writablePath(cwd, path, 'directory');
+  assertUnlinked(externalRoot(path), path, 'directory');
+  return path;
 }
 
 /**

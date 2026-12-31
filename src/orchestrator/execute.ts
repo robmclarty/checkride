@@ -119,6 +119,9 @@ async function persistOutput(ctx: RunContext, place: Place, adapter: Adapter, ou
 async function clearSlotOutputs(ctx: RunContext, place: Place, adapter: Adapter, claimed: Set<string>): Promise<void> {
   const stale = checkDestinations(ctx, place, adapter).filter((path) => !claimed.has(path));
   if (adapter.outputFile) claimed.add(join(place.dir, adapter.outputFile));
+  // Create a target's directory only after checking the path. A previous
+  // check could have changed the link since the run started.
+  if (place.dir !== ctx.out) await mkdir(place.dir, { recursive: true });
   await Promise.all(stale.map((path) => rm(path, { force: true })));
 }
 
@@ -585,9 +588,6 @@ function maskFields(mask: MaskResult): Pick<SummaryCheck, 'baselined' | 'new_cou
 async function runOneCheck(r: ResolvedCheck, adapter: Adapter, place: Place, ctx: RunContext, claimed: Set<string>): Promise<CheckResult> {
   const name = checkName(r);
   ctx.progress.started(name);
-  // A target's directory is made as its first check starts, since its tools
-  // may write their own reports there through `{out}`.
-  if (place.dir !== ctx.out) await mkdir(place.dir, { recursive: true });
   // Wipe this slot's stale artifacts before it runs, so a leaner re-run
   // can't leave last run's output behind as authoritative — and so any artifact
   // the tool writes during *this* run (for example `test.json`) survives.

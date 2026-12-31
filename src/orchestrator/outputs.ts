@@ -62,9 +62,16 @@ function toolDirectories(out: string, place: Place, adapter: Adapter): void {
   if (adapter.name === 'cargo-mutants') assertUnlinked(out, join(place.dir, 'mutants.out'), 'directory');
 }
 
+/** A link swapped by a build must not carry the first directory's permissions into the second. */
+function checkRoot(ctx: RunContext): void {
+  if (assertOutputDirectory(ctx.cwd, ctx.out) !== ctx.outRoot) {
+    throw new Error(`refusing to use ${ctx.out}: the output directory changed during the run. Retry with a stable directory.`);
+  }
+}
+
 /** Recheck the whole path immediately before clearing the slot. */
 export function checkDestinations(ctx: RunContext, place: Place, adapter: Adapter): string[] {
-  assertOutputDirectory(ctx.cwd, ctx.out);
+  checkRoot(ctx);
   toolDirectories(ctx.out, place, adapter);
   return slotFiles(adapter, place).map((file) => destination(ctx, place.prefix + file));
 }
@@ -131,7 +138,7 @@ export function recordOutput(ctx: RunContext, file: string): void {
 
 /** Include a test runner's direct report when it produced one. */
 export function recordReport(ctx: RunContext, place: Place, adapter: Adapter): void {
-  assertOutputDirectory(ctx.cwd, ctx.out);
+  checkRoot(ctx);
   if (writesReport(adapter)) recordOutput(ctx, `${place.prefix}${adapter.slot}.json`);
 }
 
@@ -149,7 +156,7 @@ function destinations(ctx: RunContext, selected: readonly ResolvedCheck[], diges
 
 /** Check every destination before clearing even the first file, including for a concurrent run. */
 export async function prepareOutputs(base: RunContext, selected: readonly ResolvedCheck[], digest: boolean): Promise<Outputs> {
-  assertOutputDirectory(base.cwd, base.out);
+  checkRoot(base);
   const read = await readSummary(base.out);
   const own = base.out === suiteOutDir(base.cwd, base.suite);
   const tracked = own ? await trackedOutputs(base.cwd, base.out) : null;
@@ -170,7 +177,7 @@ function inventory({ out, owned }: RunContext): Pick<Summary, 'artifacts'> {
 
 /** Finish the digest before recording what survived, then publish the summary last. */
 export async function finishOutputs(ctx: RunContext, requested: boolean, digest: string | null): Promise<{ index: string; files: Pick<Summary, 'artifacts'> }> {
-  assertOutputDirectory(ctx.cwd, ctx.out);
+  checkRoot(ctx);
   const index = destination(ctx, SUMMARY_FILE);
   if (requested) {
     destination(ctx, DIGEST_FILE);

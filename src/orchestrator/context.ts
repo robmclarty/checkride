@@ -78,6 +78,8 @@ export type RunContext = CommonContext & {
   owned?: Map<string, ArtifactStamp> | null;
   /** The absolute output directory the run writes its artifacts into: `--out`'s, else `<cwd>/.check`. */
   out: string;
+  /** Where that directory led when the run began. Ownership belongs to this destination alone. */
+  outRoot: string;
   /** How the run's own lines name {@link out} (see `outLabel`): `.check` by default. */
   outLabel: string;
   /**
@@ -172,11 +174,11 @@ export function packageManagerAt(named: PackageManager | undefined, repo: string
  * what `{out}` expands to: the suite's own directory, relative, so `.check`
  * for the default suite, unless a flag or variable named one.
  */
-function outputOf(options: RunOptions, { cwd, suite }: CommonContext): Pick<RunContext, 'out' | 'outLabel' | 'outArg'> {
+function outputOf(options: RunOptions, { cwd, suite }: CommonContext): Pick<RunContext, 'out' | 'outRoot' | 'outLabel' | 'outArg'> {
   const named = options.out === undefined ? null : resolve(cwd, options.out);
   const out = named ?? suiteOutDir(cwd, suite);
-  assertOutputDirectory(cwd, out);
-  return { out, outLabel: outLabel(cwd, out), outArg: named ?? suite.out };
+  const outRoot = assertOutputDirectory(cwd, out);
+  return { out, outRoot, outLabel: outLabel(cwd, out), outArg: named ?? suite.out };
 }
 
 /**
