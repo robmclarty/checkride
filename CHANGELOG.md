@@ -37,9 +37,13 @@ had to. If you skipped that version, read its notes too.
   It now goes by each name a path has as its symlinks are followed, and
   refuses a write to the file the root baseline leads to as well. In a repo
   that runs checkride through a package manager the hook is a script, so run
-  `checkride hooks add protect` there to replace the old one. Claude Code's
-  deny rules go by name alone, so add one for the file a linked baseline leads
-  to, as [the baseline docs](./docs/baseline.md) show.
+  `checkride hooks add protect` there to replace the old one.
+- **Under Claude Code, `protect` guards the file a linked baseline leads to.**
+  Its deny rules go by the baseline's name, so an agent could edit that file
+  directly. `init`, `agent-setup` and `hooks add protect` now write one more
+  rule that names it, such as `Edit(/config/quality.json)`. In a repo that's
+  already set up, run `checkride hooks add protect` to get it, and again
+  whenever you point the link at another file.
 
 ### Contract
 
@@ -64,6 +68,9 @@ had to. If you skipped that version, read its notes too.
 - `checkride protect` and Cursor's generated script deny a write that reaches a
   baseline or `.check` through a symlink, and one to the file a baseline at the
   project's root leads to.
+- Setup writes a `permissions.deny` rule for Claude Code that names the file a
+  baseline at the project's root leads to, where that is a symlink, and
+  `hooks remove protect` takes it out.
 
 ## [0.28.2] - 2026-12-31
 

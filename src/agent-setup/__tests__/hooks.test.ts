@@ -1515,6 +1515,96 @@ describe('writeHooks — the form of protect under Cursor', () => {
 });
 
 /**
+ * The three rules go by a baseline's name. Where the baseline is a symlink, the
+ * file it leads to has another, so an agent could edit that one directly.
+ */
+describe('writeHooks — a linked baseline under Claude Code', () => {
+  let dir: string;
+  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-linked-baseline-')); });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  const NAMED = ['Edit(**/checkride.baseline.json)', 'Edit(**/.check/**)', 'Edit(**/checkride.*.baseline.json)'];
+
+  /** Write each of `files` in the repo, making the folders on the way. */
+  async function put(...files: readonly string[]): Promise<void> {
+    await Promise.all(files.map(async (file) => {
+      await mkdir(join(dir, file, '..'), { recursive: true });
+      await writeFile(join(dir, file), '{}');
+    }));
+  }
+
+  /** The deny rules after setup, or after the `protect` hook is removed. */
+  async function deny(opts: { remove?: readonly ['protect'] } = {}): Promise<string[] | undefined> {
+    await writeHooks(dir, { ...opts, harnesses: ['claude'] });
+    const { permissions } = JSON.parse(await readFile(join(dir, CLAUDE_SETTINGS_FILE), 'utf8')) as { permissions?: { deny?: string[] } };
+    return permissions?.deny;
+  }
+
+  test('one more rule names the file it leads to, from the top of the repo, and a second run adds nothing', async () => {
+    await put('config/quality.json');
+    await symlink('config/quality.json', join(dir, 'checkride.baseline.json'));
+    expect(await deny()).toEqual([...NAMED, 'Edit(/config/quality.json)']);
+    expect((await writeHooks(dir, { harnesses: ['claude'] })).files).toEqual([{ path: CLAUDE_SETTINGS_FILE, changed: false }]);
+  });
+
+  test('the rule names where the file really is, past every link on the way', async () => {
+    await put('shared/quality.json');
+    await symlink('shared', join(dir, 'config'));
+    await symlink(join(dir, 'config', 'quality.json'), join(dir, 'alias.json'));
+    await symlink('alias.json', join(dir, 'checkride.baseline.json'));
+    expect(await deny()).toEqual([...NAMED, 'Edit(/shared/quality.json)']);
+  });
+
+  test('a named suite’s linked baseline gets a rule of its own, and two that lead to one file share one', async () => {
+    await put('config/quality.json', 'config/evals.json', 'checkride.evals.config.json', 'checkride.nightly.config.json');
+    await symlink('config/quality.json', join(dir, 'checkride.baseline.json'));
+    await symlink('config/evals.json', join(dir, 'checkride.evals.baseline.json'));
+    await symlink('config/evals.json', join(dir, 'checkride.nightly.baseline.json'));
+    expect(await deny()).toEqual([...NAMED, 'Edit(/config/quality.json)', 'Edit(/config/evals.json)']);
+  });
+
+  /** Each spelling was tried on Claude Code 2.1.358, which matches nothing with an escaped `?` or `\` in it. */
+  test('a name that holds pattern characters is spelled so that the rule matches it', async () => {
+    const file = String.raw`app/[id]/a*b?\c.json`;
+    await put(file);
+    await symlink(file, join(dir, 'checkride.baseline.json'));
+    expect(await deny()).toEqual([...NAMED, String.raw`Edit(/app/\[id]/a\*b??c.json)`]);
+  });
+
+  test.each([
+    ['a baseline that is a file of its own', null],
+    ['a link to another suite’s baseline, which its name guards', 'checkride.evals.baseline.json'],
+    ['a link to the baseline in another folder, which its name guards', 'packages/a/checkride.baseline.json'],
+    ['a link to a folder, which a rule would lock whole', 'packages'],
+    ['a link out of the repo, which no shared rule can name', '../elsewhere.json'],
+    ['a link to nothing', 'config/gone.json'],
+  ])('%s gets no rule', async (_name, to) => {
+    await put('checkride.evals.config.json', 'checkride.evals.baseline.json', 'packages/a/checkride.baseline.json', ...(to === null ? ['checkride.baseline.json'] : []));
+    if (to !== null) await symlink(to, join(dir, 'checkride.baseline.json'));
+    expect(await deny()).toEqual(NAMED);
+  });
+
+  test('removing protect takes the rule with the others, and leaves the repo’s own', async () => {
+    const mine = 'Edit(/config/other.json)';
+    await put('config/quality.json');
+    await symlink('config/quality.json', join(dir, 'checkride.baseline.json'));
+    await mkdir(join(dir, '.claude'));
+    await writeFile(join(dir, CLAUDE_SETTINGS_FILE), JSON.stringify({ permissions: { deny: [mine] } }));
+    expect(await deny()).toEqual([mine, ...NAMED, 'Edit(/config/quality.json)']);
+    expect(await deny({ remove: ['protect'] })).toEqual([mine]);
+  });
+
+  test('a link pointed at another file gains a rule for that one, and the old rule stays, like any the repo wrote', async () => {
+    await put('config/quality.json', 'config/debt.json');
+    await symlink('config/quality.json', join(dir, 'checkride.baseline.json'));
+    await deny();
+    await rm(join(dir, 'checkride.baseline.json'));
+    await symlink('config/debt.json', join(dir, 'checkride.baseline.json'));
+    expect(await deny()).toEqual([...NAMED, 'Edit(/config/quality.json)', 'Edit(/config/debt.json)']);
+  });
+});
+
+/**
  * Removal is what makes the gate optional *after* it is installed. Declining to
  * refresh a hook (`--hook dirty,protect`) leaves an installed one firing
  * exactly as before, so "I no longer want the stop hook" needs its own verb.

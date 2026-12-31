@@ -158,11 +158,20 @@ add alongside — a `fallow.baseline`, a lint baseline, anything else that
 suppresses findings — survive every refresh. Adding your own is the supported
 way to widen what `protect` covers.
 
-Two details worth knowing if you write rules by hand. They must be `Edit(...)`:
+Where a baseline at the repo root is a symlink, one more rule names the file it
+leads to, such as `Edit(/config/quality.json)`. The three above go by a
+baseline's name, which that file doesn't have. Setup reads the link when it
+runs, so run `checkride hooks add protect` after you make the link or point it
+at another file. The rule for the old file stays until you delete it. A file
+outside the folder that holds `.claude/` gets no rule.
+
+Three details worth knowing if you write rules by hand. They must be `Edit(...)`:
 Claude Code checks file paths against `Edit` and `Read` rules only, and a
 `Write(...)` or `NotebookEdit(...)` path rule is accepted, never consulted, and
-warns at startup — it looks like protection and is none. And `Read` deny rules
-are deliberately absent here, because triage reads `.check/` artifacts.
+warns at startup — it looks like protection and is none. A path with one leading
+`/` starts at the folder that holds `.claude/`, not at the top of the disk. And
+`Read` deny rules are deliberately absent here, because triage reads `.check/`
+artifacts.
 
 Cursor still gets a hook for each: its config is hooks and nothing else, with
 no documented file-path deny list to move `protect` into. In a repo that runs

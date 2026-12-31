@@ -468,6 +468,22 @@ describe('protect as configuration', () => {
     await runHooks({ cwd: dir, action: 'remove', hooks: ['protect'], harnesses: ['claude'] });
     expect((await settings()).permissions?.deny).toEqual([mine]);
   });
+
+  /** The other rules go by a baseline's name, and the file a linked one leads to has another. */
+  test('where the baseline at the root is a symlink, a rule names the file it leads to, and goes with the others', async () => {
+    const mine = 'Edit(/config/other.json)';
+    const linked = 'Edit(/config/quality.json)';
+    await Promise.all(['.claude', 'config'].map((folder) => mkdir(join(dir, folder))));
+    await writeFile(join(dir, CLAUDE_SETTINGS_FILE), JSON.stringify({ permissions: { deny: [mine] } }));
+    await writeFile(join(dir, 'config/quality.json'), '{}');
+    await symlink('config/quality.json', join(dir, 'checkride.baseline.json'));
+
+    await runHooks({ cwd: dir, action: 'add', hooks: ['protect'], harnesses: ['claude'] });
+    expect((await settings()).permissions?.deny).toContain(linked);
+
+    await runHooks({ cwd: dir, action: 'remove', hooks: ['protect'], harnesses: ['claude'] });
+    expect((await settings()).permissions?.deny).toEqual([mine]);
+  });
 });
 
 /** The user-visible line out of a Claude-protocol hook body. */

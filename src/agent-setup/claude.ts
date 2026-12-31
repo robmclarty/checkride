@@ -12,14 +12,20 @@
  * is flat, which is why the two writers do not share a merge (see `./cursor.ts`).
  *
  * **Two of the three hooks are configuration here, not code.** `protect` is
- * three `permissions.deny` rules and `dirty` is an inline one-liner, so
- * neither puts a file in the consumer's repo. Only the gate keeps a script, and
- * only because it has a branch config cannot express — see {@link GATE_SCRIPT_FILE}.
+ * three `permissions.deny` rules, and one more where the baseline is a
+ * symlink, and `dirty` is an inline one-liner, so neither puts a file in the
+ * consumer's repo. Only the gate keeps a script, and only because it has a
+ * branch config cannot express — see {@link GATE_SCRIPT_FILE}.
  */
 
+import { lstatSync } from 'node:fs';
+import { basename, relative, sep } from 'node:path';
+
+import { locatedSync, repoRoot } from '../contain.js';
 import type { HarnessName } from '../gate.js';
 import { DIRTY_MARKER } from '../gate.js';
 import type { EntryLike } from '../launch/index.js';
+import { DEFAULT_SUITE, listSuites, suiteNamed } from '../suite.js';
 import type { HarnessFiles, HarnessSpec, HookName, WriteOptions } from './harness.js';
 import { gateStatusMessage, GATE_TIMEOUT_SECONDS, HOOK_NAMES, writeHarnessHooks } from './harness.js';
 import type { HookFile } from './files.js';
@@ -74,6 +80,28 @@ const PROTECT_DENY_RULES: readonly string[] = [
   // two rules every earlier release wrote keep their places.
   'Edit(**/checkride.*.baseline.json)',
 ];
+
+/**
+ * A rule for the file each baseline at the root of `cwd` leads to, where that
+ * is a symlink. {@link PROTECT_DENY_RULES} go by a baseline's name, which that
+ * file doesn't have, so naming it directly would get past all three.
+ *
+ * The leading `/` starts at the directory that holds `.claude/`, so the rule
+ * names one file and no other of the same name. A pattern can't name a file
+ * outside that directory in a way every clone shares, so one there gets no rule.
+ * Nor does a folder, since a rule that names one denies all that is in it.
+ */
+function linkedRules(cwd: string): string[] {
+  const root = repoRoot(cwd);
+  const names = [DEFAULT_SUITE, ...listSuites(cwd).map(suiteNamed)].map((suite) => suite.baselineFile);
+  const files = names.flatMap((name) => {
+    const where = locatedSync(root, name);
+    if (typeof where === 'string' || names.includes(basename(where.inside)) || !lstatSync(where.inside).isFile()) return [];
+    return [relative(root.real, where.inside).split(sep).join('/')];
+  });
+  // The path is read as a gitignore pattern, and Claude Code matches no escaped `?` or `\` in one. A bare `?` stands for any one character, so it does for both.
+  return [...new Set(files)].map((file) => `Edit(/${file.replaceAll('\\', '?').replace(/[*[]/g, '\\$&')})`);
+}
 
 /**
  * Sentinel carried by the legacy inline Stop command (pre-script versions rewrote
@@ -283,18 +311,19 @@ function withDeny(settings: ClaudeSettings, deny: readonly string[]): ClaudeSett
  * repo shares rather than one checkride owns. A team that adds its own
  * suppression file (a `fallow.baseline`, a lint baseline) alongside these keeps
  * it across every refresh, which the generated script could never offer: that
- * file was overwritten wholesale on every run.
+ * file was overwritten wholesale on every run. A rule for a file a baseline no
+ * longer leads to stays for the same reason: it reads like one of the repo's.
  */
-function applyDeny(settings: ClaudeSettings): ClaudeSettings {
+function applyDeny(settings: ClaudeSettings, linked: readonly string[]): ClaudeSettings {
   const current = denyRules(settings);
-  const missing = PROTECT_DENY_RULES.filter((rule) => !current.includes(rule));
+  const missing = [...PROTECT_DENY_RULES, ...linked].filter((rule) => !current.includes(rule));
   return missing.length === 0 ? settings : withDeny(settings, [...current, ...missing]);
 }
 
 /** Strip checkride's deny rules by exact match, leaving every rule it did not write. */
-function removeDeny(settings: ClaudeSettings): ClaudeSettings {
+function removeDeny(settings: ClaudeSettings, linked: readonly string[]): ClaudeSettings {
   const current = denyRules(settings);
-  const kept = current.filter((rule) => !PROTECT_DENY_RULES.includes(rule));
+  const kept = current.filter((rule) => !PROTECT_DENY_RULES.includes(rule) && !linked.includes(rule));
   return kept.length === current.length ? settings : withDeny(settings, kept);
 }
 
@@ -307,17 +336,18 @@ function removeDeny(settings: ClaudeSettings): ClaudeSettings {
  * lands in `permissions.deny` and takes the retired hook entry away with it.
  * Claude Code evaluates deny rules regardless of what a `PreToolUse` hook
  * returns, so this is enforcement at a lower level than the script it replaces,
- * at no cost per tool call.
+ * at no cost per tool call. `linked` is what {@link linkedRules} adds to them.
  */
 export function applyHooks(
   settings: ClaudeSettings = {},
   names: readonly string[] = HOOK_NAMES,
   entry: EntryLike = 'pnpm',
+  linked: readonly string[] = [],
 ): ClaudeSettings {
   const applied = hookSpecs(entry)
     .filter((spec) => names.includes(spec.name))
     .reduce((acc, spec) => applyHook(acc, spec), settings);
-  return names.includes(PROTECT) ? applyDeny(removeHook(applied, RETIRED_PROTECT_HOOK)) : applied;
+  return names.includes(PROTECT) ? applyDeny(removeHook(applied, RETIRED_PROTECT_HOOK), linked) : applied;
 }
 
 /**
@@ -355,13 +385,14 @@ function removeHook(settings: ClaudeSettings, spec: HookSpec): ClaudeSettings {
 export function removeHooks(
   settings: ClaudeSettings = {},
   names: readonly string[] = HOOK_NAMES,
+  linked: readonly string[] = [],
 ): ClaudeSettings {
   const removed = hookSpecs('pnpm')
     .filter((spec) => names.includes(spec.name))
     .reduce((acc, spec) => removeHook(acc, spec), settings);
   // Both spellings of `protect` go: the deny rules this version writes, and the
   // hook entry an older one did. Uninstalling must not depend on which you had.
-  return names.includes(PROTECT) ? removeDeny(removeHook(removed, RETIRED_PROTECT_HOOK)) : removed;
+  return names.includes(PROTECT) ? removeDeny(removeHook(removed, RETIRED_PROTECT_HOOK), linked) : removed;
 }
 
 /**
@@ -384,15 +415,15 @@ export const CLAUDE_FILES: HarnessFiles = {
   retired: { dirty: DIRTY_SCRIPT_FILE, protect: PROTECT_SCRIPT_FILE },
 };
 
-const SPEC: HarnessSpec<ClaudeSettings> = {
-  name: HARNESS,
-  ...CLAUDE_FILES,
-  apply: applyHooks,
-  remove: removeHooks,
-  installed: installedHooks,
-};
-
 /** Write or refresh the selected Claude Code hooks in `cwd`. */
 export function writeClaudeHooks(cwd: string, opts: WriteOptions): Promise<HookFile[]> {
-  return writeHarnessHooks(cwd, SPEC, opts);
+  const linked = linkedRules(cwd);
+  const spec: HarnessSpec<ClaudeSettings> = {
+    name: HARNESS,
+    ...CLAUDE_FILES,
+    apply: (settings, names, entry) => applyHooks(settings, names, entry, linked),
+    remove: (settings, names) => removeHooks(settings, names, linked),
+    installed: installedHooks,
+  };
+  return writeHarnessHooks(cwd, spec, opts);
 }

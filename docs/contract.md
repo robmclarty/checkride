@@ -2014,6 +2014,11 @@ protect`, under any wrapper and with any flags, is refreshed in place and
 removed with the hook. What is promised
 about the deny rules is the part a consumer builds on: checkride **appends** its
 own and removes only those, so rules you add beside them survive every refresh.
+Where a baseline at the project's root is a symlink to a file inside the
+project whose name isn't a baseline's, one more rule names that file from the
+root, as `Edit(/config/quality.json)`. checkride knows that rule by where the
+link leads as it runs, so one for a file the link no longer names is yours to
+delete.
 
 **checkride owns the AGENTS.md stanza, and only the stanza.** Everything outside
 the `checkride:begin`/`checkride:end` markers is yours and is never rewritten;
