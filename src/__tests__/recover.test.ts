@@ -381,6 +381,28 @@ describe.skipIf(!gitAvailable)('runRecover (integration, real git)', () => {
     expect(await readFile(file, 'utf8')).toBe(mine);
   });
 
+  test.each(['modified', 'untracked', 'ignored', 'clean'])('--exact checks a linked baseline’s %s destination', async (state) => {
+    const pick = await seedIncident(dir);
+    const link = join(dir, 'checkride.baseline.json');
+    const file = join(dir, 'debt[1].json');
+    await rm(link);
+    await symlink('debt[1].json', link);
+    if (state === 'clean' || state === 'modified') await writeFile(file, blob({ lint: ['committed'] }));
+    if (state === 'ignored') await writeFile(join(dir, '.gitignore'), 'debt*.json\n');
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', 'link the baseline');
+    const mine = blob({ lint: ['new'] });
+    if (state !== 'clean') await writeFile(file, mine);
+    const recovery = runRecover({ cwd: dir, pick, exact: true, stdout: sink().out, stderr: sink().out });
+    if (state === 'clean') {
+      await expect(recovery).resolves.toMatchObject({ exitCode: 0 });
+      expect(await readFile(file, 'utf8')).toContain('rule-11');
+    } else {
+      await expect(recovery).rejects.toThrow('--exact would discard them');
+      expect(await readFile(file, 'utf8')).toBe(mine);
+    }
+  });
+
   test('--dry-run leaves the working tree byte-identical', async () => {
     const richSha = await seedIncident(dir);
     const before = await readFile(join(dir, 'checkride.baseline.json'), 'utf8');

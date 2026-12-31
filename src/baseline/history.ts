@@ -14,6 +14,9 @@
  * running stock checkride anyway.
  */
 
+import { dirname, relative, resolve } from 'node:path';
+
+import { locatedSync, realPath, workTree } from '../contain.js';
 import type { GitRunner } from '../git.js';
 import { gitFailureError, realGit } from '../git.js';
 import type { Baseline, Captured } from './store.js';
@@ -230,9 +233,21 @@ export async function collectCandidates(git: GitRunner, current: Baseline | null
   return { candidates, walked: walk.walked, skipped: walk.skipped, shallow: located.shallow };
 }
 
-/** Whether any of `files`, a baseline's in the working tree, carries uncommitted changes, one never committed included, whatever `status.showUntrackedFiles` says. */
-export async function baselinesDirty(git: GitRunner, files: readonly string[]): Promise<boolean> {
-  const result = await git(['status', '--porcelain', '--untracked-files=normal', '--', ...files]);
+/** Git tracks a symlink's text separately from the contents recovery would replace. */
+export async function baselinesDirty(git: GitRunner, cwd: string, files: readonly string[]): Promise<boolean> {
+  const root = workTree(cwd);
+  const base = realPath(cwd);
+  const paths = new Set(files);
+  for (const file of files) {
+    const at = locatedSync(root, resolve(cwd, file));
+    if (typeof at === 'string' || at.inside === resolve(base, file)) continue;
+    if (workTree(dirname(at.inside)).real !== root.real) return true;
+    paths.add(relative(base, at.inside));
+  }
+  // Include ignored files too. A local copy that Git will never save is
+  // exactly the one an exact recovery must leave alone.
+  const specs = [...paths].map((path) => `:(icase,literal)${path}`);
+  const result = await git(['status', '--porcelain', '--ignored', '--untracked-files=all', '--', ...specs]);
   if (!result.ok) throw gitFailureError(result);
   return result.stdout.trim().length > 0;
 }

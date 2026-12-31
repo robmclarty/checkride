@@ -121,7 +121,7 @@ export async function runRecover(options: RecoverOptions): Promise<RecoverResult
     return readShardsAt(await treeAt(git, sha), sha, read.map, declared).then((at) => at.baseline, () => null);
   };
   const scan = await collectCandidates(git, read.baseline, options.depth ?? DEFAULT_DEPTH, file, others.length === 0 ? undefined : { files: others, snapshot });
-  const dirty = await baselinesDirty(git, [file, ...others]);
+  const dirty = await baselinesDirty(git, cwd, [file, ...others]);
   const ctx: RecoverContext = { cwd, suite, read, scan, dirty, json: options.json ?? false, stdout, stderr };
 
   if (options.pick === undefined) {
