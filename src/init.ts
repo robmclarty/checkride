@@ -34,7 +34,7 @@ import { currentHost, hasBinary, hostName, MISE_IDS } from './channel.js';
 import { claudeMd, claudeMdEdit, STANZA_BEGIN_PREFIX } from './claude-md.js';
 import type { CheckrideConfig, Claim, CustomCheck, ResolvedCheck, SlotConfig } from './config.js';
 import { composedConfig, configSchemaUrl, configuredBy, loadConfig, resolveChecks, tsTargets, validateConfigObject } from './config.js';
-import { assertSeparate, writablePath } from './contain.js';
+import { assertSeparate, writablePath, writeIdentity } from './contain.js';
 import { errorMessage } from './errors.js';
 import type { JsonRecord } from './json.js';
 import { inStyleOf, isRecord, keysOf, withoutMark } from './json.js';
@@ -865,9 +865,9 @@ type HookSelection = {
  * "remove the gate and leave the rest of the setup untouched" — which is the
  * whole point of being able to drop a hook after the fact.
  */
-async function writeHook(w: Writer, options: HookSelection, skipped?: string[], top: string = w.cwd): Promise<void> {
+async function writeHook(w: Writer, options: HookSelection, skipped?: string[], top: string = w.cwd): Promise<string[]> {
   const remove = options.removeHooks ?? [];
-  if (options.hook === false && remove.length === 0) return;
+  if (options.hook === false && remove.length === 0) return [];
   const hooks = options.hook === false ? [] : options.hooks;
   const result = await writeHooks(w.cwd, {
     top,
@@ -877,6 +877,7 @@ async function writeHook(w: Writer, options: HookSelection, skipped?: string[], 
     ...(options.harnesses ? { harnesses: options.harnesses } : {}),
   });
   record(w, result.files, skipped);
+  return result.files.map((file) => file.path);
 }
 
 /**
@@ -887,17 +888,21 @@ async function writeHook(w: Writer, options: HookSelection, skipped?: string[], 
  * Unlike the hooks this is not covered by `--no-hook`: that flag turns off the
  * mechanical gate, and a skill gates nothing.
  */
-async function writeSkills(w: Writer, options: HookSelection, skipped?: string[]): Promise<void> {
+async function writeSkills(w: Writer, options: HookSelection, skipped?: string[]): Promise<string[]> {
   const harnesses = options.harnesses ?? detectHarnesses(w.cwd);
-  if (!harnesses.includes('cursor')) return;
-  record(w, await writeCursorSkills(w.cwd, { dryRun: w.dryRun }), skipped);
+  if (!harnesses.includes('cursor')) return [];
+  const files = await writeCursorSkills(w.cwd, { dryRun: w.dryRun });
+  record(w, files, skipped);
+  return files.map((file) => file.path);
 }
 
 /** Check each selected harness's destinations before changing the repo's other files. */
-async function checkAgentFiles(cwd: string, options: HookSelection, top = cwd): Promise<void> {
+async function checkAgentFiles(cwd: string, options: HookSelection, paths: string[], top = cwd): Promise<void> {
   const plan: Writer = { cwd, dryRun: true, written: [], removed: [] };
-  await writeHook(plan, options, undefined, top);
-  await writeSkills(plan, options);
+  const hooks = await writeHook(plan, options, undefined, top);
+  const skills = await writeSkills(plan, options);
+  // Even an unchanged skill or config would be lost to an alias written later.
+  assertSeparate(cwd, [...paths, ...hooks, ...skills], [CONFIG_FILE, BASELINE_FILE, '.gitignore']);
 }
 
 /**
@@ -1038,17 +1043,17 @@ function resolveNewScaffold(options: InitOptions, cwd: string): NewScaffold {
  * the scaffold would write. `write` runs on a dry writer first, so a collision
  * bails before a single real byte is written. The agent hooks aren't in it:
  * they merge into `.claude/settings.json` idempotently rather than overwriting.
- * Two files a link makes one are refused even under `force`, since the second
- * would overwrite what the scaffold just wrote.
+ * Return the whole list so checkAgentFiles can detect aliases between
+ * scaffold and harness files even under `force`.
  */
-async function assertNoCollisions(cwd: string, force: boolean, write: (plan: Writer) => Promise<unknown>): Promise<void> {
+async function assertNoCollisions(cwd: string, force: boolean, write: (plan: Writer) => Promise<unknown>): Promise<string[]> {
   const plan: Writer = { cwd, dryRun: true, written: [], removed: [] };
   await write(plan);
   const collisions = force ? [] : plan.written.filter((rel) => existsSync(join(cwd, rel)));
   if (collisions.length > 0) {
     throw new Error(`init: refusing to overwrite ${collisions.length} existing file(s) (pass --force to overwrite):\n${collisions.map((c) => `  ${c}`).join('\n')}`);
   }
-  assertSeparate(cwd, plan.written);
+  return plan.written;
 }
 
 /** Print the new-project summary and next steps. */
@@ -1069,8 +1074,8 @@ function newResult(shape: Shape, w: Writer): InitResult {
 
 async function initNew(options: InitOptions, cwd: string): Promise<InitResult> {
   const scaffold = resolveNewScaffold(options, cwd);
-  await assertNoCollisions(cwd, options.force ?? false, (plan) => writeNewScaffold(plan, scaffold));
-  await checkAgentFiles(cwd, options);
+  const paths = await assertNoCollisions(cwd, options.force ?? false, (plan) => writeNewScaffold(plan, scaffold));
+  await checkAgentFiles(cwd, options, paths);
 
   const w: Writer = { cwd, dryRun: options.dryRun ?? false, written: [], removed: [] };
   await writeNewScaffold(w, scaffold);
@@ -1280,8 +1285,8 @@ function langReport(scaffold: LangScaffold, w: Writer, next: readonly string[]):
  */
 async function initNewLang(options: InitOptions, cwd: string): Promise<InitResult> {
   const scaffold = resolveLangScaffold(options, cwd);
-  await assertNoCollisions(cwd, options.force ?? false, (plan) => writeLangScaffold(plan, scaffold));
-  await checkAgentFiles(cwd, options);
+  const paths = await assertNoCollisions(cwd, options.force ?? false, (plan) => writeLangScaffold(plan, scaffold));
+  await checkAgentFiles(cwd, options, paths);
   const w: Writer = { cwd, dryRun: options.dryRun ?? false, written: [], removed: [] };
   const next = await writeLangScaffold(w, scaffold);
   await writeHook(w, options);
@@ -1891,7 +1896,7 @@ async function ensureClaudeImport(w: Writer, skipped: string[]): Promise<string 
  * stanza itself, and an unreadable CLAUDE.md.
  */
 async function claudeEditFor(cwd: string, path: string): Promise<ReturnType<typeof claudeMdEdit>> {
-  if (isSymlink(path) || writablePath(cwd, 'CLAUDE.md') === writablePath(cwd, 'AGENTS.md')) return null;
+  if (isSymlink(path) || writeIdentity(cwd, 'CLAUDE.md') === writeIdentity(cwd, 'AGENTS.md')) return null;
   const existing = await readTextAsync(path);
   return existing === null ? null : claudeMdEdit(existing);
 }
@@ -2144,23 +2149,24 @@ type ExistingRepo = {
  * that isn't one stops the command, and so does a stanza this repo has
  * customized, rather than being clobbered by the refresh to come.
  */
-async function openRepo(cwd: string, options: Partial<Catalogue> & HookSelection & { claim?: Claim | null; dryRun?: boolean; force?: boolean }): Promise<ExistingRepo> {
-  writablePath(cwd, 'AGENTS.md');
-  if (!isSymlink(join(cwd, 'CLAUDE.md'))) writablePath(cwd, 'CLAUDE.md');
+async function openRepo(cwd: string, options: Partial<Catalogue> & HookSelection & { claim?: Claim | null; dryRun?: boolean; force?: boolean }, extra: string[] = []): Promise<ExistingRepo> {
+  for (const path of extra) writablePath(cwd, path);
+  const paths = ['AGENTS.md', 'package.json', ...extra];
+  const agents = writeIdentity(cwd, 'AGENTS.md');
+  // A single file holding both instructions gets the stanza once, with no import.
+  if (!isSymlink(join(cwd, 'CLAUDE.md')) && writeIdentity(cwd, 'CLAUDE.md') !== agents) paths.push('CLAUDE.md');
   const root = await readRootPackage(cwd);
   const home = homeOf(cwd, options.claim);
   const source = { slots: options.slots ?? SLOTS, adapters: options.adapters ?? ADAPTERS, ...home, config: loadConfig(home.cwd) };
   const w: Writer = { cwd, dryRun: options.dryRun ?? false, written: [], removed: [] };
   const repo = { w, skipped: [], pm: nearestPackageManager(cwd, home.cwd), root, source };
   await assertStanzaUnedited(cwd, stanzaOf(repo, source), options);
-  await checkAgentFiles(cwd, options, source.cwd);
+  await checkAgentFiles(cwd, options, paths, source.cwd);
   return repo;
 }
 
 async function initExisting(options: InitOptions, cwd: string): Promise<InitResult> {
-  writablePath(cwd, '.gitignore');
-  writablePath(cwd, CONFIG_FILE);
-  const repo = await openRepo(cwd, options);
+  const repo = await openRepo(cwd, options, ['.gitignore', CONFIG_FILE]);
   const { w, skipped, source } = repo;
   if (options.baseline) writablePath(source.cwd, BASELINE_FILE);
   const active = new Set(activeChecks(source).map((r) => r.slot));

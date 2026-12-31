@@ -182,6 +182,22 @@ export function writablePath(cwd: string, path: string, kind: Kind = 'file'): st
 }
 
 /**
+ * The file a write reaches, or the nearest existing directory and the
+ * names still to create. The same directory or file can be spelled several
+ * ways on a filesystem that ignores case or normalizes Unicode.
+ */
+export function writeIdentity(cwd: string, path: string): string {
+  let at = writablePath(cwd, path);
+  const missing: string[] = [];
+  for (;;) {
+    const entry = lstatSync(at, { bigint: true, throwIfNoEntry: false });
+    if (entry) return [entry.dev, entry.ino, ...missing].join('/');
+    missing.unshift(basename(at));
+    at = dirname(at);
+  }
+}
+
+/**
  * Refuse `paths`, the files one command writes from `cwd`, unless each can be
  * written ({@link writablePath}) and no two are one file. A link can make two
  * of them the same, and the second write would then undo the first. None of
@@ -193,13 +209,13 @@ export function assertSeparate(cwd: string, paths: readonly string[], others: re
   for (const path of others) {
     if (paths.includes(path)) continue;
     try {
-      named.set(writablePath(cwd, path), path);
+      named.set(writeIdentity(cwd, path), path);
     } catch {
       // Whatever it names, no write of this command's lands there.
     }
   }
   for (const path of new Set(paths)) {
-    const at = writablePath(cwd, path);
+    const at = writeIdentity(cwd, path);
     const other = named.get(at);
     if (other !== undefined) throw new Error(`refusing to use ${path}: a symlink makes it the same file as ${other}. Give each a file of its own.`);
     named.set(at, path);

@@ -428,6 +428,14 @@ describe('new-project generation (flat)', () => {
     expect(await readlink(join(dir, 'src'))).toBe('lib');
   });
 
+  test('a forced scaffold refuses another spelling of the same file on a case-insensitive volume', async () => {
+    await writeFile(join(dir, 'AGENTS.md'), 'mine');
+    await symlink('agents.md', join(dir, 'CLAUDE.md'));
+    const reason = existsSync(join(dir, 'agents.md')) ? 'the same file as AGENTS.md' : 'a symlink to nothing';
+    await expect(runInit({ cwd: dir, shape: 'flat', name: 'demo', force: true })).rejects.toThrow(reason);
+    expect(await readFile(join(dir, 'AGENTS.md'), 'utf8')).toBe('mine');
+  });
+
   test('writes a complete flat project', async () => {
     const result = await runInit({ cwd: dir, shape: 'flat', name: 'demo', checkrideSpec: '^0.1.0' });
     expect(result.mode).toBe('new');
@@ -1752,6 +1760,24 @@ describe('runAgentSetup (existing repo, no full init)', () => {
   let dir: string;
   beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-agent-setup-')); });
   afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  test.each([true, false])('refuses an instructions link to the manifest before adding a script (dry run %s)', async (dryRun) => {
+    await writeFile(join(dir, 'package.json'), '{}');
+    await symlink('package.json', join(dir, 'AGENTS.md'));
+    await expect(runAgentSetup({ cwd: dir, dryRun })).rejects.toThrow('the same file as AGENTS.md');
+    await expect(runInit({ cwd: dir, dryRun, probeFailures: noFailures })).rejects.toThrow('the same file as AGENTS.md');
+    expect(await readFile(join(dir, 'package.json'), 'utf8')).toBe('{}');
+    expect((await readdir(dir)).toSorted()).toEqual(['AGENTS.md', 'package.json']);
+  });
+
+  test('two Cursor skills cannot share a destination, even before their files exist', async () => {
+    const skills = join(dir, '.cursor/skills');
+    await mkdir(join(skills, 'checkride-check'), { recursive: true });
+    await symlink('checkride-check', join(skills, 'checkride-qa'));
+    await expect(runAgentSetup({ cwd: dir })).rejects.toThrow('the same file as .cursor/skills/checkride-check/SKILL.md');
+    expect(await readdir(join(skills, 'checkride-check'))).toEqual([]);
+    expect(await readdir(dir)).toEqual(['.cursor']);
+  });
 
   test('a linked skills directory stops setup before the first change to the repo', async () => {
     await writeFile(join(dir, 'package.json'), '{}');
