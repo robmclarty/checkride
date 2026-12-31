@@ -9,7 +9,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { chmod, rm } from 'node:fs/promises';
+import { chmod, rm, symlink } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
 
 import { describe, expect, test } from 'vitest';
@@ -92,6 +92,17 @@ describe('`protect --harness cursor`', () => {
       const { code, stdout } = await answer(call);
       expect(code).toBe(0);
       expect(JSON.parse(stdout), call).toEqual({ permission: 'deny', user_message: expect.any(String), agent_message: expect.any(String) });
+    }
+  });
+
+  test("denies a change that reaches either one through a symlink, and one to the file the repository's own baseline leads to", async () => {
+    const dir = await project(checks({}), { 'config/quality.json': '{}', 'build/check/summary.json': '{}' });
+    await symlink('config/quality.json', join(dir, 'checkride.baseline.json'));
+    await symlink('build/check', join(dir, '.check'));
+    for (const file of ['checkride.baseline.json', 'config/quality.json', '.check/summary.json']) {
+      const { code, stdout } = await run(dir, ['protect', '--harness', 'cursor'], { stdin: edit(file), env: { CURSOR_PROJECT_DIR: dir } });
+      expect(code).toBe(0);
+      expect(JSON.parse(stdout), file).toMatchObject({ permission: 'deny', agent_message: expect.stringContaining(file) });
     }
   });
 

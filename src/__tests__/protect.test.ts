@@ -89,6 +89,7 @@ const CASES: readonly Case[] = [
   { name: 'two names where a suite’s goes', payload: callIn('file_path', 'checkride.a.b.baseline.json'), denies: null },
   { name: 'a sibling of .check', payload: callIn('file_path', '.checkpoint', 'x'), denies: null },
   { name: 'a path outside the project', payload: call({ file_path: '/tmp/checkride.baseline.json' }), denies: null },
+  { name: 'a path of more folders than a call stack is deep, beside the baseline', payload: call({ file_path: `${'a/'.repeat(20_000)}b.ts`, path: 'checkride.baseline.json' }), denies: 'checkride.baseline.json' },
   // Another case of the same names, which a filesystem that ignores case opens as the same files.
   { name: 'the baseline in another case', payload: call({ file_path: 'Checkride.Baseline.json' }), denies: 'Checkride.Baseline.json' },
   { name: 'the output directory in another case', payload: call({ file_path: '.CHECK/summary.json' }), denies: '.CHECK/summary.json' },
@@ -222,45 +223,133 @@ const CASES: readonly Case[] = [
   { name: 'a cwd that is no string', payload: raw(JSON.stringify({ cwd: 7, tool_input: { file_path: 'src/a.ts' } })), denies: null },
 ];
 
+/**
+ * The same project with links in it: each baseline leads to a file of another
+ * name, one of them outside the project, and `.check` to a folder of another
+ * name. `alias.json` and `reports` lead to links, `self` and `outside` to the
+ * project and the folder it's in, and `loop` nowhere but itself.
+ */
+const LINKS: readonly (readonly [string, string])[] = [
+  ['checkride.baseline.json', 'config/quality.json'],
+  ['checkride.evals.baseline.json', 'config/evals.json'],
+  ['checkride.shared.baseline.json', '../shared.json'],
+  ['web/checkride.baseline.json', '../config/web.json'],
+  ['.check', 'build/check'],
+  ['alias.json', 'checkride.baseline.json'],
+  ['reports', '.check'],
+  ['self', '.'],
+  ['outside', '..'],
+  ['loop', 'loop'],
+];
+
+const LINKED_CASES: readonly Case[] = [
+  // By the link's own name, whatever it leads to.
+  { name: 'a linked baseline', payload: call({ file_path: 'checkride.baseline.json' }), denies: 'checkride.baseline.json' },
+  { name: 'a linked baseline, absolute', payload: callIn('file_path', 'checkride.baseline.json'), denies: 'checkride.baseline.json' },
+  { name: 'a linked baseline in another case', payload: call({ file_path: 'Checkride.Baseline.json' }), denies: 'Checkride.Baseline.json' },
+  { name: 'a named suite’s linked baseline', payload: call({ file_path: 'checkride.evals.baseline.json' }), denies: 'checkride.evals.baseline.json' },
+  { name: 'a local target’s linked baseline', payload: call({ file_path: 'web/checkride.baseline.json' }), denies: 'web/checkride.baseline.json' },
+  { name: 'a linked baseline that leads out of the project', payload: call({ file_path: 'checkride.shared.baseline.json' }), denies: 'checkride.shared.baseline.json' },
+  { name: 'a linked baseline through a link to the project', payload: call({ file_path: 'self/checkride.baseline.json' }), denies: 'checkride.baseline.json' },
+  { name: 'a file in a linked .check', payload: call({ file_path: '.check/summary.json' }), denies: '.check/summary.json' },
+  { name: 'a file in a linked .check, absolute', payload: callIn('file_path', '.check', 'summary.json'), denies: '.check/summary.json' },
+  { name: 'a file not there yet, two folders down in a linked .check', payload: call({ file_path: '.check/suites/new/lint.json' }), denies: '.check/suites/new/lint.json' },
+  { name: 'a file in a linked .check in another case', payload: call({ file_path: '.CHECK/summary.json' }), denies: '.CHECK/summary.json' },
+  { name: 'a file in a linked .check through a link to the project', payload: call({ file_path: 'self/.check/summary.json' }), denies: '.check/summary.json' },
+  { name: 'a linked .check itself', payload: call({ file_path: '.check' }), denies: '.check' },
+  { name: 'a baseline’s name through a link out of the project', payload: call({ file_path: 'outside/checkride.baseline.json' }), denies: 'outside/checkride.baseline.json' },
+  // By the name of a link on the way, when the path given leads to that.
+  { name: 'a link to a linked baseline', payload: call({ file_path: 'alias.json' }), denies: 'checkride.baseline.json' },
+  { name: 'a file through a link to a linked .check', payload: call({ file_path: 'reports/summary.json' }), denies: '.check/summary.json' },
+  { name: 'a file not there yet, through a link to a linked .check', payload: call({ file_path: 'self/reports/new/lint.json' }), denies: '.check/new/lint.json' },
+  // By the name of the file a baseline at the project's root leads to.
+  { name: 'the file a baseline leads to', payload: call({ file_path: 'config/quality.json' }), denies: 'config/quality.json' },
+  { name: 'the file a baseline leads to, absolute', payload: callIn('file_path', 'config', 'quality.json'), denies: 'config/quality.json' },
+  { name: 'the file a baseline leads to, in another case', payload: call({ file_path: 'Config/Quality.json' }), denies: 'Config/Quality.json' },
+  { name: 'the file a named suite’s baseline leads to', payload: call({ file_path: 'config/evals.json' }), denies: 'config/evals.json' },
+  { name: 'the file a baseline leads to outside the project', payload: call({ file_path: '../shared.json' }), denies: '../shared.json' },
+  // The shell goes by the same names.
+  { name: 'a redirect onto a linked baseline', payload: shell('echo "{}" > checkride.baseline.json'), denies: 'checkride.baseline.json' },
+  { name: 'cp onto the file a baseline leads to', payload: shell('cp checkride.evals.baseline.json config/quality.json'), denies: 'config/quality.json' },
+  { name: 'rm -rf of a linked .check', payload: shell('rm -rf .check/'), denies: '.check' },
+  { name: 'a write past a linked .check', payload: shell('echo x > .check/../src/a.ts'), denies: null },
+  { name: 'cat of a linked baseline', payload: shell('cat checkride.baseline.json'), denies: null },
+  { name: 'cp out of a linked .check', payload: shell('cp .check/summary.json /tmp/x.json'), denies: null },
+  // What stays writable. A folder can hold more than reports, so nothing in the one `.check` leads to is guarded by its own name.
+  { name: 'a file in the folder .check leads to', payload: call({ file_path: 'build/check/summary.json' }), denies: null },
+  { name: 'a file beside the folder .check leads to', payload: call({ file_path: 'build/notes.md' }), denies: null },
+  { name: 'a file beside the one a baseline leads to', payload: call({ file_path: 'config/other.json' }), denies: null },
+  { name: 'the config beside a linked baseline', payload: call({ file_path: 'checkride.config.json' }), denies: null },
+  { name: 'a file through a link that leads to itself', payload: call({ file_path: 'loop/a.ts' }), denies: null },
+  // Only the config says where a local target is, and the guard reads none.
+  { name: 'the file a local target’s baseline leads to', payload: call({ file_path: 'config/web.json' }), denies: null },
+];
+
 /** The body a denial of `rel` carries: Cursor's `permission: 'deny'`, the message once for the user and once for the agent. */
 function denial(rel: string): string {
   const message = `checkride: ${rel} is checkride-owned accounting. Never edit the baseline or .check artifacts to make a check pass — fix the finding instead (the ratchet prunes the baseline on its own).`;
   return JSON.stringify({ permission: 'deny', user_message: message, agent_message: message });
 }
 
+/** Lay {@link LINKS} in `dir`, with a file at the end of each one that leads to a file, and a config. */
+async function layLinks(dir: string): Promise<void> {
+  for (const folder of ['config', 'web', 'src', 'build/check']) await mkdir(join(dir, folder), { recursive: true });
+  for (const file of ['config/quality.json', 'config/evals.json', 'config/web.json', '../shared.json', 'build/check/summary.json', 'checkride.config.json']) await writeFile(join(dir, file), '{}');
+  for (const [link, to] of LINKS) await symlink(to, join(dir, link));
+}
+
 describe('checkride protect and the generated script', () => {
+  let made: string;
   let dir: string;
+  let linked: string;
   let scriptFile: string;
   let env: Record<string, string | undefined>;
 
   beforeAll(async () => {
     // The real path, so the directory has one spelling for both forms to resolve.
-    dir = await realpath(await mkdtemp(join(tmpdir(), 'checkride-protect-table-')));
+    made = await mkdtemp(join(tmpdir(), 'checkride-protect-table-'));
+    dir = await realpath(made);
     await mkdir(join(dir, '.check'));
     await mkdir(join(dir, 'src'));
     await symlink(join(dir, '.check'), join(dir, 'alias'));
     scriptFile = join(dir, 'protect.cjs');
     await writeFile(scriptFile, protectScript());
     env = { PATH: process.env['PATH'], CURSOR_PROJECT_DIR: dir };
+    linked = join(dir, 'nested', 'linked');
+    await mkdir(linked, { recursive: true });
+    await layLinks(linked);
   });
   afterAll(async () => { await rm(dir, { recursive: true, force: true }); });
 
   /** The generated script's verdict, as a hook runner sees it: its exit code and its stdout. */
-  function scriptVerdict(payload: string): Verdict {
+  function scriptVerdict(payload: string, project = dir): Verdict {
     try {
-      return { exitCode: 0, stdout: execFileSync(process.execPath, [scriptFile], { input: payload, env, cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] }).toString() };
+      const at = { env: { ...env, CURSOR_PROJECT_DIR: project }, cwd: dir };
+      return { exitCode: 0, stdout: execFileSync(process.execPath, [scriptFile], { input: payload, ...at, stdio: ['pipe', 'pipe', 'pipe'] }).toString() };
     } catch (error) {
       const failed = error as { status?: number; stdout?: Buffer };
       return { exitCode: failed.status ?? -1, stdout: failed.stdout?.toString() ?? '' };
     }
   }
 
-  test.each(CASES)('$name', async ({ payload, denies }) => {
-    const text = payload(dir);
+  /** Hold both forms to one answer for `payload` in `project`: a denial of `denies`, or nothing at all when it is null. */
+  async function expectBoth(payload: string, denies: string | null, project = dir): Promise<void> {
     const expected: Verdict = { exitCode: 0, stdout: denies === null ? '' : denial(denies) };
-    expect(scriptVerdict(text)).toEqual(expected);
-    expect(await commandVerdict(text, env, dir)).toEqual({ ...expected, stderr: '' });
-  });
+    expect(scriptVerdict(payload, project)).toEqual(expected);
+    expect(await commandVerdict(payload, { ...env, CURSOR_PROJECT_DIR: project }, dir)).toEqual({ ...expected, stderr: '' });
+  }
+
+  test.each(CASES)('$name', ({ payload, denies }) => expectBoth(payload(dir), denies));
+
+  test.each(LINKED_CASES)('with links: $name', ({ payload, denies }) => expectBoth(payload(linked), denies, linked));
+
+  test.each(['checkride.baseline.json', 'config/quality.json', '.check/summary.json'])('a project named through a link to it, and %s by its real path', (file) =>
+    expectBoth(callIn('file_path', file)(linked), file, join(linked, 'self')));
+
+  test('a project named as the temp folder is, which macOS spells through a link at the top of the disk, and a file by its real path', () =>
+    expectBoth(callIn('file_path', '.check', 'x.json')(dir), '.check/x.json', made));
+
+  test('a project folder that isn’t there is guarded by name', () => expectBoth(call({ file_path: 'checkride.baseline.json' })(), 'checkride.baseline.json', join(dir, 'gone')));
 
   test('the command’s denial body is the script’s, to the byte', () => {
     expect(denialBody('.check/x')).toBe(denial('.check/x'));

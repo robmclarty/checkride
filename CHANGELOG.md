@@ -32,6 +32,14 @@ had to. If you skipped that version, read its notes too.
   way, checkride exits 2 and says to run it like that.
 - **A config that is a symlink finds its relative `extends` beside the link
   again.** 0.28.2 looked for them beside the file the link names.
+- **Under Cursor, `protect` guards a baseline or a `.check` that is a
+  symlink.** The hook has let an agent edit either one since 0.10.0 added it.
+  It now goes by each name a path has as its symlinks are followed, and
+  refuses a write to the file the root baseline leads to as well. In a repo
+  that runs checkride through a package manager the hook is a script, so run
+  `checkride hooks add protect` there to replace the old one. Claude Code's
+  deny rules go by name alone, so add one for the file a linked baseline leads
+  to, as [the baseline docs](./docs/baseline.md) show.
 
 ### Contract
 
@@ -53,6 +61,9 @@ had to. If you skipped that version, read its notes too.
   own there.
 - Under Yarn's Plug'n'Play a preset package is read from the archive Yarn keeps
   it in, inside the work tree or not. Every other preset stays inside it.
+- `checkride protect` and Cursor's generated script deny a write that reaches a
+  baseline or `.check` through a symlink, and one to the file a baseline at the
+  project's root leads to.
 
 ## [0.28.2] - 2026-12-31
 

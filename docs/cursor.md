@@ -346,6 +346,12 @@ unnecessary pipeline run. Neither is a parser for the shell and neither is
 trying to be; the file tools remain the covered path, and this is the uncovered
 one narrowed.
 
+**A shell command can reach a linked file by its own name.** Cursor passes a
+command to `protect` only when its text names an accounting path. Where
+`checkride.baseline.json` is a symlink to `config/quality.json`,
+`echo … > config/quality.json` names none, so the guard is never asked. A
+call of a file tool does reach the guard, which refuses that file.
+
 **No progress or completion display.** Covered in full
 [above](#what-the-gate-can-and-cannot-show-you): Cursor's hook API offers no
 spinner field and no user-visible output field on `stop`, so a green Cursor gate

@@ -53,10 +53,18 @@ run the full check again. It reads any two copies together and finishes the
 move without counting a finding twice.
 
 The baseline can be a symlink to a file elsewhere in the repo. checkride
-reads and writes that file, and the link stays. Two things don't follow the
-link. Git records only where it points, so `baseline diff` and `recover`
-can't read what the file held in an earlier commit. The `protect` hook goes by
-a file's name, so it can miss an agent's edit to a linked baseline.
+reads and writes that file, and the link stays. Git records only where the
+link points, so `baseline diff` and `recover` can't read what the file held in
+an earlier commit.
+
+The [`protect` hook](./agents.md#what-protect-leaves-open) guards a linked
+baseline by the link's name. The file it leads to has a name of its own, and
+how far that is guarded depends on the harness:
+
+- **Cursor.** The hook also guards the file that a baseline at the repo root
+  leads to, but not the one that a local target's leads to.
+- **Claude Code.** The deny rules go by name alone, so add one for the file
+  beside checkride's, such as `Edit(**/config/quality.json)`.
 
 If the baseline changes during a full capture, a version update or a
 recovery scan, checkride refuses to overwrite the changed entries. Check

@@ -7,8 +7,8 @@
  * this file locks is what a hook runner sees:
  *
  *   denied    — a write to the baseline, a named suite's baseline, either one
- *               at a local target's root, or `.check/`: one
- *               `{"permission":"deny",…}` object on stdout, exit 0.
+ *               at a local target's root, or `.check/`, a symlink on the way
+ *               or not: one `{"permission":"deny",…}` object on stdout, exit 0.
  *   allowed   — anything else, a payload it can't read included: no output,
  *               exit 0. Reads are never denied.
  *   fault     — the guard itself failed, and checked nothing: one line on
@@ -27,7 +27,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -275,4 +275,53 @@ describe("a local target's baseline file is guarded, and doctor counts it", () =
     expect(named?.hint).toContain('Nothing reads old/checkride.baseline.json');
     // Three `doctor` runs, each probing every tool: seconds under a loaded full run.
   }, 60_000);
+});
+
+/**
+ * Contract: a symlink hides neither a baseline nor `.check` from the guard, in
+ * either of its forms (docs/contract.md §CLI, `protect`). The file a baseline
+ * at the project's root leads to is guarded by its own name too. The file a
+ * local target's leads to, and those in the folder `.check` leads to, are not.
+ */
+describe('a linked baseline and a linked .check are guarded', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'checkride-protect-links-contract-'));
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'contract', scripts: { check: 'checkride' } }));
+    await add(dir);
+    await Promise.all(['config', 'web', 'build/check'].map((folder) => mkdir(join(dir, folder), { recursive: true })));
+    await Promise.all(['config/quality.json', 'config/web.json', 'build/check/summary.json'].map((file) => writeFile(join(dir, file), '{}')));
+    await symlink('config/quality.json', join(dir, 'checkride.baseline.json'));
+    await symlink('../config/web.json', join(dir, 'web/checkride.baseline.json'));
+    await symlink('build/check', join(dir, '.check'));
+  });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  /** What the command and the generated script each print for a write to `file`. */
+  async function answers(file: string): Promise<string[]> {
+    const stdout = capture();
+    await runCli(['protect'], { cwd: dir, stdout, stderr: capture(), env: { CURSOR_PROJECT_DIR: dir }, stdin: () => Promise.resolve(write(file)) });
+    const script = spawnSync(process.execPath, [join(dir, SCRIPT)], { cwd: dir, input: write(file), encoding: 'utf8', env: { PATH: process.env['PATH'], CURSOR_PROJECT_DIR: dir } });
+    return [stdout.text(), script.stdout];
+  }
+
+  test.each([
+    ['a linked baseline', 'checkride.baseline.json'],
+    ['the file the root baseline leads to', 'config/quality.json'],
+    ["a local target's linked baseline", 'web/checkride.baseline.json'],
+    ['a file in a linked .check', '.check/summary.json'],
+  ])('both forms refuse a write to %s', async (_name, file) => {
+    for (const answer of await answers(file)) {
+      const body = JSON.parse(answer) as Record<string, string>;
+      expect(body['permission']).toBe('deny');
+      expect(body['agent_message']).toContain(`checkride: ${file} is checkride-owned accounting.`);
+    }
+  });
+
+  test.each([
+    ["the file a local target's baseline leads to", 'config/web.json'],
+    ['a file in the folder .check leads to', 'build/check/summary.json'],
+  ])('both forms allow a write to %s, by its own name', async (_name, file) => {
+    expect(await answers(file)).toEqual(['', '']);
+  });
 });

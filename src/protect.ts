@@ -8,8 +8,8 @@
  * have no Node, so there the hook calls this command, which reads the same
  * payload on stdin and answers the same way: a `permission: 'deny'` body for
  * a write to a baseline file, the default suite's or a named one's, at the
- * repo root or at a local target's, or to `.check/`, nothing at all for
- * anything else, and exit 0 either way.
+ * repo root or at a local target's, or to `.check/`, by its own name or
+ * through a symlink, nothing at all for anything else, and exit 0 either way.
  *
  * **The decision has two implementations, and a table binds them.** The
  * script is self-contained text that has to run on a bare `node`; this is
@@ -30,8 +30,8 @@
  * the edit.
  */
 
-import { realpathSync } from 'node:fs';
-import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { readdirSync, readlinkSync } from 'node:fs';
+import { basename, dirname, relative, resolve, sep } from 'node:path';
 
 import { PROTECT_ALL_ARGS_VERBS, PROTECT_DEST_ONLY_VERBS, PROTECT_PATH_KEYS } from './agent-setup/index.js';
 import { errorMessage } from './errors.js';
@@ -46,11 +46,11 @@ export const PROTECT_HARNESSES: readonly HarnessName[] = ['cursor'];
  * A baseline file's name: the default suite's `checkride.baseline.json`, or
  * a named suite's `checkride.<name>.baseline.json`. The file sits at the repo
  * root, and at the root of each local target, which only the config says.
- * The guard reads no config, so it goes by the name alone, at any depth
- * inside the project, as the deny rule Claude Code is given does, which
- * matches the name under any directory. In any case, too: on a filesystem
- * that ignores case, macOS's by default, `Checkride.Baseline.json` opens the
- * same file, and the guard can't tell which kind it is on.
+ * The guard reads no config, so it goes by the name, at any depth inside the
+ * project, as the deny rule Claude Code is given does, which matches the name
+ * under any directory. In any case, too: on a filesystem that ignores case,
+ * macOS's by default, `Checkride.Baseline.json` opens the same file, and the
+ * guard can't tell which kind it is on.
  */
 const BASELINE_NAME = new RegExp(`^checkride\\.(?:${SUITE_NAME_SOURCE}\\.)?baseline\\.json$`, 'i');
 
@@ -75,25 +75,40 @@ const HEREDOC = /(?<!<)<<-?[ \t]*(?:(["'])([^"'\n]+)\1|\\?([^\s"'\\<>|&;()]+))([
 /** A shell among the words of a line, by its name or its path. */
 const SHELL = /(?:^|[\s;|&(/])(?:ba|da|k|z)?sh(?=[\s;|&)]|$)/;
 
+/** As many symlinks as Linux follows on one path before it calls them a loop. */
+const MAX_LINKS = 40;
+
 /**
- * `path` with its symlinks resolved, so a symlinked prefix can't make an
- * in-repo path look external. The path need not exist, since the hook runs
- * before the write: the first ancestor that does is resolved, and the rest
- * re-appended.
+ * `path` with the first symlink on it followed, or `undefined` when there is
+ * none. The path need not exist, since the hook runs before the write.
  */
-function canon(path: string): string {
-  let dir = resolve(path);
-  const rest: string[] = [];
-  for (;;) {
+function followed(path: string): string | undefined {
+  const parts = path.split(sep);
+  // The first part is the filesystem's root, which is no link.
+  for (let end = 2; end <= parts.length; end += 1) {
+    const here = parts.slice(0, end).join(sep);
     try {
-      return resolve(realpathSync(dir), ...rest);
-    } catch {
-      const up = dirname(dir);
-      if (up === dir) return resolve(path);
-      rest.unshift(basename(dir));
-      dir = up;
+      return resolve(dirname(here), readlinkSync(here), parts.slice(end).join(sep));
+    } catch (error) {
+      // Nothing is below what isn't there. Any other error is a folder or a file that is no link.
+      if (isRecord(error) && error['code'] === 'ENOENT') return undefined;
     }
   }
+  return undefined;
+}
+
+/**
+ * Every name the file at `path` has, its real path first: then each path it
+ * had with one symlink fewer followed, back to `path` itself.
+ */
+function namesOf(path: string, links = MAX_LINKS): [string, ...string[]] {
+  const next = links > 0 ? followed(path) : undefined;
+  return next === undefined ? [path] : [...namesOf(next, links - 1), path];
+}
+
+/** `path` with its symlinks resolved, so a symlinked prefix can't make an in-repo path look external. */
+function canon(path: string): string {
+  return namesOf(resolve(path))[0];
 }
 
 /** `command` with each heredoc kept to the line that opens it, since its body is text a command is fed. A body fed to a shell is commands, and stays. */
@@ -224,15 +239,43 @@ function commandTargets(command: string): string[] {
   return segments(tokenize(command)).flatMap((segment) => [...redirectTargets(segment), ...verbTargets(segment)]);
 }
 
-/** `target`'s path from `root` when it is checkride's accounting, else `undefined`. A relative one is read from `base`. */
-function accounting(target: string, root: string, base: string): string | undefined {
-  const absolute = canon(isAbsolute(target) ? target : resolve(base, target));
-  const below = relative(root, absolute).split(sep).join('/');
+/** `path` from `root`, with `/` between its parts. */
+function fromRoot(root: string, path: string): string {
+  return relative(root, path).split(sep).join('/');
+}
+
+/** `path` from `root` when that is a baseline's name or a place in `.check`, else `undefined`. */
+function byName(root: string, path: string): string | undefined {
+  const below = fromRoot(root, path);
   if (below === '..' || below.startsWith('../')) return undefined;
-  if (BASELINE_NAME.test(below.split('/').pop() ?? '')) return below;
   const lower = below.toLowerCase();
-  if (lower === '.check' || lower.startsWith('.check/')) return below;
-  return undefined;
+  return BASELINE_NAME.test(basename(below)) || lower === '.check' || lower.startsWith('.check/') ? below : undefined;
+}
+
+/** The real path of each baseline at `root`, in lower case. None for a folder that can't be read. */
+function baselineFiles(root: string): string[] {
+  try {
+    return readdirSync(root).filter((name) => BASELINE_NAME.test(name)).map((name) => canon(resolve(root, name)).toLowerCase());
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * `target`'s path from `root` when it is checkride's accounting, else
+ * `undefined`. A relative one is read from `base`.
+ *
+ * A symlink gives a file one more name, so the write is judged by every name
+ * its path has on the way to the file. A baseline at the project's root is
+ * also known by the file it leads to (`baselines`), whatever that is called.
+ * The files in a folder a linked `.check` leads to are not known that way,
+ * since the repo may keep files of its own there.
+ */
+function accounting(target: string, root: string, base: string, baselines: readonly string[]): string | undefined {
+  const names = namesOf(resolve(base, target));
+  const [real] = names;
+  const named = names.map((name) => byName(root, name)).find((below) => below !== undefined);
+  return named ?? (baselines.includes(real.toLowerCase()) ? fromRoot(root, real) : undefined);
 }
 
 /**
@@ -277,7 +320,8 @@ export function protectDecision(payload: string, env: Record<string, string | un
   const root = canon([env['CURSOR_PROJECT_DIR'], env['CLAUDE_PROJECT_DIR']].find((named) => named !== undefined && named !== '') ?? cwd);
   const from = input['cwd'];
   const base = typeof from === 'string' && from.length > 0 ? canon(from) : root;
-  return payloadTargets(input).map((target) => accounting(target, root, base)).find((below) => below !== undefined) ?? null;
+  const baselines = baselineFiles(root);
+  return payloadTargets(input).map((target) => accounting(target, root, base, baselines)).find((below) => below !== undefined) ?? null;
 }
 
 /** What Cursor reads as "deny this call": one JSON object on stdout, the message once for the user and once for the agent. */

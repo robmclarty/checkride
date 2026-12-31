@@ -1976,8 +1976,13 @@ decides whether the call writes to `checkride.baseline.json`, a named suite's
 baseline file is guarded by its name at any depth inside the project, since
 a [local target](#checkridebaselinejson) keeps its own at its root,
 `web/checkride.baseline.json`, and the guard reads no config to learn which
-directories those are. The same name outside the project is not guarded. A write
-there is denied in Cursor's protocol: one JSON object on stdout,
+directories those are. The same name outside the project is not guarded. A
+symlink hides neither a baseline nor `.check`: a write is judged by the path it
+names, and by what that path becomes as each symlink on it is followed. A
+baseline at the project's root is also guarded by the name of the file it leads
+to, wherever that is. The file a local target's linked baseline leads to, and
+the files in a folder a linked `.check` leads to, are guarded only through the
+link. A guarded write is denied in Cursor's protocol: one JSON object on stdout,
 `{"permission":"deny","user_message":"…","agent_message":"…"}`, and exit 0,
 since Cursor reads a non-zero hook as a broken one. Anything else is allowed:
 no output, exit 0. So is a payload that is empty, not JSON, or of a shape it
