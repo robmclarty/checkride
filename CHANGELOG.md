@@ -12,6 +12,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   checks now resolve repo inputs inside their work tree. An unreadable
   config can no longer clear a check for `--static-only`. Run both review
   passes inside a sandbox.
+- Scratch files and reports refuse redirected writes.
+  A shared `--out` directory can hold other files without letting a check
+  clear them by name. Atomic writes use a new, unpredictable temporary file
+  and preserve existing file permissions subject to the process umask.
 
 ### Fixed
 
@@ -26,8 +30,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 #### Not additive
 
-- Unsafe input paths now stop a command with exit 2. Keep package
-  presets inside the work tree.
+- Unsafe input and output paths now stop a command with exit 2. Keep package
+  presets inside the work tree. Use a fresh output directory when a previous
+  version left reports there without an inventory.
+
+#### Additive
+
+- A run writing outside its suite's usual output directory can add
+  `artifacts` to the version 1 summary. It lists the reports checkride can
+  still identify, including those left untouched by a partial run.
 
 ## [0.28.1] - 2026-12-30
 

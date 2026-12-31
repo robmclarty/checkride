@@ -221,6 +221,9 @@ export type SummaryGit = { head: string; dirty: boolean; base?: SummaryBase };
  */
 export type SummaryTarget = { name: string; pack: string; root: string; discovered?: true };
 
+/** An output left in a shared directory and the file metadata last seen when writing it. */
+export type ArtifactStamp = { file: string; size: number; mtime_ms: number };
+
 /** The `.check/summary.json` contract. A public API for agents. */
 export type Summary = {
   schema_version: number;
@@ -252,6 +255,8 @@ export type Summary = {
    * targets the config dropped. Additive field; `schema_version` holds.
    */
   targets?: SummaryTarget[];
+  /** Files still owned in a caller-selected directory, including those a partial run left alone. */
+  artifacts?: ArtifactStamp[];
   checks: SummaryCheck[];
   /**
    * Under `--digest`, when a check failed: the text the run wrote to

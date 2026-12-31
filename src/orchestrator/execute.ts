@@ -26,6 +26,7 @@ import type { Fresh, RedCheck } from './annotate.js';
 import type { RunContext } from './context.js';
 import type { Failure } from './excerpt.js';
 import { failureExcerpt, plain, shownOf, visibleKey } from './excerpt.js';
+import { checkDestinations, destination, recordOutput, recordReport } from './outputs.js';
 import type { Place } from './place.js';
 import { placeOf } from './place.js';
 import { checkIdentity, formatStatusLine, provenanceFields, REPORT_INDENT, skippedEntry, statusOutcome } from './report.js';
@@ -60,13 +61,16 @@ function capturedJson(outputFile: string, { stdout, raw }: SpawnedOutcome): stri
  * make, once: a run whose check removed it can't write its files, and still
  * ends saying so.
  */
-async function writeOutput(dir: string, file: string, data: string | Uint8Array): Promise<void> {
+async function writeOutput(ctx: RunContext, place: Place, file: string, data: string | Uint8Array): Promise<void> {
+  const name = place.prefix + file;
+  const path = destination(ctx, name);
   const folder = dirname(file);
   if (folder !== '.') {
-    await access(dir);
-    await mkdir(join(dir, folder), { recursive: true });
+    await access(place.dir);
+    await mkdir(join(place.dir, folder), { recursive: true });
   }
-  await writeFileAtomic(join(dir, file), data);
+  await writeFileAtomic(path, data);
+  recordOutput(ctx, name);
 }
 
 /**
@@ -86,15 +90,15 @@ async function writeOutput(dir: string, file: string, data: string | Uint8Array)
  * run), and naming a file that was never written sends every consumer to an
  * ENOENT while the real bytes sit in `<slot>.stdout.txt` beside it.
  */
-async function persistOutput(dir: string, adapter: Adapter, outcome: SpawnedOutcome): Promise<string | null> {
-  if (outcome.stderr.trim()) await writeOutput(dir, `${adapter.slot}.stderr.txt`, ownBytes(outcome, 'stderr'));
+async function persistOutput(ctx: RunContext, place: Place, adapter: Adapter, outcome: SpawnedOutcome): Promise<string | null> {
+  if (outcome.stderr.trim()) await writeOutput(ctx, place, `${adapter.slot}.stderr.txt`, ownBytes(outcome, 'stderr'));
   if (!outcome.stdout.trim()) return null;
   const text = adapter.outputFile ? capturedJson(adapter.outputFile, outcome) : null;
   if (adapter.outputFile && text !== null) {
-    await writeOutput(dir, adapter.outputFile, text);
+    await writeOutput(ctx, place, adapter.outputFile, text);
     return adapter.outputFile;
   }
-  await writeOutput(dir, `${adapter.slot}.stdout.txt`, ownBytes(outcome, 'stdout'));
+  await writeOutput(ctx, place, `${adapter.slot}.stdout.txt`, ownBytes(outcome, 'stdout'));
   return null;
 }
 
@@ -112,15 +116,9 @@ async function persistOutput(dir: string, adapter: Adapter, outcome: SpawnedOutc
  * check started, and what it holds now is what the summary may name. So this
  * one leaves it, and claims its own `outputFile` for the checks after it.
  */
-async function clearSlotOutputs(dir: string, adapter: Adapter, claimed: Set<string>): Promise<void> {
-  const names = new Set([
-    `${adapter.slot}.stdout.txt`,
-    `${adapter.slot}.stderr.txt`,
-    `${adapter.slot}.json`,
-  ]);
-  if (adapter.outputFile) names.add(adapter.outputFile);
-  const stale = [...names].map((f) => join(dir, f)).filter((path) => !claimed.has(path));
-  if (adapter.outputFile) claimed.add(join(dir, adapter.outputFile));
+async function clearSlotOutputs(ctx: RunContext, place: Place, adapter: Adapter, claimed: Set<string>): Promise<void> {
+  const stale = checkDestinations(ctx, place, adapter).filter((path) => !claimed.has(path));
+  if (adapter.outputFile) claimed.add(join(place.dir, adapter.outputFile));
   await Promise.all(stale.map((path) => rm(path, { force: true })));
 }
 
@@ -593,7 +591,7 @@ async function runOneCheck(r: ResolvedCheck, adapter: Adapter, place: Place, ctx
   // Wipe this slot's stale artifacts before it runs, so a leaner re-run
   // can't leave last run's output behind as authoritative — and so any artifact
   // the tool writes during *this* run (for example `test.json`) survives.
-  await clearSlotOutputs(place.dir, adapter, claimed);
+  await clearSlotOutputs(ctx, place, adapter, claimed);
   const start = performance.now();
   const ran = await ctx.runner(r, runnerContext(r, ctx, place));
   const durationMs = Math.round(performance.now() - start);
@@ -604,7 +602,8 @@ async function runOneCheck(r: ResolvedCheck, adapter: Adapter, place: Place, ctx
   const scope = { key: name, root: r.root, repoRoot: ctx.cwd, base: ctx.changedBase?.ref ?? null, out: place.outArg };
   const read = readingOf(adapter, scope);
   const { outcome, reason } = outputVerdict(adapter, ran, read.argv);
-  const file = await persistOutput(place.dir, adapter, outcome);
+  recordReport(ctx, place, adapter);
+  const file = await persistOutput(ctx, place, adapter, outcome);
 
   // Masking is always on (even under a partial run); only the ratchet is gated.
   // The raw `<slot>.json` is persisted untouched — masking changes the

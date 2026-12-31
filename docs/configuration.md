@@ -185,7 +185,11 @@ refuses a run in which every check skipped itself. See
 A check that prints JSON can keep it as a file: `"outputFile": "licenses.json"`
 names one inside the check's artifact directory, which checkride clears before
 the check runs and writes after. A path that leads out of that directory, an
-absolute one or one with `..` in it, is a config error.
+absolute one or one with `..` in it, is a config error. The directory and
+file must be free of symlinks. Keep outputs separate from the run's own
+`summary.json`, `digest.md`, `.dirty`, `suites/` and `doc-snippets/`.
+When using `--out`, choose a private directory. Checkride refuses to replace
+a file it cannot identify as one of its previous outputs.
 
 For formatting, the blessed `format` slot (prettier, or biome-format) is the paved road —
 enable it with `"format": "prettier"` and `checkride fix` writes formatting for you.

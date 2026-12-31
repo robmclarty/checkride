@@ -16,7 +16,7 @@ import {
   outLabel,
   parseSummary,
   prepareScratch,
-  pruneDroppedTargets,
+  pruneDroppedTargets as prune,
   readSummary,
   resolveRawOutput,
   runWindowStart,
@@ -423,7 +423,19 @@ async function outWith(targets: unknown, made: readonly string[]): Promise<{ rep
 
 const listed = (...names: string[]): unknown[] => names.map((name) => ({ name, pack: 'ts', root: `apps/${name}` }));
 
+/** Only a suite's own directory can use a previous summary alone for cleanup. */
+async function pruneDroppedTargets(out: string, repo: string, kept: readonly string[]): Promise<void> {
+  await prune(out, repo, kept, { read: await readSummary(out), owned: null });
+}
+
 describe('pruneDroppedTargets (R9, D57)', () => {
+  test('a hand-edited target name cannot clear another suite or generated snippets', async () => {
+    const names = ['suites', 'doc-snippets'];
+    const { repo, out } = await outWith(listed(...names), names);
+    await pruneDroppedTargets(out, repo, []);
+    for (const name of names) expect(existsSync(join(out, name, 'lint.json'))).toBe(true);
+  });
+
   test('clears the listed targets the config dropped, files and folder, and keeps the ones it still has', async () => {
     const { repo, out } = await outWith(listed('web', 'old'), ['web', 'old']);
     await pruneDroppedTargets(out, repo, ['web']);

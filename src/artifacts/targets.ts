@@ -13,15 +13,15 @@
  */
 
 import { lstat, rmdir, unlink } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import type { Root } from '../contain.js';
 import { locatedAsync, repoRoot } from '../contain.js';
 import type { JsonRecord } from './json.js';
 import { asRecordArray, asStringOrNull } from './json.js';
-import { isInside } from './out.js';
+import { isInside, SNIPPETS_DIR, SUITES_DIR } from './out.js';
+import { isArtifactName } from './raw.js';
 import type { SummaryRead } from './summary.js';
-import { readSummary } from './summary.js';
 
 /**
  * A name a summary may list as a target, as V1 has every target name be: one
@@ -32,11 +32,6 @@ const TARGET_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 
 /** A target a previous summary listed: its name, its root when it gave one, and the files its checks wrote. */
 type Listed = { name: string; root: string | null; files: readonly string[] };
-
-/** True for a path that, as written, stays inside the directory it's joined onto: each segment names an entry, never `.` or `..`. */
-function staysInside(path: string): boolean {
-  return !path.includes('\\') && path.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..');
-}
 
 /**
  * The files one check of target `target` wrote in its directory, as the
@@ -51,7 +46,7 @@ function checkFiles(check: JsonRecord, target: string): string[] {
     ...(slot === null ? [] : [`${slot}.stdout.txt`, `${slot}.stderr.txt`, `${slot}.json`]),
     ...(output?.startsWith(prefix) ? [output.slice(prefix.length)] : []),
   ];
-  return names.filter(staysInside);
+  return names.filter(isArtifactName);
 }
 
 /** The targets the previous summary lists, or none without a readable checkride summary. */
@@ -60,7 +55,7 @@ function listedTargets(read: SummaryRead): Listed[] {
   const checks = asRecordArray(read.summary.checks);
   return asRecordArray(read.summary.targets).flatMap((t) => {
     const name = asStringOrNull(t['name']);
-    if (name === null || !TARGET_NAME.test(name)) return [];
+    if (name === null || !TARGET_NAME.test(name) || name === SUITES_DIR || name === SNIPPETS_DIR) return [];
     const files = checks.filter((c) => c['target'] === name).flatMap((c) => checkFiles(c, name));
     return [{ name, root: asStringOrNull(t['root']), files: [...new Set(files)] }];
   });
@@ -76,7 +71,10 @@ async function prunable(dir: string, repo: string, root: string | null): Promise
   const stats = await lstat(dir).catch(() => null);
   if (!stats?.isDirectory()) return false;
   if (isInside(dir, repo)) return false;
-  return root === null || !isInside(dir, join(repo, root));
+  if (root === null) return true;
+  const target = await locatedAsync(repoRoot(repo), resolve(repo, root));
+  if (target === 'outside') return false;
+  return !isInside(dir, target === 'missing' ? join(repo, root) : target.inside);
 }
 
 /** Unlink `path`, a file or a link; a directory, or one already gone, stays as it is. */
@@ -123,20 +121,22 @@ async function removeBelow(root: Root, file: string): Promise<void> {
  * the config declares now) leaves out, the files its checks wrote there, then
  * its directory once nothing else is in it. `repo` is the repo the run checks.
  * A run in implicit mode keeps none, so converting a repo back from targets
- * clears what its targets left. Return the same read so the progress board
- * can use the previous timings without opening the summary again.
+ * clears what its targets left. A shared directory also requires evidence
+ * that each of the named files still belongs to the run.
  */
-export async function pruneDroppedTargets(out: string, repo: string, kept: readonly string[]): Promise<SummaryRead> {
-  const read = await readSummary(out);
+export async function pruneDroppedTargets(
+  out: string, repo: string, kept: readonly string[], { read, owned }: { read: SummaryRead; owned: ReadonlyMap<string, unknown> | null },
+): Promise<void> {
   const dropped = listedTargets(read).filter((t) => !kept.includes(t.name));
   await Promise.all(
     dropped.map(async (t) => {
+      const files = owned ? t.files.filter((file) => owned.has(`${t.name}/${file}`)) : t.files;
+      if (owned && files.length === 0) return;
       const dir = join(out, t.name);
       if (!(await prunable(dir, repo, t.root))) return;
       const root = repoRoot(dir);
-      await Promise.all(t.files.map((file) => removeBelow(root, file)));
+      await Promise.all(files.map((file) => removeBelow(root, file)));
       await removeIfEmpty(dir);
     }),
   );
-  return read;
 }

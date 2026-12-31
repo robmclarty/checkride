@@ -205,6 +205,7 @@ export function buildSummary(
   targets: SummaryTarget[] | null,
   digest: string | null = null,
   suite: string | null = null,
+  files: Pick<Summary, 'artifacts'> = {},
 ): Summary {
   return {
     schema_version: SCHEMA_VERSION,
@@ -216,6 +217,7 @@ export function buildSummary(
     run,
     ...(git !== null ? { git } : {}),
     ...(targets !== null ? { targets } : {}),
+    ...files,
     checks,
     ...(digest !== null ? { digest } : {}),
   };

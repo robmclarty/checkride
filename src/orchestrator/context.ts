@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
 
 import type { Adapter, Slot } from '../adapters.js';
 import { ADAPTERS, SLOTS } from '../adapters.js';
-import { outLabel } from '../artifacts/index.js';
+import { assertOutputDirectory, outLabel } from '../artifacts/index.js';
 import type { Baseline, ShardsRead } from '../baseline/index.js';
 import { readShards, shardMap, shardsOfOne } from '../baseline/index.js';
 import type { CheckrideConfig } from '../config.js';
@@ -21,7 +21,7 @@ import { DEFAULT_SUITE, suiteOutDir } from '../suite.js';
 import type { Target } from '../targets/index.js';
 import { configuredTargets } from '../targets/index.js';
 import { defaultConcurrency, defaultRunner } from './spawn.js';
-import type { CheckRunner, Out, RunOptions } from './types.js';
+import type { ArtifactStamp, CheckRunner, Out, RunOptions } from './types.js';
 import type { Progress } from './progress.js';
 import { SILENT_PROGRESS } from './progress.js';
 
@@ -55,7 +55,7 @@ type CommonContext = {
  * `runChecks`/`runFix`/`runDoctor` resolve this identical block one way.
  */
 export function resolveCommonOptions(options: CommonOptions): CommonContext {
-  const cwd = options.cwd ?? process.cwd();
+  const cwd = resolve(options.cwd ?? process.cwd());
   const stderr = options.stderr ?? process.stderr;
   const warn = (message: string): void => { stderr.write(`${message}\n`); };
   const suite = options.suite ?? DEFAULT_SUITE;
@@ -74,6 +74,8 @@ export function resolveCommonOptions(options: CommonOptions): CommonContext {
 
 /** The resolved run environment: {@link CommonContext} plus the run-only options. */
 export type RunContext = CommonContext & {
+  /** In a shared directory, exactly the files this run may replace, relative to out. */
+  owned?: Map<string, ArtifactStamp> | null;
   /** The absolute output directory the run writes its artifacts into: `--out`'s, else `<cwd>/.check`. */
   out: string;
   /** How the run's own lines name {@link out} (see `outLabel`): `.check` by default. */
@@ -173,6 +175,7 @@ export function packageManagerAt(named: PackageManager | undefined, repo: string
 function outputOf(options: RunOptions, { cwd, suite }: CommonContext): Pick<RunContext, 'out' | 'outLabel' | 'outArg'> {
   const named = options.out === undefined ? null : resolve(cwd, options.out);
   const out = named ?? suiteOutDir(cwd, suite);
+  assertOutputDirectory(cwd, out);
   return { out, outLabel: outLabel(cwd, out), outArg: named ?? suite.out };
 }
 

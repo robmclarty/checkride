@@ -36,7 +36,7 @@ const contractPath = join(here, '..', '..', 'docs', 'contract.md');
 
 type ObjectSchema = { properties: Record<string, unknown>; required: string[] };
 const schema = JSON.parse(readFileSync(schemaPath, 'utf8')) as ObjectSchema & {
-  definitions: Record<'check' | 'run' | 'git' | 'base' | 'target', ObjectSchema>;
+  definitions: Record<'check' | 'run' | 'git' | 'base' | 'target' | 'artifact', ObjectSchema>;
 };
 
 const ajv = new Ajv({ allErrors: true });
@@ -92,6 +92,7 @@ describe('docs/contract.md lists every summary field', () => {
     ['git', '**`git` fields.**', schema.definitions.git],
     ['git.base', '**`git.base` fields.**', schema.definitions.base],
     ['targets entry', '**`targets` entry fields.**', schema.definitions.target],
+    ['artifacts entry', '**`artifacts` entry fields.**', schema.definitions.artifact],
     ['per-check', '**Per-check fields.**', schema.definitions.check],
   ] as const;
 
@@ -116,7 +117,7 @@ describe('summary.json shape', () => {
   /** Run with `env` alone as the environment checkride reads, so an exported `CHECKRIDE_*` can't leak in. */
   async function runAndValidate(argv: string[], env: Record<string, string> = {}): Promise<Record<string, unknown>> {
     await runCli(argv, { cwd: dir, stdout: sink(), stderr: sink(), env });
-    const summary = JSON.parse(await readFile(join(dir, '.check', 'summary.json'), 'utf8')) as Record<string, unknown>;
+    const summary = JSON.parse(await readFile(join(dir, env['CHECKRIDE_OUT'] ?? '.check', 'summary.json'), 'utf8')) as Record<string, unknown>;
     const valid = validate(summary);
     expect(validate.errors ?? []).toEqual([]);
     expect(valid).toBe(true);
@@ -135,6 +136,18 @@ describe('summary.json shape', () => {
     const summary = await runAndValidate([]);
     expect(summary['schema_version']).toBe(SCHEMA_VERSION);
     expect(summary['checks_run']).toBe(2);
+  });
+
+  test('a shared output directory records only the files the run produced, in file order', async () => {
+    const probe = { command: process.execPath, args: ['-e', "process.stdout.write('hello');process.exitCode = 1"] };
+    await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({ checks: { probe } }));
+    const report = await runAndValidate(['--only', 'probe', '--digest'], { CHECKRIDE_OUT: 'reports' });
+    expect(report['artifacts']).toEqual([
+      { file: 'digest.md', size: expect.any(Number), mtime_ms: expect.any(Number) },
+      { file: 'probe.stdout.txt', size: 5, mtime_ms: expect.any(Number) },
+    ]);
+    const own = await runAndValidate(['--only', 'probe', '--digest']);
+    expect(own).not.toHaveProperty('artifacts');
   });
 
   test('a failing run validates', async () => {

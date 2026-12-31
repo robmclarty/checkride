@@ -47,6 +47,12 @@
       "items": { "$ref": "#/definitions/target" },
       "description": "Present in multi-target mode: each target the run checked, the ones checkride.config.json declares in config order, or, when --discover proposed them for a config that declares none, those in discovery order. A later run in the same output directory reads it to delete the directories of targets the config dropped."
     },
+    "artifacts": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/artifact" },
+      "description": "Files in a caller-selected output directory, ordered by relative path. Size in bytes and modification time in milliseconds identify stale outputs across partial runs. A current result is still read from checks."
+    },
     "checks": {
       "type": "array",
       "items": { "$ref": "#/definitions/check" },
@@ -58,6 +64,16 @@
     }
   },
   "definitions": {
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "size", "mtime_ms"],
+      "properties": {
+        "file": { "type": "string", "minLength": 1 },
+        "size": { "type": "integer", "minimum": 0 },
+        "mtime_ms": { "type": "number" }
+      }
+    },
     "check": {
       "type": "object",
       "additionalProperties": false,

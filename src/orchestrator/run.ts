@@ -7,7 +7,7 @@
  */
 
 import { mkdir } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 
 import type { SummaryRead } from '../artifacts/index.js';
@@ -17,7 +17,7 @@ import type { ShardChange, Tally } from '../baseline/index.js';
 import { copyNamed, countGrandfathered, historicalHint, movedShards, ratchet, ratchetShards, shardsOfOne, writeShards } from '../baseline/index.js';
 import type { ResolvedCheck } from '../config.js';
 import { configChangedBase, resolveChecks, targetsDeclaredAt, tsTargets } from '../config.js';
-import { digestOf, writeDigest } from '../digest/index.js';
+import { digestOf } from '../digest/index.js';
 import type { ChangedBase, GitState } from '../git.js';
 import { changedPaths, DEFAULT_BASE, GIT_STATE_TIMEOUT_MS, readGitState, realGit, repoTopLevel, resolveChangedBase } from '../git.js';
 import { entryTextWith, resolveEntry } from '../launch/index.js';
@@ -30,6 +30,7 @@ import { annotateScope, annotationLines } from './annotate.js';
 import type { RunContext } from './context.js';
 import { resolveRunContext } from './context.js';
 import { executeChecks, waveIndexes } from './execute.js';
+import { finishOutputs, prepareOutputs } from './outputs.js';
 import type { BoardRow, BoardStyle, Progress } from './progress.js';
 import { progressOn, SILENT_PROGRESS, takesBoard } from './progress.js';
 import { writeStepSummary } from './step-summary.js';
@@ -462,15 +463,17 @@ export async function runChecks(options: RunOptions): Promise<RunResult> {
   const listed = await withFileLists(skipUnchanged(selectChecks(resolved, options), changed), base.cwd, base.targets);
   const selected = await withRunFilters(withOdinPackage(withGoPackages(listed, base.cwd, changed), base.cwd), base.cwd, options);
 
+  const outputs = await prepareOutputs(base, selected, options.digest ?? false);
   await mkdir(base.out, { recursive: true });
   // A target the config dropped leaves a directory no run refreshes again;
   // clear it, and nothing the previous summary didn't list as a target (R9).
-  const previous = await pruneDroppedTargets(base.out, base.cwd, (base.targets ?? []).map((t) => t.name));
+  await pruneDroppedTargets(base.out, base.cwd, (base.targets ?? []).map((t) => t.name), outputs);
 
   // The status-line column is sized once the selection is known, so a long
   // custom-check name widens the column instead of overflowing it.
   const width = nameWidth(selected);
-  const ctx: RunContext = { ...base, nameWidth: width, progress: openProgress(base, selected, width, options, previous), changedBase };
+  const progress = openProgress(base, selected, width, options, outputs.read);
+  const ctx: RunContext = { ...base, owned: outputs.owned, nameWidth: width, progress, changedBase };
 
   // `total_duration_ms` is wall-clock of the execution phase, so measure
   // around it rather than summing per-check durations (which diverge under
@@ -503,6 +506,7 @@ export async function runChecks(options: RunOptions): Promise<RunResult> {
   // deselected ride as skipped rows, so the artifact can say "without test"
   // about itself.
   const reported = [...checks, ...narrowedEntries(resolved, selected, options, ctx.targets !== null)];
+  const { index, files } = await finishOutputs(ctx, options.digest ?? false, digest);
   const summary = buildSummary(
     reported,
     totalDurationMs,
@@ -511,10 +515,9 @@ export async function runChecks(options: RunOptions): Promise<RunResult> {
     targetsRecord(ctx.targets, ctx.discovered),
     digest,
     suiteName(ctx),
+    files,
   );
-  await writeFileAtomic(join(ctx.out, SUMMARY_FILE), `${JSON.stringify(summary, null, 2)}\n`);
-  // On green there's none, and a stale digest is cleared with it.
-  if (options.digest ?? false) await writeDigest(ctx.out, digest);
+  await writeFileAtomic(index, `${JSON.stringify(summary, null, 2)}\n`);
 
   await maybeStepSummary(options, ctx, summary);
   const annotations = await annotationsOf(ctx, reds);

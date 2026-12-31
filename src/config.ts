@@ -1673,7 +1673,8 @@ function byName(name: string, adapters: readonly Adapter[], slot: string): Adapt
   const own = named.find((a) => a.slot === slot);
   const [other] = named;
   if (own !== undefined || other === undefined) return own ?? null;
-  return { ...other, outputFile: other.outputFile?.replace(other.slot, slot) ?? null };
+  const args = other.args.map((arg) => arg === `--outputFile={out}/${other.slot}.json` ? `--outputFile={out}/${slot}.json` : arg);
+  return { ...other, args, outputFile: other.outputFile?.replace(other.slot, () => slot) ?? null };
 }
 
 /** package.json signals consulted by `detectScript`/`detectDeps` detection. */

@@ -189,12 +189,12 @@ Additive fields to date: per-check `baselined` (0.2.0), top-level `checks_run`
 failed check, top-level `run`, `git` and `targets` (0.15.0), per-check
 `baseline_captured_with` and `toolchain_version` (0.16.0), per-check
 `new_count` and `new`, with `reason` on a check that reached no verdict
-(0.17.0), top-level `digest` (0.19.0), and top-level `suite` (0.21.0).
+(0.17.0), top-level `digest` (0.19.0), `suite` (0.21.0) and `artifacts`.
 
 The tables below name every field the schema allows, each with the rule for
 when it's present. A field whose rule isn't "always" is left out otherwise,
 never written as `null` or `false`, so absence is part of the shape. Inside
-`run`, `git`, `git.base` and a `targets` entry, "always" means whenever that
+`run`, `git`, `git.base` and a `targets` or `artifacts` entry, "always" means whenever that
 object is present.
 [`summary.contract.test.ts`](../test/contract/summary.contract.test.ts) holds
 each list equal to the schema's properties, and the "always" rows equal to its
@@ -213,6 +213,7 @@ required ones, so a field can't reach the schema without a row here.
 | `run` | object, below | always: what the run selected, and whether it saw the whole pipeline |
 | `git` | object, below | the working directory is in a git work tree whose `HEAD` names a commit, and git answered within 5 seconds |
 | `targets` | array of target entries, below | multi-target mode, when `checkride.config.json` declares `targets` or `--discover` proposes them: each target the run checked, in config or discovery order |
+| `artifacts` | array of artifact entries, below | a run outside its suite's usual output directory leaves raw files or a digest. Sorted by file, including unchanged files a partial run left alone |
 | `checks` | array of per-check entries | always: one per selected check, skipped ones and those a `--bail` run never reached included, plus a skipped entry for each check `--only` or `--skip` left out, in the order below |
 | `digest` | string, Markdown | `--digest` was given and a check failed: the text the run wrote to `digest.md`, held to 8,000 bytes, so a reader of `--json` gets what failed in the same read |
 
@@ -256,6 +257,14 @@ required ones, so a field can't reach the schema without a row here.
 | `pack` | string | always: the pack that checks it: `ts`, `bash`, `go`, `rust`, `python`, `terraform` or `odin` |
 | `root` | string | always: the directory its checks run from, relative to the repo root and normalized, `.` for the root itself |
 | `discovered` | `true` | `--discover` proposed the target |
+
+**`artifacts` entry fields.**
+
+| Field | Type | Present when |
+| --- | --- | --- |
+| `file` | string | always, relative to the output directory |
+| `size` | integer, 0 or more | always, in bytes |
+| `mtime_ms` | number | always, the file's modification time in milliseconds since the Unix epoch |
 
 **Per-check fields.**
 
@@ -1550,6 +1559,20 @@ check's included, expands to the same directory: `.check` with no flag or
 variable, so 0.14's argv holds, and the absolute path when one names it. With
 `targets` declared it's always absolute, and a target's check gets its own
 `<dir>/<target>` ([above](#checksummaryjson)).
+
+Checkride checks its own output paths before running the first check. It
+refuses a symlink in an output path, including the directory itself
+and any target or report subdirectory. In a directory other than the suite's
+own, an existing raw file or digest must match the last summary's
+`artifacts` entry before checkride will clear or replace it. An unrelated
+`summary.json` also stops the run. A collision is exit 2. Choose a fresh
+directory if an older run left files with no inventory. The inventory
+helps avoid accidental overwrites in shared directories. Use a private
+directory for untrusted runs, since another writer could change files and
+their inventory together. The inventory covers captured streams, declared
+reports, the built-in test runners' JSON reports and the digest. Tools can
+also write files of their own. Read `checks` for the current run's results.
+
 Scratch isn't output. `snippets` and `smoke` generate files that have to
 resolve the repo's own modules, so they write under the `.check/` of the
 directory they run from, the repo root or a target's root, whatever `--out`

@@ -4,14 +4,16 @@
  */
 
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
+import { ADAPTERS, SLOTS } from '../../src/adapters.js';
 import { runCli } from '../../src/cli.js';
 import { loadConfig, resolveChecks } from '../../src/config.js';
+import type { Summary } from '../../src/orchestrator/index.js';
 
 let tree: string;
 let cwd: string;
@@ -121,5 +123,95 @@ describe('the tree a config reads', () => {
     expect(missing).toMatchObject({ code: 2, error: expect.stringContaining('detect file') });
     expect(await run('--only', 'probe', '--static-only')).toEqual(missing);
     expect(existsSync(join(cwd, '.check'))).toBe(false);
+  });
+});
+
+describe('the files a run can replace', () => {
+  test.each(['vitest', 'jest'])('a %s run in a different slot writes only the JSON reserved for that slot', (use) => {
+    const checks = resolveChecks({ cwd, config: { checks: { lint: use } }, slots: SLOTS, adapters: ADAPTERS });
+    expect(checks.find((check) => check.slot === 'lint')?.adapter?.args).toContain('--outputFile={out}/lint.json');
+  });
+
+  test.each(['summary.json', 'digest.md', '.dirty', 'suites/other/summary.json', 'doc-snippets/tsconfig.json'])('a custom output cannot claim %s', async (outputFile) => {
+    await config({ checks: { probe: { ...probe, outputFile } } });
+    expect(await run('--only', 'probe')).toMatchObject({ code: 2, error: expect.stringContaining('refusing to use') });
+    expect(existsSync(join(cwd, 'ran'))).toBe(false);
+    expect(existsSync(join(cwd, '.check'))).toBe(false);
+  });
+
+  test('a check called package cannot clear package.json in --out .', async () => {
+    await config({ checks: { package: probe } });
+    await config({ private: true }, 'package.json');
+    expect(await run('--only', 'package', '--out', '.')).toMatchObject({ code: 2, error: expect.stringContaining('package.json') });
+    expect(await readFile(join(cwd, 'package.json'), 'utf8')).toBe('{"private":true}');
+    expect(existsSync(join(cwd, 'ran'))).toBe(false);
+  });
+
+  test('a link several directories above an external --out cannot redirect even directory creation', async () => {
+    await config({ checks: { probe } });
+    await symlink(outside, join(tree, 'redirect'));
+    const out = join(tree, 'redirect', 'build', 'reports');
+    expect(await run('--only', 'probe', '--out', out)).toMatchObject({ code: 2, error: expect.stringContaining('symlink') });
+    expect(existsSync(join(outside, 'build'))).toBe(false);
+    expect(existsSync(join(cwd, 'ran'))).toBe(false);
+  });
+
+  test.each(['summary.json', 'digest.md', 'probe.stderr.txt', 'reports/data.json'])('a collision with %s stops the whole run before a check starts', async (file) => {
+    await config({ checks: { first: probe, probe: { ...probe, outputFile: 'reports/data.json' } } });
+    await mkdir(join(cwd, 'reports'));
+    await writeFile(join(cwd, file), 'mine');
+    const result = await run('--out', '.', '--only', 'first,probe', '--digest', '--bail');
+    expect(result).toMatchObject({ code: 2, error: expect.stringContaining('dedicated --out') });
+    expect(await readFile(join(cwd, file), 'utf8')).toBe('mine');
+    expect(existsSync(join(cwd, 'ran'))).toBe(false);
+  });
+
+  test.each(['.check', '.check/reports', '.check/reports/data.json', '.check/summary.json'])('a link at %s cannot redirect a write or a cleanup', async (file) => {
+    await config({ checks: { probe: { ...probe, outputFile: 'reports/data.json' } } });
+    await writeFile(join(outside, 'data.json'), 'mine');
+    await mkdir(dirname(join(cwd, file)), { recursive: true });
+    await symlink(file.endsWith('.json') ? join(outside, 'data.json') : outside, join(cwd, file));
+    expect(await run('--only', 'probe')).toMatchObject({ code: 2, error: expect.stringContaining('symlink') });
+    expect(await readFile(join(outside, 'data.json'), 'utf8')).toBe('mine');
+    expect(existsSync(join(cwd, 'ran'))).toBe(false);
+  });
+
+  test('a shared directory keeps track of unchanged reports through partial runs and refuses to overwrite an edit', async () => {
+    await config({ checks: { one: { ...probe, outputFile: 'data/one.json' }, two: probe } });
+    const out = join(cwd, 'reports');
+    const only = (name: string) => run('--only', name, '--out', out);
+    expect(await only('one')).toMatchObject({ code: 0 });
+    expect(await only('two')).toMatchObject({ code: 0 });
+    const summary = JSON.parse(await readFile(join(out, 'summary.json'), 'utf8')) as Summary;
+    expect(summary.artifacts?.map((entry) => entry.file)).toEqual(['data/one.json', 'one.stderr.txt', 'two.stderr.txt', 'two.stdout.txt']);
+    expect(await only('one')).toMatchObject({ code: 0 });
+    await writeFile(join(out, 'data/one.json'), 'hand edited');
+    expect(await only('one')).toMatchObject({ code: 2, error: expect.stringContaining('one.json') });
+    expect(await readFile(join(out, 'data/one.json'), 'utf8')).toBe('hand edited');
+  });
+
+  test.each([0, 1])('a file created by an earlier command belongs to no later check, even under --bail (exit %i)', async (exit) => {
+    const first = {
+      command: process.execPath,
+      args: ['-e', `require('node:fs').writeFileSync('reports/later.json','mine');process.exit(${exit})`],
+    };
+    await config({ checks: { first, later: probe } });
+    const result = await run('--only', 'first,later', '--out', 'reports', '--bail');
+    expect(result.code).toBe(exit === 0 ? 2 : 1);
+    expect(existsSync(join(cwd, 'ran'))).toBe(false);
+    expect(await run('--only', 'later', '--out', 'reports')).toMatchObject({ code: 2, error: expect.stringContaining('later.json') });
+    expect(await readFile(join(cwd, 'reports/later.json'), 'utf8')).toBe('mine');
+  });
+
+  test('a report changed while its check sat out loses its inventory entry', async () => {
+    const edit = {
+      command: process.execPath,
+      args: ['-e', "require('node:fs').writeFileSync('reports/probe.stderr.txt','my replacement')"],
+    };
+    await config({ checks: { probe, edit } });
+    expect((await run('--only', 'probe', '--out', 'reports')).code).toBe(0);
+    expect((await run('--only', 'edit', '--out', 'reports')).code).toBe(0);
+    expect(await run('--only', 'probe', '--out', 'reports')).toMatchObject({ code: 2, error: expect.stringContaining('probe.stderr.txt') });
+    expect(await readFile(join(cwd, 'reports/probe.stderr.txt'), 'utf8')).toBe('my replacement');
   });
 });
