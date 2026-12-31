@@ -12,9 +12,10 @@
  * version is read off the store path, never asked of the tool (D13).
  */
 
-import { existsSync, realpathSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 
+import { locatedSync, workTree } from '../contain.js';
 import { dirsUpTo } from './walk.js';
 
 /** The files whose presence, from a check's directory up to the repo root, declares a Nix environment. */
@@ -52,7 +53,8 @@ function withinEither(dir: string, path: string): boolean {
 
 /** Whether a Nix environment is declared between `cwd` and the repo root. */
 function declaresNix(cwd: string, repo: string): boolean {
-  return dirsUpTo(cwd, repo).some((dir) => NIX_MARKERS.some((marker) => existsSync(join(dir, marker))));
+  const root = workTree(repo);
+  return dirsUpTo(cwd, repo).some((dir) => NIX_MARKERS.some((marker) => typeof locatedSync(root, join(dir, marker)) === 'object'));
 }
 
 /**

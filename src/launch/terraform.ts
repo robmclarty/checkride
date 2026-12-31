@@ -17,10 +17,11 @@
 import { execFileSync } from 'node:child_process';
 import { join, relative } from 'node:path';
 
+import { workTree } from '../contain.js';
 import { isRecord } from '../json.js';
 import type { Tool } from '../packs/index.js';
 import { TERRAFORM_TOOLCHAIN, TOFU_TOOLCHAIN } from '../packs/index.js';
-import { readText } from '../read.js';
+import { readInside } from '../read.js';
 import { miseDeclaration } from './mise.js';
 import { dirsUpTo } from './walk.js';
 
@@ -54,9 +55,10 @@ export function exactVersion(text: string): string | undefined {
  * one directory, `.opentofu-version` comes first.
  */
 export function tfVersionDeclaration(cwd: string, repo: string): TfVersionDeclaration | null {
+  const root = workTree(repo);
   for (const dir of dirsUpTo(cwd, repo)) {
     for (const { file, cli, manager } of VERSION_FILES) {
-      const text = readText(join(dir, file));
+      const text = readInside(root, join(dir, file));
       if (text === null) continue;
       const version = exactVersion(text);
       return { file: relative(repo, join(dir, file)) || file, cli, manager, ...(version !== undefined ? { version } : {}) };

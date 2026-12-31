@@ -7,7 +7,7 @@
  * reason.
  */
 
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -41,13 +41,13 @@ describe('{odin-package}', () => {
   };
 
   /** Run the config, returning the result and the args the runner was handed, by check name. */
-  async function run(): Promise<{ result: RunResult; seen: Map<string, readonly string[]> }> {
+  async function run(config = CONFIG): Promise<{ result: RunResult; seen: Map<string, readonly string[]> }> {
     const seen = new Map<string, readonly string[]>();
     const runner: CheckRunner = (r: ResolvedCheck) => {
       seen.set(r.slot, r.adapter?.args ?? []);
       return Promise.resolve({ ok: true, exit_code: 0, stdout: '', stderr: '' });
     };
-    const result = await runChecks({ cwd: dir, config: CONFIG, runner, baseline: null, only: ['vet'], json: true, stdout: sink(), stderr: sink() });
+    const result = await runChecks({ cwd: dir, config, runner, baseline: null, only: ['vet'], json: true, stdout: sink(), stderr: sink() });
     return { result, seen };
   }
 
@@ -73,6 +73,14 @@ describe('{odin-package}', () => {
       exit_code: null,
     });
     expect(result.summary.checks_run).toBe(0);
+  });
+
+  test('without git a target can link to Odin source elsewhere in the repo', async () => {
+    await put('shared/main.odin', 'package app\nmain :: proc() {}\n');
+    await mkdir(join(dir, 'client'));
+    await symlink('../shared/main.odin', join(dir, 'client/main.odin'));
+    const { seen } = await run({ targets: { client: { lang: 'odin', root: 'client', checks: { vet: VET } } } });
+    expect(seen.get('vet')).toContain('-vet-packages:app');
   });
 
   test('a root whose files declare no package sits the check out too', async () => {

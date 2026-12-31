@@ -481,8 +481,8 @@ describe('staticCause (R13.4)', () => {
     });
   });
 
-  test('a config file that can’t be read loads nothing, and the built-ins qualify', () => {
-    expect(staticCause(plainOxlint, { dir: '.', files: ['.oxlintrc.json'], read: () => null })).toBeNull();
+  test('an unreadable config leaves the tool out, and the built-ins qualify', () => {
+    expect(staticCause(plainOxlint, { dir: '.', files: ['.oxlintrc.json'], read: () => null })).toBe(".oxlintrc.json can't be read inside the repo, so it may load code");
     expect(staticCause(row('links'), scope({}))).toBeNull();
     expect(staticCause(row('shellcheck'), scope({}))).toBeNull();
   });

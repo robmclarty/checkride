@@ -49,6 +49,19 @@ describe('withStaticOnly', () => {
   }
 
   // F40
+  test('a config that cannot be inspected inside the tree cannot vouch for a static check', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'checkride-other-'));
+    try {
+      const other = join(outside, 'config.json');
+      await writeFile(other, '{}');
+      await symlink(other, join(repo, '.oxlintrc.json'));
+      const checks = await filtered({ checks: { lint: { use: 'oxlint', args: ['exec', 'oxlint', '--format=json'] } } });
+      expect(checks.get('lint')?.skip).toContain("static-only: .oxlintrc.json can't be read inside the repo");
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
   test('a static check stays, and .oxlintrc.json declaring jsPlugins skips lint with the sniff’s reason', async () => {
     await writeFile(join(repo, '.oxlintrc.json'), JSON.stringify({ jsPlugins: ['./rules.js'] }));
     const checks = await filtered({ checks: { lint: { use: 'oxlint', args: ['exec', 'oxlint', '--format=json'] }, links: 'links', types: 'tsc' } });

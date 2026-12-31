@@ -62,16 +62,17 @@ config.
 
 ## The two passes
 
-The first pass runs before the repo is installed or sandboxed. It reads the
-repo as data, with your own tools:
+Start the sandbox before either pass. Give it a private output directory,
+no deployment credentials and only the tools and files the review needs.
+Run the first pass with your own tools before installing the repo.
 
 ```bash
 checkride --discover --defaults /agent/defaults.json --pins /agent/mise.toml \
   --static-only --changed --base "$BASE_SHA" --out "$RUN_DIR/static" --json
 ```
 
-The second runs after the repo's install, inside the sandbox, with the repo's
-own pins:
+Keep the install and the second pass inside the sandbox. The second pass
+uses the repo's own pins.
 
 ```bash
 checkride --discover --defaults /agent/defaults.json \

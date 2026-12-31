@@ -11,11 +11,12 @@
  * real repo.
  */
 
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
+import type { Root } from '../contain.js';
+import { locatedSync, workTree } from '../contain.js';
 import { parseRecord } from '../json.js';
-import { readText } from '../read.js';
+import { readInside } from '../read.js';
 import { dirsUpTo } from './walk.js';
 
 export type PackageManager = 'pnpm' | 'npm' | 'yarn' | 'bun';
@@ -63,8 +64,8 @@ function parseField(value: string | undefined): PackageManager | null {
 }
 
 /** Read the `packageManager` field from `cwd`'s package.json, or `undefined`. */
-function readPackageManagerField(cwd: string): string | undefined {
-  const field = parseRecord(readText(join(cwd, 'package.json')))?.['packageManager'];
+function readPackageManagerField(root: Root, cwd: string): string | undefined {
+  const field = parseRecord(readInside(root, join(cwd, 'package.json')))?.['packageManager'];
   return typeof field === 'string' ? field : undefined;
 }
 
@@ -75,11 +76,12 @@ function readPackageManagerField(cwd: string): string | undefined {
  */
 function declaredPackageManager(input: {
   cwd: string;
+  root: Root;
   fileExists?: (file: string) => boolean;
   packageManagerField?: () => string | undefined;
 }): PackageManager | null {
-  const fileExists = input.fileExists ?? ((file) => existsSync(join(input.cwd, file)));
-  const readField = input.packageManagerField ?? (() => readPackageManagerField(input.cwd));
+  const fileExists = input.fileExists ?? ((file) => typeof locatedSync(input.root, join(input.cwd, file)) === 'object');
+  const readField = input.packageManagerField ?? (() => readPackageManagerField(input.root, input.cwd));
 
   const declared = parseField(readField());
   if (declared) return declared;
@@ -100,9 +102,10 @@ export function detectPackageManager(
     packageManagerField?: () => string | undefined;
   } = {},
 ): PackageManager {
-  const cwd = input.cwd ?? process.cwd();
-  const fileExists = input.fileExists ?? ((file) => existsSync(join(cwd, file)));
-  return declaredPackageManager({ ...input, cwd, fileExists }) ?? (fileExists(SHRINKWRAP) ? 'npm' : 'pnpm');
+  const cwd = resolve(input.cwd ?? process.cwd());
+  const root = workTree(cwd);
+  const fileExists = input.fileExists ?? ((file) => typeof locatedSync(root, join(cwd, file)) === 'object');
+  return declaredPackageManager({ ...input, cwd, root, fileExists }) ?? (fileExists(SHRINKWRAP) ? 'npm' : 'pnpm');
 }
 
 /**
@@ -112,8 +115,9 @@ export function detectPackageManager(
  * ({@link detectPackageManager}).
  */
 export function nearestPackageManager(cwd: string, repo: string): PackageManager {
+  const root = workTree(repo);
   for (const dir of dirsUpTo(cwd, repo)) {
-    const declared = declaredPackageManager({ cwd: dir });
+    const declared = declaredPackageManager({ cwd: dir, root });
     if (declared !== null) return declared;
   }
   return detectPackageManager({ cwd: repo });

@@ -3,9 +3,9 @@
  *
  * A review agent checks a pull request over `examples/polyglot-stack` from
  * outside the repo, with its own defaults file and `mise.toml`. The
- * pre-sandbox pass runs over a copy nobody installed: `--static-only` keeps
+ * first pass runs over a copy nobody installed: `--static-only` keeps
  * the checks that read the repo as data, which run the agent's pinned copies,
- * and skips the rest with their reasons. The sandbox pass runs over an
+ * and skips the rest with their reasons. The second pass runs over an
  * installed copy with the repo's own pins. Each pass writes outside the repo,
  * leaves the repo's files alone, and every finding a failed check reports
  * parses through `checkride/findings`, the text-output checks (tsc, typos)
@@ -171,7 +171,7 @@ if (missing.length > 0) console.warn(`skipping the consumer e2e cases: ${missing
     await rm(work, { recursive: true, force: true });
   });
 
-  test('the pre-sandbox pass over an uninstalled copy runs only static checks, through the agent’s pins', async () => {
+  test('the first pass over an uninstalled copy runs only static checks, through the agent’s pins', async () => {
     const runDir = join(work, 'run', 'static');
     const args = ['--discover', '--defaults', agent.defaults, '--pins', agent.pins, '--static-only', '--changed', '--base', base, '--out', runDir, '--json'];
     const run = await checkride(uninstalled, args);

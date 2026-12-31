@@ -17,14 +17,16 @@
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import type { Root } from '../contain.js';
+import { hasMarker, workTree } from '../contain.js';
 import { isRecord, parseRecord } from '../json.js';
 import { TOOLS } from '../packs/index.js';
-import { readText } from '../read.js';
+import { readInside, readText } from '../read.js';
 import { lowestMajor } from '../semver.js';
 import type { PackageManager } from './package-manager.js';
 import { LOCKFILE_NAMES } from './package-manager.js';
 import { translateExec } from './translate.js';
-import { dirsUpTo } from './walk.js';
+import { dirsUpTo, nearestFile } from './walk.js';
 
 /**
  * The `<tool>` in a canonical `pnpm exec <tool> …` adapter invocation, or `null`
@@ -71,8 +73,9 @@ function npmPackage(tool: string): string {
 
 /** The `package.json` nearest `cwd`, up to `repo`, parsed, or `null` when there is none or it isn't an object. */
 function nearestManifest(cwd: string, repo: string): Record<string, unknown> | null {
-  const file = dirsUpTo(cwd, repo).map((dir) => join(dir, 'package.json')).find((f) => existsSync(f));
-  return file === undefined ? null : parseRecord(readText(file));
+  const root = workTree(repo);
+  const file = nearestFile(cwd, repo, 'package.json', root);
+  return file === undefined ? null : parseRecord(readInside(root, file));
 }
 
 /** Where a tool runs: its directory, the repo root a search from it stops at, and the package manager that launches it. */
@@ -132,9 +135,10 @@ export function jsLockfileDeclares(cwd: string, repo: string, tool: string): boo
   return declaredRange(nearestManifest(cwd, repo), tool) !== undefined;
 }
 
-/** The version of the package `pkg` installed under `dir/node_modules`, from its `package.json`, or `undefined` when none is there. */
-export function installedVersion(dir: string, pkg: string): string | undefined {
-  const version = parseRecord(readText(join(dir, 'node_modules', pkg, 'package.json')))?.['version'];
+/** Read a package's installed version. Pin detection supplies the worktree boundary, while schema loading inspects the actual linked install. */
+export function installedVersion(dir: string, pkg: string, root?: Root): string | undefined {
+  const file = join(dir, 'node_modules', pkg, 'package.json');
+  const version = parseRecord(root === undefined ? readText(file) : readInside(root, file))?.['version'];
   return typeof version === 'string' && version !== '' ? version : undefined;
 }
 
@@ -148,8 +152,9 @@ export function installedVersion(dir: string, pkg: string): string | undefined {
 export function jsLockfileVersion(cwd: string, repo: string, tool: string): string | undefined {
   const pkg = TOOLS.find((t) => t.bin === tool)?.npm;
   if (pkg === undefined) return undefined;
+  const root = workTree(repo);
   for (const dir of dirsUpTo(cwd, repo)) {
-    const version = installedVersion(dir, pkg);
+    const version = installedVersion(dir, pkg, root);
     if (version !== undefined) return version;
   }
   return undefined;
@@ -162,7 +167,8 @@ export function jsLockfileVersion(cwd: string, repo: string, tool: string): stri
  * as a `catalog:` range doesn't.
  */
 export function jsLockfileMajor(cwd: string, repo: string, tool: string): number | undefined {
-  const declared = (): unknown => dirsUpTo(cwd, repo).map((dir) => declaredRange(parseRecord(readText(join(dir, 'package.json'))), tool)).find((range) => range !== undefined);
+  const root = workTree(repo);
+  const declared = (): unknown => dirsUpTo(cwd, repo).map((dir) => declaredRange(parseRecord(readInside(root, join(dir, 'package.json'))), tool)).find((range) => range !== undefined);
   const release = jsLockfileVersion(cwd, repo, tool) ?? declared();
   return typeof release === 'string' ? lowestMajor(release, '*') : undefined;
 }
@@ -209,14 +215,13 @@ export function missingToolRefusal(
 }
 
 /**
- * What marks the top of a repository: its VCS directory, or a lockfile. `.git`
- * is a file rather than a directory inside a worktree, which `existsSync`
- * answers the same either way.
+ * What marks the top of a repository: its VCS entry or a lockfile. Even a
+ * dangling link stops the search. It must never probe what the link names.
  */
 const ROOT_MARKERS: readonly string[] = ['.git', ...LOCKFILE_NAMES];
 
 /** Is `dir` the top of a repository — the last directory a tool search may look in? */
-function isRepoRoot(dir: string, exists: (p: string) => boolean): boolean {
+function isRepoRoot(dir: string, exists: (p: string) => boolean = hasMarker): boolean {
   return ROOT_MARKERS.some((m) => exists(join(dir, m)));
 }
 
@@ -242,11 +247,11 @@ function isRepoRoot(dir: string, exists: (p: string) => boolean): boolean {
  *
  * `exists` is injected so the walk is testable against a synthetic tree.
  */
-export function resolveSlotTool(cwd: string, tool: string, exists: (p: string) => boolean = existsSync): string | null {
+export function resolveSlotTool(cwd: string, tool: string, exists?: (p: string) => boolean): string | null {
   let dir = cwd;
   for (;;) {
     const bin = join(dir, 'node_modules', '.bin', tool);
-    if (exists(bin)) return bin;
+    if ((exists ?? existsSync)(bin)) return bin;
     if (isRepoRoot(dir, exists)) return null;
     const parent = dirname(dir);
     if (parent === dir) return null;
@@ -265,9 +270,9 @@ const PNP_FILES = ['.pnp.cjs', '.pnp.js', '.pnp.data.json'] as const;
 const LINKER_STORE = join('node_modules', '.store');
 
 /** Whether `cwd`, or a directory above it up to the top of the repo, holds one of `paths`. */
-function holdsAny(cwd: string, paths: readonly string[], exists: (p: string) => boolean): boolean {
+function holdsAny(cwd: string, paths: readonly string[], exists?: (p: string) => boolean): boolean {
   for (let dir = cwd; ; dir = dirname(dir)) {
-    if (paths.some((p) => exists(join(dir, p)))) return true;
+    if (paths.some((p) => (exists ?? existsSync)(join(dir, p)))) return true;
     if (isRepoRoot(dir, exists) || dirname(dir) === dir) return false;
   }
 }
@@ -282,12 +287,12 @@ function holdsAny(cwd: string, paths: readonly string[], exists: (p: string) => 
  * different question — the install artifact rather than the directory, and the
  * package manager's own resolution rather than a path — instead of guessing.
  */
-export function isPnPInstall(cwd: string, exists: (p: string) => boolean = existsSync): boolean {
+export function isPnPInstall(cwd: string, exists?: (p: string) => boolean): boolean {
   return holdsAny(cwd, PNP_FILES, exists);
 }
 
 /** Whether a yarn install here writes no `node_modules/.bin`, so only yarn can say where a tool is: Plug'n'Play's, or its pnpm linker's. */
-export function writesNoBins(cwd: string, exists: (p: string) => boolean = existsSync): boolean {
+export function writesNoBins(cwd: string, exists?: (p: string) => boolean): boolean {
   return holdsAny(cwd, [...PNP_FILES, LINKER_STORE], exists);
 }
 

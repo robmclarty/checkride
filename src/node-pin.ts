@@ -37,10 +37,11 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 
 import { runtime } from './channel.js';
-import { readText } from './read.js';
+import { workTree } from './contain.js';
+import { readInside } from './read.js';
 
 /** The environment variable that overrides, or disables, alignment. */
 export const NODE_BIN_VAR = 'CHECKRIDE_NODE_BIN';
@@ -160,7 +161,7 @@ function realRunning(): () => string | null {
 
 export const realPinEnv: PinEnv = {
   exists: existsSync,
-  read: readText,
+  read: (path) => readInside(workTree(dirname(path)), path),
   list: listReal,
   home: homedir,
   running: realRunning(),

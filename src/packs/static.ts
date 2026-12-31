@@ -1,6 +1,6 @@
 /**
  * `--static-only` classification (R13.4): whether a check reads the repo as
- * data, so it can run before the repo is installed or sandboxed. Its adapter
+ * data, so it can run in the sandbox before the repo is installed. Its adapter
  * has to be marked `static` in the registry, or vouched for by the defaults
  * layer; its argv has to carry none of the adapter's `nonStaticArgs` or
  * `codeArgs`; none of its `codeConfigs` may sit where it reads a config; and
@@ -375,11 +375,12 @@ function keyCause(file: string, text: string, codeKey: CodeKey): string | null {
   return key === null ? null : `${file} sets ${key}, which loads code`;
 }
 
-/** Why one of the files `codeKey` names here loads code, the first that does, or `null`. A file that can't be read loads nothing. */
+/** The first config that loads code, or that we can't read to rule it out. */
 function filesCause(codeKey: CodeKey, scope: StaticScope, above: readonly string[]): string | null {
   for (const file of filesNamed(codeKey.file, scope, above)) {
     const text = scope.read(file);
-    const cause = text === null ? null : keyCause(file, text, codeKey);
+    if (text === null) return `${file} can't be read inside the repo, so it may load code`;
+    const cause = keyCause(file, text, codeKey);
     if (cause !== null) return cause;
   }
   return null;

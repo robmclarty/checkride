@@ -94,6 +94,14 @@ async function withMachine(body: (m: Machine) => Promise<void>): Promise<void> {
 const query = (m: Machine) => ({ cwd: m.repo, repo: m.repo, env: { NIX_STORE_DIR: m.store } });
 
 describe('nixCopy', () => {
+  test("a link to another project's flake.lock does not declare a Nix environment", () =>
+    withMachine(async (m) => {
+      const found = await m.exe(join(m.store, entry('shellcheck-0.10.0'), 'bin', 'shellcheck'));
+      await writeFile(join(m.store, 'flake.lock'), '{}');
+      await m.link(join(m.repo, 'flake.lock'), join(m.store, 'flake.lock'));
+      expect(nixCopy(found, query(m))).toBeNull();
+    }));
+
   test("a tool from a store bin on PATH, in a repo with a flake.lock, is the dev shell's, at the version its store path names", () =>
     withMachine(async (m) => {
       await writeFile(join(m.repo, 'flake.lock'), '{}');

@@ -8,8 +8,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
-- Configs, preset manifests and detection markers now resolve repo inputs
-  inside their work tree.
+- Configs, preset manifests, detection markers, pin discovery and static
+  checks now resolve repo inputs inside their work tree. An unreadable
+  config can no longer clear a check for `--static-only`. Run both review
+  passes inside a sandbox.
 
 ### Fixed
 

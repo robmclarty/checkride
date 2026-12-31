@@ -53,8 +53,7 @@
  * the implicit mode a repo already runs in, which writes no `targets` block.
  */
 
-import { existsSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { join, posix, resolve } from 'node:path';
 
 import { SLOTS, TARGET_SLOTS } from '../adapters.js';
 import { isRecord, keysOf, parseRecord } from '../json.js';
@@ -65,7 +64,7 @@ import type { GitRunner } from '../git.js';
 import { realGit } from '../git.js';
 import { readGoWorkspace } from '../launch/index.js';
 import { packNamed, PACKS } from '../packs/index.js';
-import { readText } from '../read.js';
+import { readInside } from '../read.js';
 import { liftDiscovered, picksTool } from './add.js';
 import { isDefaultShellFile } from './files.js';
 import { depthOf, isWithin, markerAt, markerKind, repoFiles, slugName } from './markers.js';
@@ -93,7 +92,7 @@ const ROOT_TS_ADAPTERS = PACKS.ts.adapters.filter((a) => SLOTS.some((s) => s.nam
 
 /** The packages `repo`'s root `package.json` depends on, as detection reads them: its dependencies and devDependencies. */
 function rootDeps(repo: string): ReadonlySet<string> {
-  const pkg = parseRecord(readText(join(repo, 'package.json')));
+  const pkg = parseRecord(readInside(workTree(repo), resolve(repo, 'package.json')));
   return new Set([...keysOf(pkg?.['dependencies']), ...keysOf(pkg?.['devDependencies'])]);
 }
 
@@ -151,7 +150,7 @@ function unclaimedRoots(roots: readonly string[], candidates: readonly string[])
 
 /** The repo-relative module directories a `go.work` at `dir` uses, beyond the ones under `dir` itself. */
 function usedModules(repo: string, dir: string): string[] {
-  const workspace = readGoWorkspace(join(repo, dir));
+  const workspace = readGoWorkspace(join(repo, dir), repo);
   if (workspace === null || workspace === 'unreadable') return [];
   return workspace.modules.map((m) => posix.normalize(posix.join(dir, m.dir)));
 }
@@ -191,8 +190,9 @@ function isFuzzHarness(toml: string): boolean {
  * neither, since `cargo fuzz` builds it through the crate above it.
  */
 function rustRoots(repo: string, files: readonly string[]): string[] {
+  const contain = workTree(repo);
   const manifests = dirsOf(files, 'Cargo.toml').flatMap((dir) => {
-    const toml = readText(join(repo, dir, 'Cargo.toml'));
+    const toml = readInside(contain, resolve(repo, dir, 'Cargo.toml'));
     return toml === null || isFuzzHarness(toml) ? [] : [{ dir, toml }];
   });
   const workspaces = unclaimedRoots([], manifests.filter((m) => hasTable(m.toml, 'workspace')).map((m) => m.dir));
@@ -355,7 +355,7 @@ export async function discoverRun(
 export function ignoreToolsRoot(config: Record<string, unknown>, repo: string): { config: Record<string, unknown>; changes: string[] } {
   const targets = configuredTargets(config);
   const unchanged = { config, changes: [] };
-  if (targets === null || targets.length === 0 || !existsSync(join(repo, 'package.json'))) return unchanged;
+  if (targets === null || targets.length === 0 || !markerAt(repo)('package.json')) return unchanged;
   if (targets.some((t) => t.pack === PACKS.ts.name && t.root === '.')) return unchanged;
   const unclaimed = isRecord(config['unclaimed']) ? config['unclaimed'] : {};
   const ignore = Array.isArray(unclaimed['ignore']) ? unclaimed['ignore'] : [];

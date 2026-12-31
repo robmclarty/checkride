@@ -14,6 +14,8 @@ import { join, posix } from 'node:path';
 import type { Adapter } from '../adapters.js';
 import { isFingerprintable } from '../baseline/index.js';
 import type { ResolvedCheck } from '../config.js';
+import type { Root } from '../contain.js';
+import { locatedSync, repoRoot, workTree } from '../contain.js';
 import type { GitRunner } from '../git.js';
 import type { ModuleImports } from '../launch/index.js';
 import {
@@ -31,7 +33,7 @@ import {
   withDependents,
 } from '../launch/index.js';
 import { staticCause } from '../packs/index.js';
-import { readText } from '../read.js';
+import { readInside } from '../read.js';
 import type { Target } from '../targets/index.js';
 import {
   argvBytes,
@@ -168,10 +170,12 @@ export async function withFileLists(
 type GoPackages = { patterns: string[]; narrowed?: { units: string[]; total: number } } | { skip: string };
 
 /** The import paths the Go source of the module at `moduleDir` declares, or `null` when a file of it can't be read. */
-function moduleImports(moduleDir: string): string[] | null {
+function moduleImports(root: Root, moduleDir: string): string[] | null {
+  const at = locatedSync(root, moduleDir);
+  if (typeof at !== 'object') return null;
   const paths: string[] = [];
-  for (const file of goSourceFiles(moduleDir)) {
-    const text = readText(join(moduleDir, file));
+  for (const file of goSourceFiles(at.inside)) {
+    const text = readInside(root, join(at.inside, file));
     if (text === null) return null;
     paths.push(...goImports(text));
   }
@@ -179,24 +183,25 @@ function moduleImports(moduleDir: string): string[] | null {
 }
 
 /** The imports of each module of the workspace at `dir`, each module's source read once, when it's first asked for. */
-function workspaceImports(dir: string): ModuleImports {
+function workspaceImports(repo: string, dir: string): ModuleImports {
+  const root = workTree(repo);
   const read = new Map<string, readonly string[] | null>();
   return (module) => {
-    if (!read.has(module.dir)) read.set(module.dir, moduleImports(join(dir, module.dir)));
+    if (!read.has(module.dir)) read.set(module.dir, moduleImports(root, join(dir, module.dir)));
     return read.get(module.dir) ?? null;
   };
 }
 
 /**
  * The modules a narrowing check runs under `--changed` at the workspace root
- * `dir` (R10.4): those the run's `changed` paths touch and every module that
+ * `root` (R10.4): those the run's `changed` paths touch and every module that
  * depends on one of them, through its `go.mod`, the `go.work`, or an import
  * its Go source declares (`importsOf`), or `null` to run them all, because the
  * root holds no workspace, a file of it can't be read, or a path changed the
  * module graph.
  */
-function narrowedPackages(dir: string, root: string, changed: readonly string[], importsOf: ModuleImports): GoPackages | null {
-  const workspace = readGoWorkspace(dir);
+function narrowedPackages(repo: string, root: string, changed: readonly string[], importsOf: ModuleImports): GoPackages | null {
+  const workspace = readGoWorkspace(join(repo, root), repo);
   if (workspace === null || workspace === 'unreadable' || workspace.modules.length === 0) return null;
   const touched = changedGoModules(workspace.modules.map((m) => m.dir), pathsUnder(changed, root));
   if (touched === null) return null;
@@ -221,8 +226,8 @@ function goPackagesFor(
 ): GoPackages {
   const dir = join(repo, root);
   const narrows = changed !== null && adapter.narrowsUnderChanged === true;
-  const narrowed = narrows ? narrowedPackages(dir, root, changed, importsAt(dir)) : null;
-  return narrowed ?? { patterns: goPackagePatterns(dir) };
+  const narrowed = narrows ? narrowedPackages(repo, root, changed, importsAt(dir)) : null;
+  return narrowed ?? { patterns: goPackagePatterns(dir, repo) };
 }
 
 /** `r` once its Go packages are known: skipped with their reason, or its adapter's `{go-packages}` expanded, with what it narrowed to. */
@@ -249,7 +254,7 @@ function withPackages(r: ResolvedCheck, adapter: Adapter, packages: GoPackages):
 export function withGoPackages(selected: readonly ResolvedCheck[], repo: string, changed: readonly string[] | null = null): ResolvedCheck[] {
   const readers = new Map<string, ModuleImports>();
   const importsAt = (dir: string): ModuleImports => {
-    const reader = readers.get(dir) ?? workspaceImports(dir);
+    const reader = readers.get(dir) ?? workspaceImports(repo, dir);
     readers.set(dir, reader);
     return reader;
   };
@@ -278,7 +283,7 @@ export function withOdinPackage(selected: readonly ResolvedCheck[], repo: string
     if (r.skip !== null || adapter === null) return r;
     if (!takesOdinPackage(adapter.args) && !takesOdinPackage(adapter.fixArgs)) return r;
     const root = r.root ?? '.';
-    const pkg = odinPackage(join(repo, root));
+    const pkg = odinPackage(join(repo, root), repo);
     if (pkg === null) return { ...r, skip: noOdinPackageReason(root) };
     if (!pkg.program) return { ...r, skip: noOdinProgramReason(root) };
     const fixArgs = adapter.fixArgs === undefined ? {} : { fixArgs: expandOdinPackage(adapter.fixArgs, pkg.name) };
@@ -333,7 +338,8 @@ export async function withStaticOnly(selected: readonly ResolvedCheck[], repo: s
     walked.set(dir, files);
     return files;
   };
-  const read = (path: string): string | null => readText(join(repo, path));
+  const root = repoRoot(repo);
+  const read = (path: string): string | null => readInside(root, path);
   return selected.map((r) => {
     if (r.skip !== null || r.adapter === null) return r;
     const dir = r.root ?? '.';

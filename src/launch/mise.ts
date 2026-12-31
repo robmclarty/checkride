@@ -13,10 +13,12 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 
+import { workTree } from '../contain.js';
 import { errorMessage } from '../errors.js';
+import { readInside } from '../read.js';
 import { dirsUpTo } from './walk.js';
 
 /** The config files mise reads in each directory that the source looks in. */
@@ -140,25 +142,19 @@ export function miseToolKeys(text: string): Set<string> {
 /** Where mise declares a tool: the config file, relative to the repo root, and the key that named it. */
 export type MiseDeclaration = { file: string; id: string };
 
-/** The tool keys of the mise config at `path`, or none when it's missing or unreadable. */
-function configKeys(path: string): Set<string> {
-  try {
-    return existsSync(path) ? miseToolKeys(readFileSync(path, 'utf8')) : new Set();
-  } catch {
-    return new Set();
-  }
-}
-
 /**
  * The first mise config between `cwd` and `repo` that declares one of `ids`,
  * nearest first, or `null` when none does. mise merges every config file up
  * the tree, so a key in any of them declares the tool.
  */
 export function miseDeclaration(cwd: string, repo: string, ids: readonly string[]): MiseDeclaration | null {
+  const root = workTree(repo);
   for (const dir of dirsUpTo(cwd, repo)) {
     for (const name of MISE_FILES) {
       const path = join(dir, name);
-      const keys = configKeys(path);
+      const text = readInside(root, path);
+      if (text === null) continue;
+      const keys = miseToolKeys(text);
       const id = ids.find((candidate) => keys.has(candidate));
       if (id !== undefined) return { file: relative(repo, path) || name, id };
     }

@@ -481,7 +481,7 @@ jobs:
           <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-top:18px;">None of it rewrites the repo. A run with <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">--defaults</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">--pins</span>, <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">--discover</span> or <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">--static-only</span>, or with a <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">--config</span> or <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">--out</span> outside the repo, never ratchets <span style="font-family:'JetBrains Mono',monospace; font-size:14px;">checkride.baseline.json</span>, and the stop gate strips every one of these variables from the check it spawns, so a consumer's environment never reaches the repo's own verdict.</p>
 
           <h2 style="font-family:'DM Serif Display',serif; font-weight:400; font-size:32px; margin:48px 0 16px;">The two passes</h2>
-          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-bottom:18px;">The first pass runs before the repo is installed or sandboxed and reads it as data, with your own tools. The second runs after the install, inside the sandbox, with the repo's own pins:</p>
+          <p style="font-size:16px; line-height:1.6; color:#2A3A31; margin-bottom:18px;">Start the sandbox before either pass. Use your own tools for the first pass. Keep the install and the second pass inside the sandbox, using the repo's own pins.</p>
           <div style="border:3px solid #14231B; box-shadow:1px 1px 0 #14231B, 2px 2px 0 #14231B, 3px 3px 0 #14231B, 4px 4px 0 #14231B, 5px 5px 0 #14231B;">
             <div style="display:flex; align-items:center; justify-content:space-between; padding:11px 16px; background:#1A2B22; border-bottom:1px solid #3A4C41;"><span style="font-family:'JetBrains Mono',monospace; font-size:12px; color:#7E9187;">shell</span><button onClick="{{ copy }}" data-orig="COPY" data-copy="{{ twoPasses }}" style="background:transparent; color:#7E9187; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:1px; border:1px solid #3A4C41; padding:4px 11px; cursor:pointer;">COPY</button></div>
             <div style="white-space:pre; overflow-x:auto; background:#14231B; color:#DCE9DF; padding:18px 20px; font-family:'JetBrains Mono',monospace; font-size:13px; line-height:1.8;">{{ twoPasses }}</div>
@@ -827,11 +827,11 @@ class Component extends DCLogic {
     ].map(([flag, env, what], i) => ({ flag, env, what, bg: i % 2 ? '#DBE6DD' : '#E9F0EA' }));
 
     const twoPasses = [
-      '# 1. before the install, outside the sandbox: the repo as data, your tools',
+      '# 1. In the sandbox, before the install, use your own tools',
       'checkride --discover --defaults /agent/defaults.json --pins /agent/mise.toml \\',
       '  --static-only --changed --base "$BASE_SHA" --out "$RUN_DIR/static" --json',
       '',
-      '# 2. after the install, inside the sandbox: the repo\'s own pins',
+      '# 2. In the sandbox, after the install, use the repo\'s own pins',
       'checkride --discover --defaults /agent/defaults.json \\',
       '  --changed --base "$BASE_SHA" --out "$RUN_DIR/full" --json',
     ].join('\n');

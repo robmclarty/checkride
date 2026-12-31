@@ -60,6 +60,13 @@ describe('{go-packages}', () => {
     expect(seen.get('api:types')).toEqual(['build', '-o', '/dev/null', '-json', './svc/...', './lib/...', './...']);
   });
 
+  test('a nested target can share a go.work within the repo even without git', async () => {
+    await put('workspace', 'go 1.24\nuse ../tools\n');
+    await mkdir(join(dir, 'api'));
+    await symlink('../workspace', join(dir, 'api/go.work'));
+    expect((await argsSeen()).get('api:test')).toEqual(['test', '-json', '../tools/...']);
+  });
+
   test('fix hands its fixer the same patterns', async () => {
     await put('api/go.work', 'go 1.24\n\nuse (\n\t./a\n\t./b\n)\n');
     const fixArgs: (readonly string[] | undefined)[] = [];

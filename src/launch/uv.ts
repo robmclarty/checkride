@@ -18,8 +18,9 @@
 import { existsSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 
-import { readText } from '../read.js';
-import { dirsUpTo } from './walk.js';
+import { workTree } from '../contain.js';
+import { readInside } from '../read.js';
+import { nearestFile } from './walk.js';
 
 /** The file uv locks a project's dependencies in. */
 const UV_LOCK = 'uv.lock';
@@ -91,8 +92,9 @@ export type UvLockDeclaration = { file: string; dir: string; version?: string };
  * its project's own.
  */
 export function uvLockDeclaration(cwd: string, repo: string, pypi: string): UvLockDeclaration | null {
-  const path = dirsUpTo(cwd, repo).map((dir) => join(dir, UV_LOCK)).find((p) => existsSync(p));
-  const text = path === undefined ? null : readText(path);
+  const root = workTree(repo);
+  const path = nearestFile(cwd, repo, UV_LOCK, root);
+  const text = path === undefined ? null : readInside(root, path);
   if (path === undefined || text === null) return null;
   const { listed, versions } = uvLockVersions(text, pypi);
   if (!listed) return null;

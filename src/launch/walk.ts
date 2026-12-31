@@ -7,7 +7,10 @@
  * on what happens to sit above the clone, so each walk stops at the root.
  */
 
-import { dirname, isAbsolute, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+
+import type { Root } from '../contain.js';
+import { locatedSync } from '../contain.js';
 
 /**
  * The directories from `cwd` up to `repo`, nearest first, both included. A
@@ -25,4 +28,9 @@ export function dirsUpTo(cwd: string, repo: string): string[] {
     dirs.push(dir);
   }
   return dirs;
+}
+
+/** The nearest declaration wins even when unreadable. A link out stops the search without probing its target. */
+export function nearestFile(cwd: string, repo: string, name: string, root: Root): string | undefined {
+  return dirsUpTo(cwd, repo).map((dir) => join(dir, name)).find((path) => locatedSync(root, path) !== 'missing');
 }

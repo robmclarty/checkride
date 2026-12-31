@@ -17,11 +17,12 @@
  * `require` names. Which files a module holds is the caller's to list.
  */
 
-import { existsSync } from 'node:fs';
-import { join, posix, relative } from 'node:path';
+import { dirname, posix, relative, resolve, sep } from 'node:path';
 
-import { readText } from '../read.js';
-import { dirsUpTo } from './walk.js';
+import type { Root } from '../contain.js';
+import { locatedSync, workTree } from '../contain.js';
+import { readInside } from '../read.js';
+import { nearestFile } from './walk.js';
 
 /** The file a Go module declares itself in. */
 const GO_MOD = 'go.mod';
@@ -115,22 +116,17 @@ export function goModRequiredVersion(text: string, pkg: string): string | undefi
 /** Where a `go.mod` declares a tool: the file, relative to the repo root, and the version it requires, when it does. */
 export type GoModDeclaration = { file: string; version?: string };
 
-/** The `go.mod` nearest `cwd`, up to `repo`, or `null` when there's none. */
-function nearestGoMod(cwd: string, repo: string): string | null {
-  return dirsUpTo(cwd, repo).map((dir) => join(dir, GO_MOD)).find((path) => existsSync(path)) ?? null;
-}
-
 /** Where the `go.mod` at `path` declares `goTool`, named relative to `repo`, or `null` when it doesn't. */
-function declarationIn(path: string, repo: string, goTool: string): GoModDeclaration | null {
-  const text = readText(path);
+function declarationIn(path: string, repo: string, goTool: string, root: Root): GoModDeclaration | null {
+  const text = readInside(root, path);
   if (text === null || !goModTools(text).includes(goTool)) return null;
   const version = goModRequiredVersion(text, goTool);
   return { file: relative(repo, path) || GO_MOD, ...(version !== undefined ? { version } : {}) };
 }
 
 /** The directories the `go.work` in `dir` uses, as its `use` directives name them, in order; none when it can't be read. */
-function usedDirs(dir: string): string[] {
-  const work = readText(join(dir, GO_WORK));
+function usedDirs(dir: string, root: Root): string[] {
+  const work = readInside(root, resolve(dir, GO_WORK));
   return work === null ? [] : directives(work).filter((d) => d.verb === 'use').flatMap((d) => d.args.slice(0, 1));
 }
 
@@ -139,9 +135,9 @@ function usedDirs(dir: string): string[] {
  * `go.work` uses whose `go.mod` has a `tool` directive for it, as `go tool`
  * finds one from a workspace root.
  */
-function workspaceDeclaration(dir: string, repo: string, goTool: string): GoModDeclaration | null {
-  for (const use of usedDirs(dir)) {
-    const found = declarationIn(join(dir, use, GO_MOD), repo, goTool);
+function workspaceDeclaration(dir: string, repo: string, goTool: string, root: Root): GoModDeclaration | null {
+  for (const use of usedDirs(dir, root)) {
+    const found = declarationIn(resolve(dir, use, GO_MOD), repo, goTool, root);
     if (found !== null) return found;
   }
   return null;
@@ -154,10 +150,11 @@ function workspaceDeclaration(dir: string, repo: string, goTool: string): GoModD
  * when nothing declares it.
  */
 export function goModDeclaration(cwd: string, repo: string, goTool: string): GoModDeclaration | null {
-  const path = nearestGoMod(cwd, repo);
-  if (path !== null) return declarationIn(path, repo, goTool);
-  const work = dirsUpTo(cwd, repo).find((dir) => existsSync(join(dir, GO_WORK)));
-  return work === undefined ? null : workspaceDeclaration(work, repo, goTool);
+  const root = workTree(repo);
+  const path = nearestFile(cwd, repo, GO_MOD, root);
+  if (path !== undefined) return declarationIn(path, repo, goTool, root);
+  const work = nearestFile(cwd, repo, GO_WORK, root);
+  return work === undefined ? null : workspaceDeclaration(dirname(work), repo, goTool, root);
 }
 
 /** The argument a Go adapter takes its packages through: one argument per pattern. */
@@ -187,8 +184,8 @@ export function usePattern(dir: string): string {
  * matches none of its modules; `./...` for a module root, or a `go.work` with
  * no `use` it can read.
  */
-export function goPackagePatterns(root: string): string[] {
-  const uses = usedDirs(root);
+export function goPackagePatterns(root: string, repo = root): string[] {
+  const uses = usedDirs(root, workTree(repo));
   return uses.length === 0 ? ['./...'] : uses.map(usePattern);
 }
 
@@ -223,8 +220,11 @@ function localTarget(args: readonly string[]): { from: string; to: string } | nu
 }
 
 /** The module a `use` directory holds, read from its `go.mod`, or `null` when that file can't be read or names no module. */
-function readWorkModule(root: string, dir: string): WorkModule | null {
-  const text = readText(join(root, dir, GO_MOD));
+function readWorkModule(root: string, use: string, contain: Root): WorkModule | null {
+  const pathToModule = resolve(root, use);
+  // Changed paths and module imports use workspace-relative names, even for an absolute use.
+  const dir = relative(root, pathToModule).split(sep).join('/') || '.';
+  const text = readInside(contain, resolve(pathToModule, GO_MOD));
   const list = text === null ? null : readDirectives(text);
   const path = list?.find((d) => d.verb === 'module')?.args[0];
   if (list === null || list === undefined || path === undefined) return null;
@@ -239,16 +239,19 @@ function readWorkModule(root: string, dir: string): WorkModule | null {
 /**
  * The workspace a `go.work` at `root` declares, `null` when `root` holds no
  * `go.work`, or `'unreadable'` when the `go.work` or a `go.mod` it uses can't be
- * read, leaves a block open, or a used module names no module path.
+ * read, leaves a block open, or a used module names no module path. A
+ * workspace can use a sibling directory inside `repo` even without git.
  */
-export function readGoWorkspace(root: string): GoWorkspace | null | 'unreadable' {
-  const text = readText(join(root, GO_WORK));
-  if (text === null) return existsSync(join(root, GO_WORK)) ? 'unreadable' : null;
+export function readGoWorkspace(root: string, repo = root): GoWorkspace | null | 'unreadable' {
+  const contain = workTree(repo);
+  const path = resolve(root, GO_WORK);
+  const text = readInside(contain, path);
+  if (text === null) return locatedSync(contain, path) === 'missing' ? null : 'unreadable';
   const list = readDirectives(text);
   if (list === null) return 'unreadable';
   const modules: WorkModule[] = [];
   for (const use of list.filter((d) => d.verb === 'use')) {
-    const module = use.args[0] === undefined ? null : readWorkModule(root, workDir(use.args[0]));
+    const module = use.args[0] === undefined ? null : readWorkModule(root, use.args[0], contain);
     if (module === null) return 'unreadable';
     modules.push(module);
   }

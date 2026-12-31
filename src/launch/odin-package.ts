@@ -14,9 +14,10 @@
  */
 
 import { readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { resolve } from 'node:path';
 
-import { readText } from '../read.js';
+import { locatedSync, workTree } from '../contain.js';
+import { readInside } from '../read.js';
 
 /** The token an argument carries the package name in, as `-vet-packages:{odin-package}` does: a part of the argument, not the whole. */
 const ODIN_PACKAGE_PLACEHOLDER = '{odin-package}';
@@ -102,11 +103,14 @@ function odinFilesIn(dir: string): string[] {
  * a directory with no Odin source. The compiler rejects files of one
  * directory that disagree on the name, so the first clause is the package's.
  */
-export function odinPackage(dir: string): OdinPackage | null {
+export function odinPackage(dir: string, repo = dir): OdinPackage | null {
+  const root = workTree(repo);
+  const at = locatedSync(root, resolve(dir));
+  if (typeof at !== 'object') return null;
   let name: string | undefined;
   let program = false;
-  for (const file of odinFilesIn(dir)) {
-    const text = readText(join(dir, file));
+  for (const file of odinFilesIn(at.inside)) {
+    const text = readInside(root, resolve(at.inside, file));
     if (text === null) continue;
     const source = withoutComments(text);
     name ??= PACKAGE_CLAUSE.exec(source)?.[1];

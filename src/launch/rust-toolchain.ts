@@ -12,7 +12,8 @@
 
 import { delimiter, dirname, join, relative } from 'node:path';
 
-import { readText } from '../read.js';
+import { workTree } from '../contain.js';
+import { readInside } from '../read.js';
 import type { NixQuery } from './nix.js';
 import { nixCopy } from './nix.js';
 import { findOnPath } from './path.js';
@@ -97,9 +98,10 @@ export function isExactChannel(channel: string): boolean {
  * `null` when no directory between them holds one.
  */
 export function rustToolchainDeclaration(cwd: string, repo: string): RustToolchainDeclaration | null {
+  const root = workTree(repo);
   for (const dir of dirsUpTo(cwd, repo)) {
     for (const name of TOOLCHAIN_FILES) {
-      const text = readText(join(dir, name));
+      const text = readInside(root, join(dir, name));
       if (text === null) continue;
       const channel = toolchainChannel(text);
       return { file: relative(repo, join(dir, name)) || name, ...(channel !== undefined ? { channel } : {}) };

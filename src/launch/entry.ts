@@ -15,8 +15,9 @@
 import { join } from 'node:path';
 
 import { MISE_IDS, runtime } from '../channel.js';
+import { workTree } from '../contain.js';
 import { isRecord, parseRecord } from '../json.js';
-import { readText } from '../read.js';
+import { readInside } from '../read.js';
 import { miseDeclaration } from './mise.js';
 import type { PackageManager } from './package-manager.js';
 import { execCommand, runScript } from './translate.js';
@@ -47,8 +48,10 @@ export function asEntry(entry: EntryLike): EntryCommand {
  * so `doctor` can answer from its injected environment. A `mise.toml` is always
  * read from disk.
  */
-export function resolveEntry(dir: string, pm: PackageManager, { read = readText, top = dir }: { read?: (path: string) => string | null; top?: string } = {}): EntryCommand {
-  const pkg = dirsUpTo(dir, top).map((at) => parseRecord(read(join(at, 'package.json')))).find((found) => found !== null);
+export function resolveEntry(dir: string, pm: PackageManager, { read, top = dir }: { read?: (path: string) => string | null; top?: string } = {}): EntryCommand {
+  const root = workTree(top);
+  const manifest = read ?? ((path: string) => readInside(root, path));
+  const pkg = dirsUpTo(dir, top).map((at) => parseRecord(manifest(join(at, 'package.json')))).find((found) => found !== null);
   const scripts = pkg?.['scripts'];
   if (isRecord(scripts) && typeof scripts[CHECK_SCRIPT] === 'string') return { kind: 'script', pm };
   if (miseDeclaration(dir, top, CHECKRIDE_MISE_IDS) !== null) return { kind: 'mise' };

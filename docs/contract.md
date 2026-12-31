@@ -1099,11 +1099,12 @@ version mise hasn't installed reports the tool missing, naming the
 `mise install` that would fix it, and a tool the file pins leaves the
 unpinned rows.
 
-**`--static-only` keeps only the checks that read the repo as data.** It's
-a selector for a run before the repo is installed or sandboxed, and it isn't
-a sandbox: it judges each check by names and known config keys, a tool
-release can add a way to load code that judgment doesn't know, and untrusted
-code belongs inside a real sandbox. A selected check stays in only when every
+**`--static-only` selects checks for a run before the repo is installed.**
+Run both passes over untrusted code inside a sandbox. The selector looks
+at names and known config keys. A tool release can add a way to load code
+that the selector misses. A config whose keys checkride needs to inspect
+but cannot read inside the repo makes its check skip.
+A selected check stays in only when every
 rule holds, and is otherwise skipped with the reason `static-only: <cause>`:
 
 1. Its adapter is marked static in the registry, or a defaults file's entry

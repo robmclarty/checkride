@@ -4,16 +4,20 @@
  * package manager a check's own directory declares.
  */
 
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, test } from 'vitest';
 
 import { TOOLCHAINS, TOOLS } from '../../packs/index.js';
-import { nearestPackageManager } from '../index.js';
+import { goModDeclaration, readGoWorkspace } from '../go-mod.js';
+import { detectPackageManager, jsLockfileDeclares, jsLockfileMajor, nearestPackageManager, odinPackage, resolveEntry, resolveSlotTool } from '../index.js';
 import { loadPinsFile, miseDeclaration, miseToolKeys, miseToolVersions, miseVersion, miseWhereVersion } from '../mise.js';
 import { findOnPath, withoutEmptyEntries } from '../path.js';
+import { rustToolchainDeclaration } from '../rust-toolchain.js';
+import { tfVersionDeclaration } from '../terraform.js';
+import { uvLockDeclaration } from '../uv.js';
 import { dirsUpTo } from '../walk.js';
 
 /** Run `body` in a fresh temp directory, removed afterwards. */
@@ -95,6 +99,111 @@ describe('dirsUpTo walks from a directory to the repo root, and no further', () 
     expect(dirsUpTo('/elsewhere/x', '/repo')).toEqual(['/elsewhere/x']);
     expect(dirsUpTo('/repo-two', '/repo')).toEqual(['/repo-two']);
   });
+});
+
+describe('the files a pin search reads stay in the repository', () => {
+  test('a dangling lockfile stops the install search without selecting its package manager', () =>
+    inTemp(async (dir) => {
+      const repo = join(dir, 'repo');
+      await mkdir(repo);
+      await mkdir(join(dir, 'node_modules', '.bin'), { recursive: true });
+      await writeFile(join(dir, 'node_modules', '.bin', 'fallow'), '');
+      await symlink('../missing', join(repo, 'yarn.lock'));
+      expect(resolveSlotTool(repo, 'fallow')).toBeNull();
+      expect(detectPackageManager({ cwd: repo })).toBe('pnpm');
+    }));
+
+  test('external manifests, installs and lockfiles declare neither a manager nor a check script or tool', () =>
+    inTemp(async (dir) => {
+      const repo = join(dir, 'repo');
+      await mkdir(join(repo, '.git'), { recursive: true });
+      await mkdir(join(repo, 'node_modules'));
+      await writeFile(join(dir, 'package.json'), JSON.stringify({
+        packageManager: 'bun@1.2.0', scripts: { check: 'checkride' }, devDependencies: { fallow: '4.1.0' }, version: '4.1.0',
+      }));
+      await symlink(dir, join(repo, 'node_modules', 'fallow'));
+      await symlink('../package.json', join(repo, 'package.json'));
+      for (const name of ['yarn.lock', 'npm-shrinkwrap.json']) await symlink('../package.json', join(repo, name));
+      expect(detectPackageManager({ cwd: repo })).toBe('pnpm');
+      expect(nearestPackageManager(repo, repo)).toBe('pnpm');
+      expect(resolveEntry(repo, 'pnpm')).toEqual({ kind: 'path' });
+      expect(jsLockfileDeclares(repo, repo, 'fallow')).toBe(false);
+      expect(jsLockfileMajor(repo, repo, 'fallow')).toBeUndefined();
+    }));
+
+  test('a package may link to a manifest elsewhere in its own worktree', () =>
+    inTemp(async (repo) => {
+      const app = join(repo, 'app');
+      await mkdir(join(repo, '.git'));
+      await mkdir(app);
+      await writeFile(join(repo, 'shared.json'), '{"packageManager":"yarn@4.0.0","devDependencies":{"fallow":"4.1.0"}}');
+      await symlink('../shared.json', join(app, 'package.json'));
+      expect(detectPackageManager({ cwd: app })).toBe('yarn');
+      expect(nearestPackageManager(app, repo)).toBe('yarn');
+      expect(jsLockfileDeclares(app, repo, 'fallow')).toBe(true);
+      expect(jsLockfileMajor(app, repo, 'fallow')).toBe(4);
+    }));
+
+  test('pin files and Odin sources that link out are unreadable, while an explicit --pins file is still the caller’s', () =>
+    inTemp(async (dir) => {
+      const repo = join(dir, 'repo');
+      await mkdir(repo);
+      const files = {
+        'mise.toml': '[tools]\n"npm:checkride" = "1.0.0"\n',
+        'rust-toolchain': '1.99.0',
+        '.opentofu-version': '1.13.13',
+        'uv.lock': '[[package]]\nname = "ruff"\nversion = "0.11.0"\n',
+        'main.odin': 'package main\nmain :: proc() {}\n',
+        'go.work': 'go 1.24\nuse ./a\n',
+        'go.mod': 'module m\ntool m/tool\n',
+      };
+      for (const [file, text] of Object.entries(files)) {
+        await writeFile(join(dir, file), text);
+        await symlink(join(dir, file), join(repo, file));
+      }
+      expect(miseDeclaration(repo, repo, ['npm:checkride'])).toBeNull();
+      expect(loadPinsFile(join(dir, 'mise.toml')).get('npm:checkride')).toBe('1.0.0');
+      expect(rustToolchainDeclaration(repo, repo)).toBeNull();
+      expect(tfVersionDeclaration(repo, repo)).toBeNull();
+      expect(uvLockDeclaration(repo, repo, 'ruff')).toBeNull();
+      expect(odinPackage(repo)).toBeNull();
+      expect(goModDeclaration(repo, repo, 'm/tool')).toBeNull();
+      expect(readGoWorkspace(repo)).toBe('unreadable');
+    }));
+
+  test('an absolute go.work use inside the repo still matches workspace-relative changed paths', () =>
+    inTemp(async (repo) => {
+      const mod = join(repo, 'lib');
+      await mkdir(mod);
+      await writeFile(join(mod, 'go.mod'), 'module m\n');
+      await writeFile(join(repo, 'go.work'), `go 1.24\nuse ${mod}\n`);
+      expect(readGoWorkspace(repo)).toMatchObject({ modules: [{ dir: 'lib', path: 'm' }] });
+    }));
+
+  test('without git, nested targets can read sibling files only within their explicit repo', () =>
+    inTemp(async (dir) => {
+      const repo = join(dir, 'repo');
+      const target = join(repo, 'target');
+      await mkdir(target, { recursive: true });
+      await writeFile(join(repo, 'source'), 'package app\nmain :: proc() {}\n');
+      await symlink('../source', join(target, 'main.odin'));
+      expect(odinPackage(target, repo)).toEqual({ name: 'app', program: true });
+      await writeFile(join(dir, 'go.mod'), 'module outside\n');
+      await writeFile(join(target, 'go.work'), 'go 1.24\nuse ../..\n');
+      expect(readGoWorkspace(target, repo)).toBe('unreadable');
+      expect(odinPackage(target, target)).toBeNull();
+    }));
+
+  test.each(['..', './linked'])('a go.work use of %s outside the repo supplies neither module information nor a tool', (use) =>
+    inTemp(async (dir) => {
+      const repo = join(dir, 'repo');
+      await mkdir(repo);
+      await writeFile(join(dir, 'go.mod'), 'module m\ntool m/tool\n');
+      await symlink('..', join(repo, 'linked'));
+      await writeFile(join(repo, 'go.work'), `go 1.24\nuse ${use}\n`);
+      expect(goModDeclaration(repo, repo, 'm/tool')).toBeNull();
+      expect(readGoWorkspace(repo)).toBe('unreadable');
+    }));
 });
 
 describe('miseDeclaration finds the config that declares a tool', () => {

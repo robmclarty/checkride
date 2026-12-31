@@ -1920,14 +1920,15 @@ are the scratch files under `<repo>/.check/` (R9). Tools may still write caches 
 
 ### R13.6 Recipes
 
-The pre-sandbox pass reads the repo as data, with the agent's own tools:
+Run both passes and the install inside a sandbox. Use the agent's own tools
+for the first pass before the install.
 
 ```bash
 checkride --discover --defaults /agent/defaults.json --pins /agent/mise.toml \
   --static-only --changed --base "$BASE_SHA" --out "$RUN_DIR/static" --json
 ```
 
-The sandbox pass runs after the repo's install, with the repo's own pins:
+The second pass runs after the install with the repo's own pins.
 
 ```bash
 checkride --discover --defaults /agent/defaults.json \
