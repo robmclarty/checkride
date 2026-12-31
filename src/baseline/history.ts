@@ -323,8 +323,8 @@ const HINT_SNAPSHOTS = 3;
 
 /** Resolves `null` when the budget expires; unref'd so it never holds the process open. */
 function budget(ms: number): Promise<null> {
-  return new Promise((resolve) => {
-    setTimeout(() => resolve(null), ms).unref();
+  return new Promise((finish) => {
+    setTimeout(() => finish(null), ms).unref();
   });
 }
 

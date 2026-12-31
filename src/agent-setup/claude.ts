@@ -418,30 +418,38 @@ export const CLAUDE_FILES: HarnessFiles = {
   retired: { dirty: DIRTY_SCRIPT_FILE, protect: PROTECT_SCRIPT_FILE },
 };
 
+/** The next record includes only rules we added now or still own from an earlier setup. */
+async function rulesToRecord(cwd: string, linked: string[], owned: string[]): Promise<string[]> {
+  if (linked.length === 0) return [];
+  const { current } = await readJson<ClaudeSettings>(cwd, CLAUDE_SETTINGS_FILE);
+  const present = denyRules(current ?? {});
+  return linked.filter((rule) => owned.includes(rule) || !present.includes(rule));
+}
+
+/** A file here belongs to setup only when it has exactly the shape we write. */
+function recordedRules(raw: string | null): string[] | null {
+  const record = parseRecord(raw);
+  const rules = record && Object.keys(record).length === 1 ? record['checkrideLinkedRules'] : undefined;
+  return isStringArray(rules) ? rules : null;
+}
+
+/** Plan the record change before touching settings, then apply it after the rules. */
+function recordChange(cwd: string, prior: string[] | null, occupied: boolean, next: string[], dryRun: boolean): (() => Promise<HookFile>) | undefined {
+  if (next.length === 0) return prior ? () => dropFile(cwd, PROTECT_RECORD, { dryRun }) : undefined;
+  if (occupied && !prior) throw new Error(`refusing to replace ${PROTECT_RECORD}: move the unrelated file before setting up protect.`);
+  return () => putJson(cwd, PROTECT_RECORD, () => ({ checkrideLinkedRules: next }), { dryRun });
+}
+
 /** The linked rules to install, the ones we may remove, and how to keep that distinction across runs. */
 async function planLinkedRules(cwd: string, opts: WriteOptions) {
   const remove = opts.remove?.includes(PROTECT) === true;
   if (!remove && opts.hooks && !opts.hooks.includes(PROTECT)) return { linked: [], owned: [] };
   const linked = linkedRules(cwd);
   const raw = await readSetupFile(cwd, PROTECT_RECORD);
-  const record = parseRecord(raw);
-  const prior = record && Object.keys(record).length === 1 ? record['checkrideLinkedRules'] : undefined;
-  const known = isStringArray(prior);
-  const owned = known ? linked.filter((rule) => prior.includes(rule)) : [];
-  let next: string[] = [];
-  if (!remove && linked.length > 0) {
-    const { current } = await readJson<ClaudeSettings>(cwd, CLAUDE_SETTINGS_FILE);
-    const present = denyRules(current ?? {});
-    next = linked.filter((rule) => owned.includes(rule) || !present.includes(rule));
-  }
-  const dryRun = opts.dryRun ?? false;
-  if (next.length === 0) {
-    const save = known ? () => dropFile(cwd, PROTECT_RECORD, { dryRun }) : undefined;
-    return { linked, owned, save };
-  }
-  if (raw !== null && !known) throw new Error(`refusing to replace ${PROTECT_RECORD}: move the unrelated file before setting up protect.`);
-  const save = () => putJson(cwd, PROTECT_RECORD, () => ({ checkrideLinkedRules: next }), { dryRun });
-  return { linked, owned, save };
+  const prior = recordedRules(raw);
+  const owned = linked.filter((rule) => prior?.includes(rule));
+  const next = remove ? [] : await rulesToRecord(cwd, linked, owned);
+  return { linked, owned, save: recordChange(cwd, prior, raw !== null, next, opts.dryRun ?? false) };
 }
 
 /** Write or refresh the selected Claude Code hooks in `cwd`. */

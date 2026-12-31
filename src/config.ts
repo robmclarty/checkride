@@ -988,7 +988,7 @@ function inYarnPackage(chain: Chain, { dir, issuer, archive }: YarnPackage): Cha
 function chainForPreset(chain: Chain, path: string): Chain {
   const { yarn, ...plain } = chain;
   if (yarn === undefined) return chain;
-  // A cache can be reached by two names, e.g. /var and /private/var on macOS.
+  // A cache can be reached by two names, such as /var and /private/var on macOS.
   if (yarn.archive !== null) return underRoot(yarn.archive, path) ? chain : plain;
   return dirname(yarn.issuer) !== yarn.dir && path.startsWith(yarn.dir + sep) ? chain : plain;
 }
