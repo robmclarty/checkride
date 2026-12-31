@@ -3,7 +3,7 @@
  * type check (runtime *shapes* stay attw's job; the slots don't overlap).
  *
  * It enumerates the manifest's `exports` subpaths (falling back to `main`),
- * writes a self-contained probe script under `.check/`, and spawns a fresh
+ * writes a probe script under `.check/`, and spawns a fresh
  * `node` on it (never in-process — isolation, the per-check timeout, and the
  * orchestrator's SIGTERM→SIGKILL reaping all apply). The probe asserts,
  * for every literal subpath:
@@ -356,19 +356,25 @@ type ProbeEntry = { subpath: string; importArg: string; requireArg: string | nul
 const VERDICT = 'checkride smoke verdict: ';
 
 /**
- * The generated probe's fixed body (see {@link checkSmoke}). String-concatenated
- * — no template literals — so it survives being emitted from inside one. Runs as
- * ESM (`.mjs`) for top-level `await import()`; `createRequire` covers the
- * `require` condition of a dual package in the same process.
+ * Node resolves a self-reference from the module doing the import. A linked
+ * scratch folder can put the probe in another package entirely. Supply both
+ * loaders from an ES module evaluated in the package's own working directory.
+ * Keep the variable length plan in the file, off the command line.
  */
-const PROBE_BODY = [
+const LAUNCH = [
   "import { createRequire } from 'node:module';",
-  'const require = createRequire(import.meta.url);',
+  "import { pathToFileURL } from 'node:url';",
+  'const { probe } = await import(pathToFileURL(process.argv[1]).href);',
+  'await probe((name) => import(name), createRequire(import.meta.url));',
+].join('\n');
+
+const PROBE_BODY = [
+  'export async function probe(load, require) {',
   'const results = [];',
   'for (const t of TARGETS) {',
   '  const r = { subpath: t.subpath, ok: true, errors: [] };',
   '  let mod = null;',
-  '  try { mod = await import(t.importArg); }',
+  '  try { mod = await load(t.importArg); }',
   "  catch (err) { r.ok = false; r.errors.push('import failed: ' + (err && err.message ? err.message : String(err))); }",
   '  if (mod) {',
   '    const missing = t.expected.filter((n) => !(n in mod));',
@@ -389,6 +395,7 @@ const PROBE_BODY = [
   "const verdict = '\\n" + VERDICT + "' + JSON.stringify({ ok, results }) + '\\n';",
   // A module may leave a timer or a server running, which would hold the process open.
   'process.stderr.write(said, () => process.stdout.write(verdict, () => process.exit(ok ? 0 : 1)));',
+  '}',
   '',
 ].join('\n');
 
@@ -477,8 +484,7 @@ export async function checkSmoke(opts: {
 
   const plan = await Promise.all(targets.map((t) => planTarget(cwd, t)));
 
-  // The probe imports the package by its own name, so it has to sit inside
-  // the repo whatever `--out` says; a read-only checkout skips the check.
+  // Keep scratch in the repo whatever `--out` says. A read-only checkout skips the check.
   const probePath = join(scratchDir(cwd, scratch), 'smoke-probe.mjs');
   try {
     const unwritable = await prepareScratch(cwd, scratch);
@@ -489,7 +495,7 @@ export async function checkSmoke(opts: {
     return builtInError('smoke', errorMessage(error));
   }
 
-  const outcome = await spawn('node', [probePath], cwd, timeoutSec);
+  const outcome = await spawn('node', ['--input-type=module', '--eval', LAUNCH, probePath], cwd, timeoutSec);
   if (outcome.exit_code === -1) return outcome;
 
   const verdict = verdictIn(outcome.stdout);

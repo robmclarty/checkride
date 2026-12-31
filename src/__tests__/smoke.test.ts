@@ -210,7 +210,7 @@ describe('checkSmoke (real subprocess)', () => {
       { 'dist/index.js': 'export const foo = 1;\n', 'dist/index.d.ts': 'export declare const foo: number;\n' },
     );
     const probes: string[] = [];
-    const spy: SmokeSpawn = (command, args, ...rest) => { probes.push(args[0] ?? ''); return realSpawn(command, args, ...rest); };
+    const spy: SmokeSpawn = (command, args, ...rest) => { probes.push(args.at(-1) ?? ''); return realSpawn(command, args, ...rest); };
     expect((await checkSmoke({ cwd: dir, spawn: spy, scratch: '.check/suites/evals' })).ok).toBe(true);
     expect((await checkSmoke({ cwd: dir, spawn: spy, scratch: '.check' })).ok).toBe(true);
     expect(probes).toEqual([join(dir, '.check', 'suites', 'evals', 'smoke-probe.mjs'), join(dir, '.check', 'smoke-probe.mjs')]);
@@ -248,6 +248,26 @@ describe('checkSmoke (real subprocess)', () => {
     await symlink(join(dir, 'kept', 'note.txt'), at);
     expect(await check()).toMatchObject({ ok: false, stderr: expect.stringContaining('symlink') });
     expect(await readFile(join(dir, 'kept', 'note.txt'), 'utf8')).toBe('kept');
+  });
+
+  test.each(['import', 'require'])('resolves %s from the checked package even when scratch sits beside a working copy', async (broken) => {
+    const pkg = { name: 'smoke-copy', exports: { '.': { import: './index.mjs', require: './index.cjs' } } };
+    await fixture(pkg, {
+      'app/package.json': JSON.stringify(pkg),
+      'app/index.mjs': broken === 'import' ? 'throw Error("broken import")' : '',
+      'app/index.cjs': broken === 'require' ? 'throw Error("broken require")' : '',
+      'index.mjs': '',
+      'index.cjs': '',
+      'build/note': '',
+    });
+    await mkdir(join(dir, '.git'));
+    const cwd = join(dir, 'app');
+    await symlink('../build', join(cwd, '.check'));
+    const result = await checkSmoke({ cwd, spawn: realSpawn, scratch: '.check' });
+    expect(result.ok).toBe(false);
+    expect(result.stderr).toContain(`broken ${broken}`);
+    await writeFile(join(cwd, broken === 'import' ? 'index.mjs' : 'index.cjs'), '');
+    expect((await checkSmoke({ cwd, spawn: realSpawn, scratch: '.check' })).ok).toBe(true);
   });
 
   test('fails when a module throws on import', async () => {
