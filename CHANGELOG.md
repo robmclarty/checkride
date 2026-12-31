@@ -4,7 +4,10 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [0.28.2] - 2026-12-31
+
+This release changes a surface: read "Not additive" under Contract before
+moving the pin.
 
 ### Security
 
@@ -12,6 +15,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   checks now resolve repo inputs inside their work tree. An unreadable
   config can no longer clear a check for `--static-only`. Run both review
   passes inside a sandbox.
+- `triage`, `qa` and `findingsFor` read reports only from inside the output
+  directory. A summary can no longer point them at a file elsewhere, by
+  name or through a symlink.
 - Setup, generated hooks, scratch files and reports refuse redirected writes.
   A shared `--out` directory can hold other files without letting a check
   clear them by name. Atomic writes use a new, unpredictable temporary file
@@ -19,9 +25,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Standalone releases verify each binary archive against the release
   workflow, source tag and commit before attaching it or publishing its
   checksum. A failed verification leaves the workflow red.
-- A generated mise scaffold pins the same Node release the security suite
-  audits. The dependency audit guidance limits advisory exceptions to
-  projects that have applied and verified the matching patches.
+- On a host with no standalone binary, a generated mise scaffold pins the
+  same Node release the security suite audits. The dependency audit guidance
+  limits advisory exceptions to projects that have applied and verified the
+  matching patches.
 
 ### Fixed
 
@@ -34,15 +41,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Moving baseline entries writes and verifies their new copies before
   cleaning up the originals. Capture and recovery check for intervening
   changes before overwriting a file.
+- A check that runs `vitest` or `jest` in another slot writes its report
+  under that slot's name. It wrote `test.json`, the file the `test` check's
+  own report uses.
+- The `snippets` check clears only the snippets it generated. It emptied its
+  whole scratch directory on every run.
+- A `go.work` that names a module by an absolute path is read, so a tool that
+  module declares is found and `--changed` narrows there.
 
 ### Contract
 
 #### Not additive
 
-- Unsafe input and output paths now stop a command with exit 2. Keep package
-  presets inside the work tree. Use a fresh output directory when a previous
-  version left reports there without an inventory. Rerun `hooks add` or
-  `agent-setup` to refresh existing hooks.
+- Unsafe input and output paths now stop a command with exit 2. An input is
+  unsafe when it leads outside the work tree, and an output when its path
+  holds a symlink, as a linked `AGENTS.md` or `.check` does. `gate.preflight`
+  has to name a regular file in the repo, with no symlink in its path. Keep
+  package presets inside the work tree. Use a fresh output directory when a
+  previous version left reports there without an inventory. Rerun `hooks add`
+  or `agent-setup` to refresh existing hooks.
 - The gate blocks on a fresh failed or empty run even when the script exits
   0. A script with no fresh summary still supplies its own exit status.
 
@@ -6075,6 +6092,7 @@ The first real release. (`0.0.0` was a name-claim placeholder.)
 - Flags: `--only`, `--skip`, `--bail`, `--json`, `--changed`, `--all`,
   `--include`.
 
+[0.28.2]: https://www.npmjs.com/package/checkride/v/0.28.2
 [0.28.1]: https://www.npmjs.com/package/checkride/v/0.28.1
 [0.28.0]: https://www.npmjs.com/package/checkride/v/0.28.0
 [0.27.6]: https://www.npmjs.com/package/checkride/v/0.27.6
