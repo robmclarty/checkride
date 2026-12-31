@@ -9,10 +9,12 @@
  * directory — never torn.
  */
 
+import { randomUUID } from 'node:crypto';
+import { lstatSync } from 'node:fs';
 import { rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
-/** How many atomic writes this process has started. */
-let writes = 0;
+import { isRecord } from './json.js';
 
 /** The writes under way, which {@link holdWrites} waits for. */
 const underWay = new Set<Promise<void>>();
@@ -50,9 +52,9 @@ export async function holdWrites(): Promise<void> {
  * After {@link holdWrites} it writes nothing and never settles, so its caller
  * goes no further either.
  */
-export async function writeFileAtomic(path: string, data: string | Uint8Array): Promise<void> {
+export async function writeFileAtomic(path: string, data: string | Uint8Array, mode?: number): Promise<void> {
   if (held) await new Promise<never>(() => {});
-  const write = replaceFile(path, data);
+  const write = replaceFile(path, data, mode);
   underWay.add(write);
   await write.finally(() => { underWay.delete(write); });
 }
@@ -62,12 +64,19 @@ export async function writeFileAtomic(path: string, data: string | Uint8Array): 
  * the flush, since under yarn's Plug'n'Play the `fs` a process gets is yarn's
  * own, and a file handle opened from it has no working `sync()`.
  */
-async function replaceFile(path: string, data: string | Uint8Array): Promise<void> {
-  // The count keeps two writes of one path in one process on temp files of their own.
-  writes += 1;
-  const tmp = `${path}.${process.pid}.${writes}.tmp`;
+async function replaceFile(path: string, data: string | Uint8Array, mode?: number): Promise<void> {
+  const previous = lstatSync(path, { throwIfNoEntry: false });
+  // A replacement must not make a private file public. The umask still applies.
+  const permissions = mode ?? (previous?.isFile() ? previous.mode & 0o777 : 0o666);
+  const tmp = join(dirname(path), `.checkride-${randomUUID()}.tmp`);
   try {
-    await writeFile(tmp, data, { flush: true });
+    await writeFile(tmp, data, { flag: 'wx', mode: permissions, flush: true });
+  } catch (err) {
+    // When the exclusive open failed the name was never ours to remove.
+    if (isRecord(err) && err['syscall'] !== 'open' && err['code'] !== 'EEXIST') await rm(tmp, { force: true });
+    throw err;
+  }
+  try {
     await rename(tmp, path);
   } catch (err) {
     await rm(tmp, { force: true });

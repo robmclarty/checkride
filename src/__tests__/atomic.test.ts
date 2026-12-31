@@ -1,10 +1,13 @@
-import { type FileHandle, mkdtemp, open, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { type FileHandle, mkdtemp, open, readdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { writeFileAtomic } from '../atomic.js';
+
+vi.mock('node:crypto', { spy: true });
 
 describe('writeFileAtomic', () => {
   let dir: string;
@@ -37,6 +40,27 @@ describe('writeFileAtomic', () => {
     await writeFileAtomic(path, 'new');
     expect(await readFile(path, 'utf8')).toBe('new');
     expect(await readdir(dir)).toEqual(['summary.json']);
+  });
+
+  test('a temp name already taken by a link is neither written through nor removed', async () => {
+    const id = randomUUID();
+    const tmp = join(dir, `.checkride-${id}.tmp`);
+    const path = join(dir, 'settings.json');
+    await writeFile(path, 'private');
+    await symlink(path, tmp);
+    vi.mocked(randomUUID).mockReturnValueOnce(id);
+    await expect(writeFileAtomic(path, 'replacement')).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await readlink(tmp)).toBe(path);
+    expect(await readFile(path, 'utf8')).toBe('private');
+  });
+
+  test('a replacement keeps a private file private and a script executable', async () => {
+    const path = join(dir, 'private');
+    await writeFile(path, 'old', { mode: 0o600 });
+    await writeFileAtomic(path, 'new');
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
+    await writeFileAtomic(path, 'script', 0o700);
+    expect((await stat(path)).mode & 0o777).toBe(0o700);
   });
 
   test('flushes the new content to disk before it takes the name', async () => {
