@@ -1,10 +1,9 @@
 /**
  * Built-in `security` check — `pnpm audit` with checkride owning the verdict.
  *
- * pnpm's JSON mode exits 1 on *any* advisory regardless of `--audit-level`
- * (only table mode lets the level gate the exit code), so judging this slot by
- * exit code made it gate at zero advisories of any severity — not the level
- * the adapter's args declare. The evaluator here runs the audit with `--json`,
+ * Some pnpm releases exit 1 in JSON mode on *any* advisory regardless of
+ * `--audit-level`, while others filter both the advisory map and the exit
+ * code by severity. The evaluator here runs the audit with `--json`,
  * counts the report's advisories by severity, and fails only when advisories
  * sit at or above the threshold parsed from the args themselves, so a consumer
  * override of `--audit-level` keeps meaning what it says.
@@ -91,41 +90,48 @@ export function auditLevelFromArgs(args: readonly string[]): AuditLevel {
   return AUDIT_LEVELS.find((l) => l === value) ?? 'low';
 }
 
-/**
- * One count per entry of the report's `advisories` map, by its `severity`.
- * pnpm leaves out of that map every advisory the repo's `auditConfig` ignores,
- * while `metadata.vulnerabilities` still counts them (pnpm 11.28.5), so only
- * the map lets an ignored advisory leave the gate. Null when the report has no
- * map, or an entry carries no severity, so the caller falls back to the totals:
- * wider, never narrower.
- */
-function advisoryCounts(advisories: unknown): Record<string, number> | null {
-  if (!isRecord(advisories)) return null;
+/** pnpm reports each level even when its count is zero. Only `info` never gates. */
+function knownSeverity(level: unknown): level is AuditLevel | 'info' {
+  return level === 'info' || AUDIT_LEVELS.some((severity) => severity === level);
+}
+
+/** A missing level or a count we can't read gives no evidence of a clean audit. */
+function auditTotals(value: unknown): Record<string, number> | null {
+  if (!isRecord(value) || !AUDIT_LEVELS.every((level) => Object.hasOwn(value, level))) return null;
   const counts: Record<string, number> = {};
-  for (const advisory of Object.values(advisories)) {
-    const severity = isRecord(advisory) ? advisory['severity'] : undefined;
-    if (typeof severity !== 'string') return null;
-    counts[severity] = (counts[severity] ?? 0) + 1;
+  for (const [level, n] of Object.entries(value)) {
+    if (!knownSeverity(level) || typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) return null;
+    counts[level] = n;
   }
   return counts;
 }
 
 /**
- * Per-severity advisory counts, absent keys as 0: out of the `advisories` map
- * where the report has one, else out of `metadata.vulnerabilities`. A report
- * without `metadata.vulnerabilities` is no audit report at all, map or not.
+ * pnpm 11 drops ignored advisories from the map while leaving them in the
+ * totals. Count the map where present. Where an entry lacks a severity the
+ * totals can still confirm a failure, but they can't clear that entry.
  */
-function severityCounts(value: unknown): Record<string, number> | null {
-  if (!isRecord(value)) return null;
+function severityCounts(value: unknown, gating: readonly AuditLevel[]): Record<string, number> | null {
+  if (!isRecord(value) || 'error' in value) return null;
   const metadata = value['metadata'];
   if (!isRecord(metadata)) return null;
-  const vulnerabilities = metadata['vulnerabilities'];
-  if (!isRecord(vulnerabilities)) return null;
-  const fromMap = advisoryCounts(value['advisories']);
-  if (fromMap) return fromMap;
+  const totals = auditTotals(metadata['vulnerabilities']);
+  const advisories = value['advisories'];
+  if (totals === null || advisories === undefined) return totals;
+  const fallback = gating.some((level) => (totals[level] ?? 0) > 0) ? totals : null;
+  return advisoryCounts(advisories, fallback);
+}
+
+/** Each advisory contributes one known severity. Only a missing severity can use the totals. */
+function advisoryCounts(advisories: unknown, fallback: Record<string, number> | null): Record<string, number> | null {
+  if (!isRecord(advisories)) return null;
   const counts: Record<string, number> = {};
-  for (const [severity, count] of Object.entries(vulnerabilities)) {
-    counts[severity] = typeof count === 'number' ? count : 0;
+  for (const advisory of Object.values(advisories)) {
+    if (!isRecord(advisory)) return null;
+    const severity = advisory['severity'];
+    if (severity === undefined) return fallback;
+    if (!knownSeverity(severity)) return null;
+    counts[severity] = (counts[severity] ?? 0) + 1;
   }
   return counts;
 }
@@ -192,12 +198,15 @@ export async function checkSecurity(opts: {
   const outcome = await spawn(command, args, cwd, timeoutSec, { ...opts.env, ...fetch.env });
   if (outcome.exit_code === -1) return outcome;
   const json = parseToolJson(outcome.stdout);
-  const counts = json ? severityCounts(json.value) : null;
+  if (outcome.exit_code !== 0 && outcome.exit_code !== 1) return noVerdict(command, outcome, json);
+  const gating = AUDIT_LEVELS.slice(AUDIT_LEVELS.indexOf(level));
+  const counts = json ? severityCounts(json.value, gating) : null;
   if (!counts) return noVerdict(command, outcome, json);
 
-  const gating = AUDIT_LEVELS.slice(AUDIT_LEVELS.indexOf(level));
   const above = gating.map((s) => [s, counts[s] ?? 0] as const).filter(([, n]) => n > 0);
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  // Only an advisory can explain pnpm's exit 1 on an otherwise clean report.
+  if (outcome.exit_code === 1 && total === 0) return noVerdict(command, outcome, json);
 
   if (above.length === 0) {
     // pnpm's map also drops advisories below `--audit-level`, so a zero here

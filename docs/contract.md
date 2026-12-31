@@ -846,6 +846,10 @@ stopped short, or that failed without a single finding its parser could read (a
 refusal, missing setup, a crash), observes nothing: it prunes none of its keys, and it is never
 masked green, so a timeout whose partial output holds only grandfathered keys
 stays red, fallow's included, whatever report it had printed.
+A launcher reporting an interrupted fallow process also leaves its check
+red, even with a complete report. The dependency check treats unexplained
+audit failures, unknown severities and incomplete or invalid severity
+counts as no verdict, with `exit_code: -1`. Its evidence cannot prune keys.
 `checkride baseline` keeps such an entry's previous keys, and its
 `captured_with` record, and names the check on stderr, rather than writing it
 empty. It does the same for a check that skipped itself, and for an opt-in

@@ -482,6 +482,24 @@ describe('checkride.baseline.json', () => {
     expect(fingerprint('biome', biome, [...biomeArgv, '--error-on-warnings'], 'web')?.size).toBe(2);
   });
 
+  test.each([
+    [137, '', true],
+    [1, 'error Command failed with signal "SIGKILL"', true],
+    [137, '', false],
+  ] as const)('a launcher reporting a killed fallow (exit %i, %s, baseline %s) overrides its complete report', async (exit_code, stderr, captured) => {
+    const stdout = JSON.stringify({ kind: 'dead-code', schema_version: 13, summary: { total_issues: 0 } });
+    const runner: CheckRunner = () => Promise.resolve({ ok: false, exit_code, stdout, stderr });
+    const previous = { schema_version: 1, slots: { dead: ['dead-code:unused_exports:src/a.ts:gone'] } };
+    if (captured) await writeBaseline(dir, previous);
+    const result = await runChecks({
+      cwd: dir, slots: [{ name: 'dead' }], adapters: [adapter('fallow', 'dead', 'dead.json')], config: null,
+      runner, stdout: sink().out, stderr: sink().out,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.summary.checks[0]).toMatchObject({ ok: false, exit_code, reason: expect.stringContaining('SIGKILL') });
+    if (captured) expect(JSON.parse(await readFile(baselinePath(), 'utf8'))).toEqual(previous);
+  });
+
   test("a fallow 4 report keys as fallow 3's of the same code does, so one baseline holds under both", () => {
     const unused = { path: 'src/a.ts', export_name: 'gone', line: 3, col: 13 };
     const cycle = { files: ['src/a.ts', 'src/b.ts'], length: 2, line: 1, col: 0 };

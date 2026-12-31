@@ -211,11 +211,18 @@ type MaskScope = { key: string; root: string | undefined; repoRoot: string; base
 function maskOutcome(adapter: Adapter, outcome: RunnerOutcome, baseline: Baseline | null, scope: MaskScope): MaskResult {
   const entry = baseline ? entryFor(baseline, scope.key) : null;
   const verdict = reportVerdict(adapter.name);
-  if (verdict !== null) return maskByReport(verdict(findingText(adapter.name, outcome), entry, scope.root), outcome);
   const read = readingOf(adapter, scope);
+  if (verdict !== null) {
+    // A launcher can report a kill after the tool printed a complete report.
+    // Even with no baseline, that report can't turn the failure green.
+    const short = stoppedShortReason(adapter.name, outcome, read.argv, read.root, read.repoRoot);
+    if (short !== null) return unmasked(adapter, { ...outcome, ok: false }, entry, read, short);
+    return maskByReport(verdict(findingText(adapter.name, outcome), entry, scope.root), outcome);
+  }
   const current = entry !== null ? observedTally(adapter.name, outcome, read.argv, read.root, read.repoRoot) : null;
   if (entry !== null && current !== null) return maskObserved(adapter, outcome, entry, current, read);
-  return unmasked(adapter, outcome, entry, read);
+  const short = entry !== null && outcome.exit_code !== -1 ? stoppedShortReason(adapter.name, outcome, read.argv, read.root, read.repoRoot) : null;
+  return unmasked(adapter, outcome, entry, read, short);
 }
 
 /** How a check's output is read: the argv it ran with, its root, and the repo root its paths are named from. */
@@ -242,10 +249,10 @@ function maskObserved(adapter: Adapter, outcome: RunnerOutcome, entry: BaselineE
  * present and the run's tool stopped short of some errors, why it masked
  * nothing, and what it found that the baseline doesn't hold.
  */
-function unmasked(adapter: Adapter, outcome: RunnerOutcome, entry: BaselineEntry | null, read: Reading): MaskResult {
+function unmasked(adapter: Adapter, outcome: RunnerOutcome, entry: BaselineEntry | null, read: Reading, short: string | null): MaskResult {
   const raw = { ok: outcome.ok, ...UNMASKED, reason: failureLine(outcome), observed: null };
-  const short = entry !== null && outcome.exit_code !== -1 ? stoppedShortReason(adapter.name, outcome, read.argv, read.root, read.repoRoot) : null;
-  if (entry === null || short === null) return raw;
+  if (short === null) return raw;
+  if (entry === null) return { ...raw, stoppedShort: short };
   const stoppedShort = `${short}, so the baseline neither masked its findings nor pruned its keys`;
   return { ...raw, ...(outcome.ok ? {} : newBeside(adapter, outcome, entry, read)), stoppedShort };
 }

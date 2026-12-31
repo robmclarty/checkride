@@ -235,6 +235,28 @@ describe('checkSecurity', () => {
 });
 
 describe('checkSecurity counts from the advisories map', () => {
+  test.each([
+    ['unknown severity', { advisories: { 1: { severity: 'urgent' } }, metadata: { vulnerabilities: totals({ high: 1 }) } }],
+    ['missing severity without a verdict in the totals', { advisories: { 1: {} }, metadata: { vulnerabilities: totals({}) } }],
+    ['wrong map shape', { advisories: [], metadata: { vulnerabilities: totals({}) } }],
+    ['missing counts', { metadata: { vulnerabilities: {} } }],
+    ['unknown count', { metadata: { vulnerabilities: { ...totals({}), urgent: 1 } } }],
+    ['negative count', { metadata: { vulnerabilities: totals({ critical: -1 }) } }],
+    ['fractional count', { metadata: { vulnerabilities: totals({ high: 0.1 }) } }],
+    ['unreadable count', { metadata: { vulnerabilities: { ...totals({}), high: '1' } } }],
+    ['error beside the report', { error: { message: 'audit interrupted' }, metadata: { vulnerabilities: totals({}) } }],
+  ] as const)('a report with %s reaches no verdict', async (_why, report) => {
+    const payload = JSON.stringify(report);
+    expect(await runAudit(payload)).toMatchObject({ ok: false, exit_code: -1, stdout: payload });
+  });
+
+  test.each([1, 2, 137])('a clean report with unexpected exit %i reaches no verdict', async (exit_code) => {
+    const stdout = auditJson({});
+    const spawn: AuditSpawn = () => Promise.resolve({ ok: false, exit_code, stdout, stderr: '' });
+    const outcome = await checkSecurity({ cwd: '/tmp', command: 'pnpm', args: DEFAULT_ARGS, spawn });
+    expect(outcome).toMatchObject({ ok: false, exit_code: -1, stdout });
+  });
+
   test('a report with no advisories map falls back to metadata.vulnerabilities', async () => {
     expect((await runAudit(totalsOnly({ high: 1 }))).ok).toBe(false);
     const below = await runAudit(totalsOnly({ moderate: 2 }));
@@ -253,6 +275,12 @@ describe('checkSecurity counts from the advisories map', () => {
     const outcome = await checkSecurity({ cwd: '/tmp', command: 'pnpm', args: DEFAULT_ARGS, spawn: mapOnlySpawn });
     expect(outcome.ok).toBe(false);
     expect(outcome.exit_code).toBe(-1);
+  });
+
+  test('the captured report with five high advisories still names all five', async () => {
+    const spawn = capturedSpawn('findings-pnpm-audit.json', 1);
+    const outcome = await checkSecurity({ cwd: '/tmp', command: 'pnpm', args: DEFAULT_ARGS, spawn });
+    expect(outcome).toMatchObject({ ok: false, exit_code: 1, stderr: expect.stringContaining('5 high') });
   });
 
   // The three reports below were captured from pnpm 11.28.5 in this repo on

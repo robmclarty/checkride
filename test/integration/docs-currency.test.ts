@@ -407,6 +407,14 @@ describe('the pin policy reads the same wherever it is written', () => {
     expect(minor).toContain('Only the npm channel is affected');
   });
 
+  test('the braces example ignores only the advisory its patch addresses', () => {
+    const snippet = /\n```yaml\n(patchedDependencies:[\s\S]*?)```/.exec(TOOLS)?.[1] ?? '';
+    expect(parse(snippet)).toEqual({
+      patchedDependencies: { 'braces@3.0.3': 'patches/braces@3.0.3.patch' },
+      auditConfig: { ignoreGhsas: ['GHSA-vfj7-8cjw-p6xm'] },
+    });
+  });
+
   test('every install command in the pages a newcomer reads writes the caret, and distribution.md says when to add -E', () => {
     for (const page of [README, read('docs', 'getting-started.md')]) expect(page).not.toMatch(/ -E /);
     expect(DISTRIBUTION).toContain('pnpm add -D checkride ');

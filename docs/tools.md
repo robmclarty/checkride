@@ -261,13 +261,15 @@ reported **unavailable** until a per-manager audit adapter lands (`pack` is
 the other: its built-in speaks pnpm's and npm's `pack --dry-run --json`, and
 reports itself unavailable under yarn or bun the same way). checkride
 evaluates the audit JSON itself and gates at the `--audit-level` the adapter's
-args declare — pnpm's own JSON-mode exit code fails on *any* advisory
-regardless of level, so it is never trusted as the verdict. It counts each
-severity from the report's `advisories` map, and falls back to the
-`metadata.vulnerabilities` totals only for a report without one. So an
-advisory the repo ignores in `pnpm-workspace.yaml`'s
-`auditConfig.ignoreGhsas` leaves the gate: pnpm 11 drops it from the map but
-still counts it in the totals. The audit is a
+args declare. Some pnpm releases exit 1 for *any* advisory in JSON mode,
+while others apply the level first. checkride counts each
+severity from the report's `advisories` map. Where the map is absent, it
+uses the `metadata.vulnerabilities` totals. If a map entry lacks a severity,
+the totals can still confirm a failure. Unknown severities, missing or
+malformed counts and unexplained failures of pnpm itself all leave the
+audit unverified and the slot red. An advisory the repo ignores in
+`pnpm-workspace.yaml`'s `auditConfig.ignoreGhsas` leaves the gate. pnpm 11
+drops it from the map but still counts it in the totals. The audit is a
 network call, so its wait is bounded: the adapter's args carry
 `--fetch-retries=1 --fetch-timeout=15000`, and an advisory endpoint that never
 answers turns the slot red in about 40 seconds rather than pnpm's default four
@@ -288,9 +290,23 @@ range, no override clears it. checkride carries the upstream fix,
 micromatch/braces#88, as a pnpm patch that refuses nesting deeper than 128,
 [`patches/braces@3.0.3.patch`](../patches/braces@3.0.3.patch), and ignores the
 advisory in `auditConfig.ignoreGhsas`, since `pnpm audit` matches by version
-and can't see a patch. A project can carry the same pair (copy the file, its
-`patchedDependencies` entry, and the `auditConfig` block in
-`pnpm-workspace.yaml`).
+and can't see a patch. To carry the same fix, copy the patch file, add
+its entry to `pnpm-workspace.yaml` and run `pnpm install`. Check that every
+copy of braces in your lockfile uses that patch before adding the one
+advisory to `ignoreGhsas`.
+
+```yaml
+patchedDependencies:
+  braces@3.0.3: patches/braces@3.0.3.patch
+auditConfig:
+  ignoreGhsas:
+    - GHSA-vfj7-8cjw-p6xm
+```
+
+Keep the rest of the advisories visible. This repo also ignores an
+advisory on picomatch because it patches both copies separately. Check the
+lockfile again when a version changes, since an ignore covers every version
+and each patch here covers just one.
 
 ### Launcher quirks checkride works around
 

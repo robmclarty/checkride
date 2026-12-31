@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- An unexplained audit failure, invalid severity or malformed count leaves
+  the dependency check unverified. An interrupted fallow process cannot
+  pass on the strength of a report it printed before it stopped.
+
 ## [0.28.1] - 2026-12-30
 
 This release changes a surface: read "Not additive" under Contract before
