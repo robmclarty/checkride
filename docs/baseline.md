@@ -47,7 +47,16 @@ The file's shape is a promised surface — see
 own beside its config, a shard of the baseline; every command on this page
 reads, ratchets and writes each shard the way it does the root file, and
 [Targets § A local target's baseline](./targets.md#a-local-targets-baseline)
-has the rules.
+has the rules. When a check moves between files, checkride writes the new
+copy before it removes the old one. If a write fails, correct the cause and
+run the full check again. It reads any two copies together and finishes the
+move without counting a finding twice.
+
+If the baseline changes during a full capture, a version update or a
+recovery scan, checkride refuses to overwrite the changed entries. Check
+the diff and retry. A baseline file that points outside the repository
+can appear in a recovery listing, but you must fix the path before
+`recover --pick` can restore it.
 
 ## Every run reads it
 

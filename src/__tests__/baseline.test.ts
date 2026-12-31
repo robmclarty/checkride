@@ -33,6 +33,7 @@ import {
   tally,
   unwritableShard,
   writeBaseline,
+  writeShards,
 } from '../baseline/index.js';
 import { runBaseline, runBaselineDiff, runBaselineVersions } from '../baseline-command.js';
 import { runCli } from '../cli.js';
@@ -279,6 +280,17 @@ describe('runBaseline', () => {
     expect(ran.toSorted()).toEqual(['lint', 'spell', 'struct']);
     const summary = JSON.parse(await readFile(join(dir, '.check', 'summary.json'), 'utf8')) as { checks: { name: string; skipped?: boolean; reason?: string }[] };
     expect(summary.checks.find((c) => c.name === 'types')).toMatchObject({ skipped: true, reason: "baseline: go-build's output adds no key" });
+  });
+
+  test('a full capture refuses to replace a baseline another process wrote during its checks', async () => {
+    const theirs: Baseline = { schema_version: 1, slots: { lint: ['other.ts:no-x:bad'] } };
+    const meanwhile: CheckRunner = async (r, ctx) => {
+      if (r.slot === 'lint') await writeBaseline(dir, theirs);
+      return RED(r, ctx);
+    };
+    await expect(runBaseline({ cwd: dir, slots, adapters, config: null, runner: meanwhile, stdout: sink(), stderr: sink() }))
+      .rejects.toThrow(/checkride.baseline.json changed while preparing the baseline/);
+    expect(await readBaseline()).toEqual(theirs);
   });
 
   describe('--only and --skip (#8)', () => {
@@ -1069,6 +1081,15 @@ describe('readBaselineStatus', () => {
     await writeBaseline(dir, { schema_version: 1, slots: { lint: ['a'] } });
     expect(readBaselineStatus(dir).state).toBe('ok');
   });
+
+  test('a link to a regular file inside the repo can be read, but a writer leaves it alone', async () => {
+    const baseline = { schema_version: 1, slots: { lint: ['a'] } };
+    await writeBaseline(dir, baseline, 'shared.json');
+    await symlink('shared.json', join(dir, 'checkride.baseline.json'));
+    expect(loadBaseline(dir)).toEqual(baseline);
+    await expect(writeBaseline(dir, { schema_version: 1, slots: {} })).rejects.toThrow(/symlink/);
+    expect(loadBaseline(dir)).toEqual(baseline);
+  });
 });
 
 describe('baseline shards', () => {
@@ -1271,6 +1292,16 @@ describe('writing baseline shards', () => {
     const none = readShards(dir, map);
     expect(summed(captureShards(none, { schema_version: 1, slots: { spell: ['s'], 'web:lint': ['w'] } }))).toEqual([`${FILE}: spell`, `${WEB}: web:lint`]);
     expect(summed(captureShards(none, { schema_version: 1, slots: {} }))).toEqual([`${FILE}: `]);
+  });
+
+  test('a target replaced by a link after planning a move is never written or cleared', async () => {
+    const saved = { schema_version: 1, slots: { 'web:lint': ['old'] } };
+    await put('shared/checkride.baseline.json', saved);
+    await symlink('shared', join(dir, 'web'));
+    const next = { schema_version: 1, slots: { 'web:lint': ['new'] } };
+    await expect(writeShards(dir, [{ file: WEB, baseline: next }])).rejects.toThrow(/symlink/);
+    await expect(writeShards(dir, [{ file: WEB, baseline: null }])).rejects.toThrow(/symlink/);
+    expect(loadBaseline(join(dir, 'shared'))).toEqual(saved);
   });
 
   test("a root file that can't be parsed is replaced whole when no other file holds a key, whatever targets are declared", async () => {

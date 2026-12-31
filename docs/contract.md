@@ -803,6 +803,12 @@ byte-identical files, and a write that would change nothing is skipped. A hunk
 in `git diff` of this file is a change to the debt set or to the tools that
 captured it, never to its formatting.
 
+Writers refuse symlinks in a baseline's path. When checks move between
+baseline files, checkride writes the receiving files before removing any
+old copies. It checks for concurrent edits before the move and again before
+cleanup. A failed move can leave duplicate copies. Review the files and
+retry after resolving any conflict.
+
 **Read is tolerant, and fails closed on the future.** A malformed baseline
 never breaks a run. A file that does not parse, or whose `slots` is not an
 object, masks nothing, and the run says so on stderr; `doctor` flags the same

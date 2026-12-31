@@ -12,8 +12,8 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,7 +23,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 import type { Adapter, Slot } from '../../src/adapters.js';
 import type { Baseline } from '../../src/baseline/index.js';
-import { BASELINE_FILE, BASELINE_SCHEMA_VERSION, fingerprint, observedTally, parseBaseline, shardMap, shardOf, writeBaseline } from '../../src/baseline/index.js';
+import { BASELINE_FILE, BASELINE_SCHEMA_VERSION, fingerprint, observedTally, parseBaseline, ratchetShards, readShards, shardMap, shardOf, writeBaseline, writeShards } from '../../src/baseline/index.js';
 import { runBaseline, runBaselineVersions } from '../../src/baseline-command.js';
 import { runCli } from '../../src/cli.js';
 import type { CheckRunner, Out } from '../../src/orchestrator/index.js';
@@ -142,6 +142,23 @@ describe('checkride.baseline.json', () => {
     // The generated `protect` hook denies edits to the file by this name.
     expect(BASELINE_FILE).toBe('checkride.baseline.json');
     expect(BASELINE_SCHEMA_VERSION).toBe(1);
+  });
+
+  test('a root baseline linked outside the repository masks nothing and stops a capture', async () => {
+    const elsewhere = await mkdtemp(join(tmpdir(), 'checkride-other-baseline-'));
+    try {
+      const linked = join(elsewhere, BASELINE_FILE);
+      await writeBaseline(elsewhere, { schema_version: 1, slots: { lint: OXLINT_KEYS } });
+      await symlink(linked, baselinePath());
+      const err = sink();
+      const options = { cwd: dir, slots: SLOTS, adapters: ADAPTERS, config: null, runner: redRunner, stdout: sink().out, stderr: err.out };
+      const result = await runChecks({ ...options, only: ['lint'] });
+      expect(result.exitCode).toBe(1);
+      expect(err.text()).toContain('checkride.baseline.json resolves outside the repository');
+      await expect(runBaseline(options)).rejects.toThrow(/outside the repository/);
+    } finally {
+      await rm(elsewhere, { recursive: true, force: true });
+    }
   });
 
   test('a captured baseline validates against the published schema and is byte-canonical', async () => {
@@ -865,6 +882,52 @@ describe("a local target's baseline file", () => {
     expect(err.text()).toContain('baseline: removed services/api/checkride.baseline.json, whose target is no longer local: the root file holds its keys now\n');
   });
 
+  test('a known link at one destination stops all writes before a move', async () => {
+    const map = shardMap(BASELINE_FILE, turnedBack.targets);
+    await put(BASELINE_FILE, WEB);
+    await put(API_FILE, API);
+    const changes = ratchetShards(readShards(dir, map), new Map());
+    await symlink(join(dir, BASELINE_FILE), join(dir, WEB_FILE));
+    await expect(writeShards(dir, changes)).rejects.toThrow(/symlink/);
+    expect(await slotsOf(BASELINE_FILE)).toEqual(WEB.slots);
+    expect(await slotsOf(API_FILE)).toEqual(API.slots);
+  });
+
+  test('a source changed while the destination is being written survives cleanup', async () => {
+    const map = shardMap(BASELINE_FILE, turnedBack.targets);
+    await put(API_FILE, API);
+    const pending = writeShards(dir, ratchetShards(readShards(dir, map), new Map()));
+    // The asynchronous destination write has started, but its completion
+    // cannot run before this synchronous edit from a second writer.
+    const newer = { schema_version: 1, slots: { 'api:lint': ['incoming'] } };
+    writeFileSync(join(dir, API_FILE), JSON.stringify(newer));
+    await expect(pending).rejects.toThrow(/changed while moving baseline entries/);
+    expect(await slotsOf(BASELINE_FILE)).toEqual(API.slots);
+    expect(await slotsOf(API_FILE)).toEqual(newer.slots);
+  });
+
+  test('a failed destination keeps both sources until the next run finishes moving the keys', async () => {
+    // The root must receive api's keys and give web its own. Lose web's
+    // directory after planning the move so that only its write fails.
+    const map = shardMap(BASELINE_FILE, turnedBack.targets);
+    const counts = { 'web:lint': { 'web/src/a.ts:no-x:bad': 2 } };
+    const captured_with = { 'web:lint': { pin_source: 'js-lockfile', tool_version: '1.87.0' } };
+    await put(BASELINE_FILE, { ...WEB, counts, captured_with });
+    await put(API_FILE, API);
+    const before = readShards(dir, map);
+    const changes = ratchetShards(before, new Map());
+    await rm(join(dir, 'web'), { recursive: true });
+    await expect(writeShards(dir, changes)).rejects.toThrow();
+    expect(await slotsOf(API_FILE)).toEqual(API.slots);
+    const interrupted = readShards(dir, map);
+    expect(interrupted.baseline).toEqual(before.baseline);
+    await mkdir(join(dir, 'web'));
+    await writeShards(dir, ratchetShards(interrupted, new Map()));
+    expect(await slotsOf(BASELINE_FILE)).toEqual(API.slots);
+    expect(JSON.parse(await text(WEB_FILE))).toEqual({ ...WEB, counts, captured_with });
+    expect(existsSync(join(dir, API_FILE))).toBe(false);
+  });
+
   test("a narrowed baseline writes the checks it recorded to the file that owns them, and leaves every other file byte-identical", async () => {
     const [root, web] = await eachItsOwn();
     await put(API_FILE, { schema_version: 1, slots: { 'api:lint': ['services/api/src/old.ts:no-x:gone'] } });
@@ -1230,6 +1293,18 @@ describe("checkride recover over a local target's files", () => {
     await put(WEB_FILE, slots({ 'web:lint': ['w1'] }));
     git(dir, 'commit', '-q', '-am', 'a merge that dropped web keys');
   }
+
+  test('a redirected shard is listed but prevents a pick from claiming success', async () => {
+    await rm(join(dir, WEB_FILE));
+    await symlink('../../outside.json', join(dir, WEB_FILE));
+    const listed = await recover(['--json']);
+    expect(listed.code).toBe(0);
+    expect(JSON.parse(listed.out)).toMatchObject({ files: [{ state: 'ok' }, { state: 'outside' }, { state: 'ok' }] });
+    const picked = await recover(['--pick', 'union']);
+    expect(picked.code).toBe(2);
+    expect(picked.err).toContain('web/checkride.baseline.json resolves outside the repository');
+    expect(picked.out).toBe('');
+  });
 
   test("rebuilds a clobbered web file from git history, and leaves api's and the root file byte-identical", async () => {
     await clobberWeb();

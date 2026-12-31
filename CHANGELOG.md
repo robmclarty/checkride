@@ -18,6 +18,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An unexplained audit failure, invalid severity or malformed count leaves
   the dependency check unverified. An interrupted fallow process cannot
   pass on the strength of a report it printed before it stopped.
+- Moving baseline entries writes and verifies their new copies before
+  cleaning up the originals. Capture and recovery check for intervening
+  changes before overwriting a file.
 
 ### Contract
 

@@ -196,6 +196,8 @@ type Apply = { candidate: Candidate; exact: boolean; target: Baseline; delta: Ba
  * keys, unrecoverable once overwritten — is gated on a clean file.
  */
 function resolveApply(ctx: RecoverContext, pick: string, exact: boolean, dryRun: boolean): Apply {
+  const outside = ctx.read.files.find((f) => f.state === 'outside');
+  if (outside) throw new Error(`recover: ${outside.file} resolves outside the repository, so the baseline cannot be restored`);
   const candidate = resolvePick(ctx.scan, pick, ctx.suite);
   const current = ctx.read.baseline;
   if (exact && ctx.dirty && !dryRun) {
@@ -239,7 +241,7 @@ async function apply(ctx: RecoverContext, pick: string, exact: boolean, dryRun: 
     writeLine(ctx.stderr, `recover: nothing to write — ${describe(a.candidate)} changes nothing against the current file`);
     return emitApply(ctx, 'noop', a);
   }
-  await writeShards(ctx.cwd, a.changes);
+  await writeShards(ctx.cwd, a.changes, ctx.read);
   const dropped = a.delta.absentCount > 0 ? `, −${a.delta.absentCount} dropped (--exact)` : '';
   writeLine(
     ctx.stderr,

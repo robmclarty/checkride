@@ -30,25 +30,23 @@
  * key moves home, and a file is written only when what it holds changes. No
  * writer touches a file it couldn't read.
  *
- * A target's root comes from a config, which isn't trusted, so a file at one
- * is read under the containment rule (`../contain.ts`): a link that leads
- * outside the repository is never opened. The root file is read as it always
- * was. Nothing here imports the targets module, which reads baselines itself:
+ * Every file, including the root file, is read under the containment rule
+ * (`../contain.ts`). A link that leads outside the repository is never
+ * opened. Nothing here imports the targets module, which reads baselines itself:
  * the map takes a config's `targets` block as it is composed.
  */
 
 import { rm } from 'node:fs/promises';
-import { join, posix } from 'node:path';
+import { posix, resolve } from 'node:path';
 
-import type { Root } from '../contain.js';
-import { locatedSync, repoRoot } from '../contain.js';
+import { assertWritablePath, repoRoot } from '../contain.js';
 import { errorMessage } from '../errors.js';
 import { isRecord } from '../json.js';
 import type { Tally } from './fingerprint.js';
 import type { TreeAtRef } from './history.js';
 import { parsedAt, unionBaselines } from './history.js';
 import type { Baseline, BaselineRead } from './store.js';
-import { BASELINE_SCHEMA_VERSION, baselinesEqual, ratchet, readBaselineFile, readBaselineStatus, withCaptured, withCounts, writeBaseline } from './store.js';
+import { BASELINE_SCHEMA_VERSION, baselinesEqual, ratchet, readBaselineStatus, withCaptured, withCounts, writeBaseline } from './store.js';
 
 /** A baseline file at a target's root. */
 export type Shard = {
@@ -133,12 +131,8 @@ export function shardOf(map: ShardMap, check: string): string {
   return map.shards.find((shard) => shard.local.includes(target))?.file ?? map.root;
 }
 
-/**
- * How reading one file went: `absent`, `ok` and `unparseable` as
- * `readBaselineStatus` says them, and `outside` for a file at a target's
- * root that resolves outside the repository, which is never opened.
- */
-export type ShardRead = { file: string; baseline: Baseline | null; state: BaselineRead['state'] | 'outside' };
+/** How reading one file went, with the file's path relative to the repository. */
+export type ShardRead = BaselineRead & { file: string };
 
 /**
  * Every file of a baseline as a run reads it: `baseline`, what the files
@@ -152,14 +146,6 @@ export type ShardsRead = BaselineRead & {
   /** Set on a baseline handed to a run in place of the files, which no file on disk answers for. */
   injected?: true;
 };
-
-/** The file at a target's root, read where it really is, or not at all when that is outside the repository. */
-function readShard(cwd: string, contain: Root, file: string, form: 'current' | 'as-written'): ShardRead {
-  const where = locatedSync(contain, join(cwd, file));
-  if (where === 'outside') return { file, baseline: null, state: 'outside' };
-  if (where === 'missing') return { file, baseline: null, state: 'absent' };
-  return { file, ...readBaselineFile(where.inside, form) };
-}
 
 /** `baseline` with only the checks `keep` admits: their keys, their capture records and their counts. */
 function entriesOf(baseline: Baseline, keep: (check: string) => boolean): Baseline {
@@ -204,11 +190,11 @@ function together(map: ShardMap, files: readonly ShardRead[]): Baseline | null {
  * untouched.
  */
 export function readShards(cwd: string, map: ShardMap, form: 'current' | 'as-written' = 'current'): ShardsRead {
-  const root = readBaselineStatus(cwd, form, map.root);
+  const contain = repoRoot(cwd);
+  const root = readBaselineStatus(contain, form, map.root);
   const rootRead: ShardRead = { file: map.root, ...root };
   if (map.shards.length === 0) return { ...root, map, files: [rootRead] };
-  const contain = repoRoot(cwd);
-  const files = [rootRead, ...map.shards.map((shard) => readShard(cwd, contain, shard.file, form))];
+  const files = [rootRead, ...map.shards.map(({ file }) => ({ file, ...readBaselineStatus(contain, form, file) }))];
   if (files.every((read) => read === rootRead || read.state === 'absent')) return { ...root, map, files };
   return { baseline: together(map, files), state: root.state, map, files };
 }
@@ -242,8 +228,13 @@ export function movedShards(cwd: string, read: ShardsRead): string[] {
   return read.files.filter((was) => !sameShard(was, now.files.find((file) => file.file === was.file))).map((was) => was.file);
 }
 
-/** One file a writer changes: what it holds from now on, or `null` for a file to remove. */
-export type ShardChange = { file: string; baseline: Baseline | null };
+/** A file's final contents, or `null` to remove it. A source keeps a copy until every destination has been written. */
+export type ShardChange = {
+  file: string;
+  baseline: Baseline | null;
+  /** What to write while keys are moving. `null` leaves the original intact until the move finishes. */
+  duringMove?: Baseline | null;
+};
 
 /** True for a file no writer may touch: one that couldn't be parsed, or that sits outside the repository. */
 function unwritable(read: ShardRead): boolean {
@@ -254,11 +245,12 @@ function unwritable(read: ShardRead): boolean {
  * The first file of a baseline spread over more than one that no writer may
  * touch, or `undefined`: a command that would write stops on it. A baseline
  * that is the root file alone, with no file at any target's root, has none,
- * since a capture there replaces a mangled file whole, as it always has.
+ * since a capture there replaces a mangled file whole. A link out of the
+ * repository stops the capture even when it's the only file.
  */
 export function unwritableShard(read: ShardsRead): ShardRead | undefined {
   const alone = read.files.every((file) => file.file === read.map.root || file.state === 'absent');
-  return alone ? undefined : read.files.find(unwritable);
+  return alone && read.state !== 'outside' ? undefined : read.files.find(unwritable);
 }
 
 /** True when the file `file` is read for `check`: the root file for any, a file at a target's root for its targets' alone. */
@@ -294,13 +286,28 @@ function spreadTo(map: ShardMap, read: ShardRead, next: Baseline, frozen: Readon
   return joined([owned, ...kept], read.baseline?.schema_version ?? BASELINE_SCHEMA_VERSION);
 }
 
-/** The change `spread` makes to the file `read` is of, or none: a file left out when it would hold nothing, and removed when a target left it behind and its keys have gone home. */
-function changeTo(map: ShardMap, read: ShardRead, spread: Baseline): ShardChange[] {
-  const empty = Object.keys(spread.slots).length === 0;
-  if (read.baseline === null) return empty ? [] : [{ file: read.file, baseline: spread }];
-  if (baselinesEqual(read.baseline, spread)) return [];
-  const leftBehind = map.shards.some((s) => s.file === read.file && s.local.length === 0);
-  return [{ file: read.file, baseline: leftBehind && empty ? null : spread }];
+/**
+ * A file can both receive and give up keys in one move. Write its incoming
+ * entries with the outgoing ones still in place, including their counts and
+ * capture records. A file that only gives up keys needs no intermediate write.
+ */
+function replacement(map: ShardMap, { file, baseline }: ShardRead, next: Baseline): ShardChange {
+  const change = { file, baseline: next };
+  if (baseline === null || map.shards.length === 0) return change;
+  const leaving = entriesOf(baseline, (check) => !Object.hasOwn(next.slots, check) && shardOf(map, check) !== file);
+  if (!holdsAny(leaving)) return change;
+  const both = joined([next, leaving], next.schema_version);
+  return { ...change, duringMove: baselinesEqual(baseline, both) ? null : both };
+}
+
+/** A capture may always write a file. Otherwise skip unchanged files and remove an empty one left behind by a target. */
+function changeTo(map: ShardMap, read: ShardRead, spread: Baseline, always = false): ShardChange[] {
+  if (!always) {
+    const empty = !holdsAny(spread);
+    if (read.baseline === null ? empty : baselinesEqual(read.baseline, spread)) return [];
+    if (empty && map.shards.some((s) => s.file === read.file && s.local.length === 0)) return [{ file: read.file, baseline: null }];
+  }
+  return [replacement(map, read, spread)];
 }
 
 /**
@@ -341,9 +348,56 @@ export function ratchetShards(read: ShardsRead, observed: ReadonlyMap<string, Ta
   return read.baseline === null ? [] : spreadOver(read, ratchet(read.baseline, observed));
 }
 
-/** Make `changes` in the repo at `cwd`: each file written canonical and atomically, as `writeBaseline` writes one, or removed. */
-export async function writeShards(cwd: string, changes: readonly ShardChange[]): Promise<void> {
-  await Promise.all(changes.map(({ file, baseline }) => (baseline === null ? rm(join(cwd, file), { force: true }) : writeBaseline(cwd, baseline, file))));
+/** Finish every write in a batch before reporting an error, so no write outlives its caller. */
+async function writeBatch(cwd: string, changes: readonly ShardChange[]): Promise<void> {
+  const results = await Promise.allSettled(changes.map(async ({ file, baseline }) => {
+    if (baseline !== null) return writeBaseline(cwd, baseline, file);
+    assertWritablePath(cwd, file);
+    return rm(resolve(cwd, file), { force: true });
+  }));
+  const failed = results.find((result) => result.status === 'rejected');
+  if (failed !== undefined) throw failed.reason;
+}
+
+/** No source can be discarded if either it or the copy it relies on changed during the move. */
+function verifyCopies(cwd: string, copies: readonly ShardChange[], originals: readonly ShardRead[]): void {
+  const root = repoRoot(cwd);
+  const expected: ShardRead[] = [...originals, ...copies.map(({ file, baseline }) => ({ file, baseline, state: 'ok' as const }))];
+  for (const before of expected) {
+    const after = readBaselineStatus(root, 'as-written', before.file);
+    if (!sameShard(before, { ...after, file: before.file })) {
+      throw new Error(`${before.file} changed while moving baseline entries. Retry after checking the files.`);
+    }
+  }
+}
+
+/**
+ * Copy keys before removing them from any source, including a whole file a
+ * target left behind. If a write fails or the process stops between stages,
+ * the next run reads the two copies as one and finishes the move. A command
+ * writing from a snapshot taken before its checks or history scan supplies
+ * `previous` to guard against racing another writer.
+ */
+export async function writeShards(cwd: string, changes: readonly ShardChange[], previous?: ShardsRead): Promise<void> {
+  if (changes.length === 0) return;
+  const moved = previous === undefined ? [] : movedShards(cwd, previous);
+  if (moved.length > 0) throw new Error(`${moved.join(', ')} changed while preparing the baseline. Retry after checking the files.`);
+  const copies: ShardChange[] = [];
+  const cleanup: ShardChange[] = [];
+  const originals: ShardRead[] = [];
+  for (const change of changes) {
+    const { file, baseline, duringMove } = change;
+    // A known obstruction in either batch is reason to start neither.
+    assertWritablePath(cwd, file);
+    const first = duringMove === undefined ? baseline : duringMove;
+    if (first !== null) copies.push({ file, baseline: first });
+    else originals.push({ file, ...readBaselineStatus(cwd, 'as-written', file) });
+    if (duringMove !== undefined || baseline === null) cleanup.push(change);
+  }
+  await writeBatch(cwd, copies);
+  if (cleanup.length === 0) return;
+  verifyCopies(cwd, copies, originals);
+  await writeBatch(cwd, cleanup);
 }
 
 /**
@@ -363,7 +417,7 @@ export function captureShards(read: ShardsRead, next: Baseline): ShardChange[] {
     if (skipped.includes(file)) return [];
     const spread = { ...spreadTo(read.map, file, next, none), schema_version: BASELINE_SCHEMA_VERSION };
     const owner = file.file === read.map.root || (file.baseline !== null && read.map.shards.some((s) => s.file === file.file && s.local.length > 0));
-    return owner ? [{ file: file.file, baseline: spread }] : changeTo(read.map, file, spread);
+    return changeTo(read.map, file, spread, owner);
   });
 }
 
@@ -382,7 +436,7 @@ export function rehomeShards(read: ShardsRead, from: Baseline, checks: ReadonlyS
     const owned = entriesOf(from, (check) => checks.has(check) && shardOf(read.map, check) === file.file);
     const rest = file.baseline === null ? [] : [entriesOf(file.baseline, (check) => !taken(check))];
     const next = joined([owned, ...rest], BASELINE_SCHEMA_VERSION);
-    return holdsAny(owned) ? [{ file: file.file, baseline: next }] : changeTo(read.map, file, next);
+    return changeTo(read.map, file, next, holdsAny(owned));
   });
 }
 

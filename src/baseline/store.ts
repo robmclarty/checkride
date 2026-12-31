@@ -10,10 +10,12 @@
  * "never parse diagnostics" thesis — fingerprinting stays inside this module.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { lstatSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 import { writeFileAtomic } from '../atomic.js';
+import type { Root } from '../contain.js';
+import { assertWritablePath, locatedSync, repoRoot } from '../contain.js';
 import { currentKey } from '../findings/index.js';
 import { isRecord, parseRecord } from '../json.js';
 import type { Tally } from './fingerprint.js';
@@ -257,7 +259,7 @@ export function withCaptured(captured: Readonly<Record<string, Captured>> | unde
 /** How reading `checkride.baseline.json` went — see {@link readBaselineStatus}. */
 export type BaselineRead = {
   baseline: Baseline | null;
-  state: 'absent' | 'ok' | 'unparseable';
+  state: 'absent' | 'ok' | 'unparseable' | 'outside';
 };
 
 /**
@@ -266,7 +268,7 @@ export type BaselineRead = {
  * staring at the resulting red: absent is a repo that never adopted a baseline,
  * unparseable is a file somebody (often a merge) mangled — the run warns about
  * the second so the damage is diagnosed at the moment it bites, not archaeology
- * later.
+ * later. A link out of the repository is refused without opening it.
  *
  * `form` is `'current'` for the keys as this release writes them, the form
  * masking and every comparison read, and `'as-written'` for the keys as the
@@ -275,16 +277,14 @@ export type BaselineRead = {
  * `file` is the baseline's name at the repo root, a named suite's when one
  * is given.
  */
-export function readBaselineStatus(cwd: string, form: 'current' | 'as-written' = 'current', file: string = BASELINE_FILE): BaselineRead {
-  return readBaselineFile(join(cwd, file), form);
-}
-
-/** {@link readBaselineStatus} for the baseline file at `path`, wherever it sits: a local target's, at its root. */
-export function readBaselineFile(path: string, form: 'current' | 'as-written' = 'current'): BaselineRead {
-  if (!existsSync(path)) return { baseline: null, state: 'absent' };
+export function readBaselineStatus(cwd: string | Root, form: 'current' | 'as-written' = 'current', file: string = BASELINE_FILE): BaselineRead {
+  const at = locatedSync(typeof cwd === 'string' ? repoRoot(cwd) : cwd, file);
+  if (at === 'outside') return { baseline: null, state: 'outside' };
+  if (at === 'missing') return { baseline: null, state: 'absent' };
   let raw: string;
   try {
-    raw = readFileSync(path, 'utf8');
+    if (!lstatSync(at.inside).isFile()) return { baseline: null, state: 'unparseable' };
+    raw = readFileSync(at.inside, 'utf8');
   } catch {
     return { baseline: null, state: 'unparseable' };
   }
@@ -308,7 +308,8 @@ export function loadBaseline(cwd: string, file: string = BASELINE_FILE): Baselin
  * `docs/contract.md` §`checkride.baseline.json`.
  */
 export async function writeBaseline(cwd: string, baseline: Baseline, file: string = BASELINE_FILE): Promise<void> {
-  await writeFileAtomic(join(cwd, file), `${JSON.stringify(canonicalize(baseline), null, 2)}\n`);
+  assertWritablePath(cwd, file);
+  await writeFileAtomic(resolve(cwd, file), `${JSON.stringify(canonicalize(baseline), null, 2)}\n`);
 }
 
 /**

@@ -74,6 +74,18 @@ describe('runRecover (unit, injected git)', () => {
     expect(err.text()).toBe('');
   });
 
+  test('a concurrent edit during the history scan survives an apply', async () => {
+    const history = fakeGit({ log: [{ sha: SHA, blob: blob({ lint: ['was'] }) }] });
+    const newer = blob({ lint: ['incoming'] });
+    const git: GitRunner = async (args) => {
+      if (args[0] === 'log') await writeFile(baselinePath(), newer);
+      return history(args);
+    };
+    await expect(runRecover({ cwd: dir, git, pick: 'union', stdout: sink().out, stderr: sink().out }))
+      .rejects.toThrow(/checkride.baseline.json changed while preparing the baseline/);
+    expect(await readFile(baselinePath(), 'utf8')).toBe(newer);
+  });
+
   test('a dirty working-tree baseline is said in the listing header', async () => {
     await writeFile(baselinePath(), blob({ lint: ['a'] }));
     const out = sink();
