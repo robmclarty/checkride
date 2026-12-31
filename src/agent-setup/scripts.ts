@@ -457,7 +457,18 @@ function gateTail(harness: HarnessName, entry: EntryCommand): string[] {
  * repo-relative script path is a mistake, and a mangled path would fail later as
  * "preflight not found", pointing at the wrong thing.
  */
-const PREFLIGHT_HOSTILE = /['"\\`\n]/;
+const PREFLIGHT_HOSTILE = /['"\\`\p{Cc}]/u;
+
+/** Keep the path under the root. A slash also keeps `sh` from searching PATH. */
+function preflightTarget(path: string): string {
+  if (/^(?:\/|[a-z]:)/i.test(path) || path.split('/').includes('..') || PREFLIGHT_HOSTILE.test(path)) {
+    throw new Error(
+      `checkride.config.json: gate.preflight ${JSON.stringify(path)} must be a repo-relative path ` +
+        'without .., quotes, backslashes, backticks or control characters.',
+    );
+  }
+  return path.includes('/') && !path.startsWith('-') ? path : `./${path}`;
+}
 
 /**
  * The repo-owned preflight, run from the repo root before checkride is started.
@@ -473,23 +484,24 @@ const PREFLIGHT_HOSTILE = /['"\\`\n]/;
  * as a stand-down would mean a typo in one config key silently disarms the gate
  * forever. A missing file is repo-fixable, so blocking is the consistent answer.
  */
-function preflight(path: string): string[] {
-  if (PREFLIGHT_HOSTILE.test(path)) {
-    throw new Error(
-      `checkride.config.json: gate.preflight '${path}' contains a quote, backslash, backtick or newline. ` +
-        'Use a plain repo-relative path.',
-    );
-  }
-  // `sh` resolves a command with no `/` against PATH, which is never what a
-  // repo-relative config value means.
-  const target = path.includes('/') ? path : `./${path}`;
+function preflight(path: string, root = ''): string[] {
+  const target = preflightTarget(path);
+  if (root !== '' && !/^\.\.(?:\/\.\.)*$/.test(root)) throw new Error('gate.preflight must run from the root above this directory.');
   return [
     '# The repo-owned preflight, from `gate.preflight` in checkride.config.json.',
     '# checkride owns this script and overwrites it; the preflight is where a repo',
     '# says something before the gate and keeps it across every refresh.',
+    ...(root === '' ? [] : [`cd -P '${root}' || block '${noRepo}'`]),
+    '# The checkout can change after setup. Check each directory before looking inside it.',
+    'prefix=.',
+    `for part in ${target.split('/').map(shellWord).join(' ')}; do`,
+    '  prefix="$prefix/$part"',
+    `  [ ! -L "$prefix" ] || block 'checkride: gate.preflight (${target}) uses a symlink. Name a regular file inside the repo.'`,
+    'done',
     `if [ ! -e '${target}' ]; then`,
     `  block 'checkride: the gate could not run — checkride.config.json names a gate.preflight (${target}) that is not there. Add the script, or drop the key.'`,
     'fi',
+    `[ -f '${target}' ] || block 'checkride: gate.preflight (${target}) must name a regular file.'`,
     '',
     '# A preflight prints for humans; this has to survive a JSON string field. The',
     '# two characters that would break one are dropped, with every control',
@@ -516,6 +528,8 @@ function preflight(path: string): string[] {
     '  2) block "$(say "$said")" ;;',
     '  *) stand_down "$(say "$said")" ;;',
     'esac',
+    // The gate needs the hook's own directory to find its edit marker.
+    ...(root === '' ? [] : [`cd - >/dev/null || block '${noRepo}'`]),
   ];
 }
 
@@ -566,7 +580,7 @@ function invokeGate(entry: EntryCommand, args: readonly string[]): string[] {
  */
 export function gateScript(
   entryLike: EntryLike,
-  opts: { harness: HarnessName; dirtyGuard?: boolean; preflight?: string },
+  opts: { harness: HarnessName; dirtyGuard?: boolean; preflight?: string; preflightRoot?: string },
 ): string {
   const entry = asEntry(entryLike);
   const args = ['gate', '--harness', opts.harness, ...((opts.dirtyGuard ?? true) ? ['--if-dirty'] : [])];
@@ -591,7 +605,7 @@ export function gateScript(
     '',
     ...enterRepo(),
     '',
-    ...(opts.preflight === undefined ? [] : [...preflight(opts.preflight), '']),
+    ...(opts.preflight === undefined ? [] : [...preflight(opts.preflight, opts.preflightRoot), '']),
     ...invokeGate(entry, args),
     ...gateTail(opts.harness, entry),
     '',
@@ -618,7 +632,7 @@ export function dirtyScript(): string {
     '# The gate reads this marker under `--if-dirty` and clears it on green.',
     '',
     `cd ${PROJECT_DIR} || exit 0`,
-    `mkdir -p "$(dirname ${DIRTY_MARKER})" && touch ${DIRTY_MARKER}`,
+    `[ ! -L .check ] && mkdir -p .check && [ ! -L ${DIRTY_MARKER} ] && touch ${DIRTY_MARKER}`,
     'exit 0',
     '',
   ].join('\n');

@@ -1928,6 +1928,11 @@ file with uncommitted changes, one git doesn't track included.
   the config (<why>), so it recovers checkride.baseline.json alone`, and the
   root file is recovered as in a repo with no target below its root.
 
+Setup checks the paths it will write, including parent directories, during
+both a dry run and a real run. `--force` cannot authorize writing through
+a symlink, including one whose destination is missing. This applies to
+`init`, `agent-setup`, hooks and target edits.
+
 **`hooks` manages hooks and touches nothing else.** `checkride hooks add [a,b]`
 and `checkride hooks remove <a,b>` write or tear out the harness config entries
 and generated scripts for the named hooks, taking `--harness <a,b>` and
@@ -2074,6 +2079,10 @@ something to say before the gate needs somewhere that survives one. A
 `"preflight"` under `gate` in checkride.config.json names a repo-relative script
 the generated gate runs, from the repo root, *before* checkride is started —
 which is what lets it answer for a repo where checkride itself cannot start.
+The script must be a regular file under that root. Absolute paths, `..`
+segments and symlinks are refused. A hook installed in a local target
+inherits its owning config's preflight. It runs that script from the
+owning root and returns to the target for the gate.
 
 What is promised is the exit-code reading, which is the gate's own: **0** runs
 the gate, **2** blocks the turn, and any other status stands the gate down. Both

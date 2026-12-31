@@ -90,6 +90,8 @@ export async function writeHooks(
   };
   // Concurrent: no two harnesses share a path, and `Promise.all` keeps the
   // reported order tied to the selection rather than to who finished first.
+  // Check every destination before the first harness updates its registration.
+  if (!write.dryRun && harnesses.length > 1) await Promise.all(harnesses.map((h) => WRITERS[h](cwd, { ...write, dryRun: true })));
   const perHarness = await Promise.all(harnesses.map((h) => WRITERS[h](cwd, write)));
   return { files: perHarness.flat() };
 }

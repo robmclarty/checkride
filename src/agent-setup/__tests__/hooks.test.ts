@@ -12,7 +12,7 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -211,7 +211,7 @@ describe('generated scripts', () => {
    * "preflight not found", pointing at the wrong thing.
    */
   test('a shell-hostile preflight path is refused, not escaped', () => {
-    for (const bad of ["a'b.sh", 'a"b.sh', 'a\\b.sh', 'a`b.sh', 'a\nb.sh']) {
+    for (const bad of ["a'b.sh", 'a"b.sh', 'a\\b.sh', 'a`b.sh', 'a\nb.sh', 'a\tb.sh', '/pre.sh', 'sub/../pre.sh']) {
       expect(() => gateScript('pnpm', { harness: 'claude', preflight: bad })).toThrow(/gate\.preflight/);
     }
   });
@@ -1033,6 +1033,47 @@ describe('writeHooks', () => {
   });
   afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
+  test.each(['claude', 'cursor'])('%s marks edits without following links in the output path', async (harness) => {
+    const inline = applyHooks({}, ['dirty']).hooks?.PostToolUse?.[0]?.hooks?.[0]?.command ?? '';
+    const run = () => spawnSync('sh', ['-c', harness === 'claude' ? inline : dirtyScript()], {
+      cwd: dir, env: { PATH: '/usr/bin:/bin', CLAUDE_PROJECT_DIR: dir },
+    });
+    const check = join(dir, '.check');
+    await mkdir(join(dir, 'other'));
+    await symlink('other', check);
+    expect(run().status).toBe(0);
+    expect(existsSync(join(dir, 'other/.dirty'))).toBe(false);
+    await rm(check);
+    await mkdir(check);
+    await symlink('other', join(check, '.dirty'));
+    expect(run().status).toBe(0);
+    expect(existsSync(join(check, 'other'))).toBe(false);
+    await rm(join(check, '.dirty'));
+    expect(run().status).toBe(0);
+    expect(existsSync(join(check, '.dirty'))).toBe(true);
+  });
+
+  test('refuses linked hook directories before registering or removing a script', async () => {
+    const settings = join(dir, CLAUDE_SETTINGS_FILE);
+    const options = { harnesses: ['claude'] } as const;
+    await writeHooks(dir, { ...options, hooks: ['gate'] });
+    const original = await readFile(settings, 'utf8');
+    await rename(join(dir, '.claude/hooks'), join(dir, 'other'));
+    await symlink('../other', join(dir, '.claude/hooks'));
+    await expect(writeHooks(dir, { ...options, remove: ['gate'] })).rejects.toThrow(/symlink/);
+    await expect(writeHooks(dir, { ...options, ...EVERY })).rejects.toThrow(/symlink/);
+    expect(await readFile(settings, 'utf8')).toBe(original);
+    expect(existsSync(join(dir, GATE_SCRIPT_FILE))).toBe(true);
+  });
+
+  test('a linked settings file stops both harnesses before the first write', async () => {
+    await mkdir(join(dir, '.cursor'));
+    await symlink('../package.json', join(dir, CURSOR_HOOKS_FILE));
+    await expect(writeHooks(dir, { ...EVERY, harnesses: ['claude', 'cursor'] })).rejects.toThrow(/symlink/);
+    expect(existsSync(join(dir, CLAUDE_SETTINGS_FILE))).toBe(false);
+    expect(await readFile(join(dir, 'package.json'), 'utf8')).toBe('{"name":"x"}\n');
+  });
+
   test('writes one harness’s files, then a second run is a no-op', async () => {
     const first = await writeHooks(dir, { ...EVERY, harnesses: ['claude'] });
     expect(first.files.map((f) => f.path)).toEqual(CLAUDE_FILES);
@@ -1125,6 +1166,30 @@ describe('writeHooks', () => {
     // The refresh a teammate runs, with no flags and no knowledge of the seam.
     await writeHooks(dir, { harnesses: ['claude'] });
     expect(await readFile(join(dir, GATE_SCRIPT_FILE), 'utf8')).toContain("sh 'scripts/pre.sh'");
+  });
+
+  test('the local gate runs the owning repo’s preflight there and returns to the target, refusing a later link', async () => {
+    const local = join(dir, 'apps/web');
+    const script = join(local, GATE_SCRIPT_FILE);
+    await mkdir(local, { recursive: true });
+    await mkdir(join(dir, 'scripts'));
+    await writeFile(join(dir, 'checkride.config.json'), JSON.stringify({ gate: { preflight: 'scripts/pre.sh' } }));
+    await writeFile(join(dir, 'scripts/pre.sh'), 'echo ran > preflight-ran\n');
+    await writeFile(join(dir, 'pnpm'), '#!/bin/sh\necho ran > gate-ran\n', { mode: 0o755 });
+    const install = () => writeHooks(local, { top: dir, hooks: ['gate'], harnesses: ['claude'] });
+    await install();
+    const run = () => spawnSync('sh', [script], {
+      input: '{}', encoding: 'utf8', env: { PATH: `${dir}:/usr/bin:/bin`, CLAUDE_PROJECT_DIR: local },
+    });
+    expect(run().status).toBe(0);
+    expect(existsSync(join(dir, 'preflight-ran'))).toBe(true);
+    expect(existsSync(join(local, 'gate-ran'))).toBe(true);
+    await rename(join(dir, 'scripts'), join(dir, 'other'));
+    await symlink('other', join(dir, 'scripts'));
+    const refused = run();
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain('symlink');
+    await expect(install()).rejects.toThrow(/symlink/);
   });
 
   /** Dropping the key is how the seam goes away — the next write rewrites it out. */

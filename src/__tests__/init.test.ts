@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -406,6 +406,12 @@ describe('new-project generation (flat)', () => {
   beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-new-')); });
   afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
+  test.each(['CLAUDE.md', 'src'])('even --force checks a dangling %s link before creating the project', async (file) => {
+    await symlink('missing', join(dir, file));
+    await expect(runInit({ cwd: dir, shape: 'flat', name: 'demo', force: true })).rejects.toThrow(/symlink/);
+    expect(await readdir(dir)).toEqual([file]);
+  });
+
   test('writes a complete flat project', async () => {
     const result = await runInit({ cwd: dir, shape: 'flat', name: 'demo', checkrideSpec: '^0.1.0' });
     expect(result.mode).toBe('new');
@@ -647,6 +653,15 @@ describe('existing-project adoption (idempotent)', () => {
   let dir: string;
   beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-existing-')); });
   afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  test.each(['package.json', '.gitignore', 'AGENTS.md'])('refuses an existing repo’s linked %s before changing any files', async (file) => {
+    await writeFile(join(dir, 'original'), '{}');
+    if (file !== 'package.json') await writeFile(join(dir, 'package.json'), '{}');
+    await symlink('original', join(dir, file));
+    await expect(runInit({ cwd: dir, probeFailures: noFailures, force: true })).rejects.toThrow(/symlink/);
+    expect(await readFile(join(dir, 'original'), 'utf8')).toBe('{}');
+    expect(existsSync(join(dir, 'checkride.config.json'))).toBe(false);
+  });
 
   test('announces the detected package manager as the first line under the headline', async () => {
     await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'legacy' }));
@@ -1682,6 +1697,23 @@ describe('runAgentSetup (existing repo, no full init)', () => {
   beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-agent-setup-')); });
   afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
+  test('a linked skills directory stops setup before the first change to the repo', async () => {
+    await writeFile(join(dir, 'package.json'), '{}');
+    await mkdir(join(dir, '.cursor'));
+    await symlink('elsewhere', join(dir, '.cursor/skills'));
+    await expect(runAgentSetup({ cwd: dir, harnesses: ['cursor'] })).rejects.toThrow(/symlink/);
+    expect(await readFile(join(dir, 'package.json'), 'utf8')).toBe('{}');
+    expect(existsSync(join(dir, 'AGENTS.md'))).toBe(false);
+  });
+
+  test('refreshing the stanza leaves other hard links to the original file intact', async () => {
+    await writeFile(join(dir, 'original'), '# Project\n');
+    await link(join(dir, 'original'), join(dir, 'AGENTS.md'));
+    await runAgentSetup({ cwd: dir });
+    expect(await readFile(join(dir, 'AGENTS.md'), 'utf8')).toContain('checkride:begin');
+    expect(await readFile(join(dir, 'original'), 'utf8')).toBe('# Project\n');
+  });
+
   test('announces the detected package manager under the headline', async () => {
     // The `packageManager` field path this time, so both detection branches are covered.
     await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'legacy', packageManager: 'yarn@4.9.1' }));
@@ -1869,6 +1901,18 @@ describe('in a directory a config above claims', () => {
     'scripts/checkride.config.json': { lang: 'bash', include: ['lib/*.sh'], checks: { lint: 'shellcheck' } },
     'scripts/lib/deploy.sh': '#!/bin/sh\n',
   };
+
+  test('a local target inherits the repo preflight on setup and refresh', async () => {
+    const config = 'checkride.config.json';
+    await lay({ ...shop, [config]: { ...shop[config], gate: { preflight: 'scripts/preflight.sh' } } });
+    const web = claimed('web');
+    await runAgentSetup({ ...web, hooks: ['gate'] });
+    const script = join(web.cwd, GATE_SCRIPT_FILE);
+    expect(await readFile(script, 'utf8')).toContain("sh 'scripts/preflight.sh'");
+    await lay({ [config]: { ...shop[config], gate: { preflight: 'preflight.sh' } } });
+    await runAgentSetup(web);
+    expect(await readFile(script, 'utf8')).toContain("sh './preflight.sh'");
+  });
 
   test('init probes the checks a run there covers, from the root and under its config, and captures those targets alone', async () => {
     await lay(shop);

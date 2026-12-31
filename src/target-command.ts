@@ -18,7 +18,8 @@
 import { join, posix } from 'node:path';
 
 import { ADAPTERS, SLOTS, TARGET_SLOTS } from './adapters.js';
-import { loadConfig, resolveChecks } from './config.js';
+import { loadConfig, resolveChecks, validateConfigObject } from './config.js';
+import { assertWritablePath } from './contain.js';
 import { generatedSchemaUrl, scaffoldSlotConfigs } from './init.js';
 import type { Out } from './orchestrator/index.js';
 import type { Pack } from './packs/index.js';
@@ -77,7 +78,9 @@ function blessedFor(pack: TargetPack, slots: readonly string[]): Record<string, 
 
 /** The tools the target's root already configures: each non-opt-in slot detection fills there, named. */
 function adopted(cwd: string, name: string, pack: TargetPack, root: string): Record<string, string> {
-  const checks = resolveChecks({ slots: SLOTS, adapters: ADAPTERS, config: { targets: { [name]: { lang: pack.name, root } } }, cwd });
+  // Validate the root before detection looks for tools there, including on a dry run.
+  const config = validateConfigObject({ targets: { [name]: { lang: pack.name, root } } }, join(cwd, 'checkride.config.json'), cwd);
+  const checks = resolveChecks({ slots: SLOTS, adapters: ADAPTERS, config, cwd });
   return Object.fromEntries(
     checks.flatMap((r) => (r.target === name && r.origin === 'detected' && !r.optIn && r.adapter !== null ? [[r.slot, r.adapter.name]] : [])),
   );
@@ -110,7 +113,7 @@ export async function runTargetAdd(options: TargetAddOptions): Promise<TargetAdd
   const pack = packOf(options.lang);
   const root = normalizeRoot(options.root);
   const add = options.add ?? [];
-  const checks = { ...adopted(cwd, options.name, pack, root), ...blessedFor(pack, add) };
+  const checks = { ...adopted(cwd, options.name, pack, options.root), ...blessedFor(pack, add) };
   const raw = readRawConfig(cwd, () => ({ $schema: generatedSchemaUrl() }));
   const change = addTarget(raw, { name: options.name, lang: pack.name, root, checks }, {
     rootName: options.rootName ?? DEFAULT_ROOT_NAME,
@@ -118,9 +121,12 @@ export async function runTargetAdd(options: TargetAddOptions): Promise<TargetAdd
     targetSlots: TARGET_SLOTS,
     marked: !declaresTargets(raw) && implicitIsMarked(cwd),
   });
+  // Check the entire path from the repo root before committing a config that
+  // names these tools. A target can be a valid read through an internal link.
+  const plan = await scaffoldSlotConfigs(join(cwd, root), add, { dryRun: true, pack: pack.name });
+  for (const file of plan.written) assertWritablePath(cwd, join(root, file));
   const files = await writeTargetChange(cwd, change, { dryRun, command: 'target add' });
-  // A pack with no blessed configs of its own, such as go, names its tool and scaffolds nothing.
-  const scaffold = await scaffoldSlotConfigs(join(cwd, root), add, { dryRun, pack: pack.name });
+  const scaffold = dryRun || plan.written.length === 0 ? plan : await scaffoldSlotConfigs(join(cwd, root), add, { dryRun, pack: pack.name });
   const scaffolded = scaffold.written.map((file) => posix.join(root, file));
   const changes = [...change.changes, ...files.changes, ...scaffolded.map((file) => `${file} written (--add)`), ...scaffold.configured];
   const written = [...files.files, ...scaffolded];

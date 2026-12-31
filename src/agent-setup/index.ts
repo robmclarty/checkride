@@ -16,7 +16,7 @@ export { type HooksOptions, runHooks } from './command.js';
 
 export { applyCursorHooks, CURSOR_HOOKS_FILE, removeCursorHooks } from './cursor.js';
 
-export type { HookFile } from './files.js';
+export { type HookFile, readSetupFile } from './files.js';
 
 export { detectHarnesses, HOOK_NAMES, type HookName, writeHooks } from './hook.js';
 

@@ -12,6 +12,7 @@ import { writeFileAtomic } from './atomic.js';
 import type { Baseline } from './baseline/index.js';
 import { BASELINE_FILE, parseBaseline, renameBaselineSlots, writeBaseline } from './baseline/index.js';
 import { validateConfigObject } from './config.js';
+import { assertWritablePath } from './contain.js';
 import { errorMessage } from './errors.js';
 import { inStyleOf, isRecord, withoutMark } from './json.js';
 import { readText } from './read.js';
@@ -21,6 +22,7 @@ const CONFIG_FILE = 'checkride.config.json';
 
 /** The repo's config as written, or `fresh()` when there is none. */
 export function readRawConfig(cwd: string, fresh: () => Record<string, unknown>): Record<string, unknown> {
+  assertWritablePath(cwd, CONFIG_FILE);
   const path = join(cwd, CONFIG_FILE);
   if (!existsSync(path)) return fresh();
   let raw: unknown;
@@ -35,6 +37,7 @@ export function readRawConfig(cwd: string, fresh: () => Record<string, unknown>)
 
 /** The committed baseline, `null` when there's none, and an error when it can't be parsed, since its keys couldn't follow. */
 function readBaseline(cwd: string, command: string): Baseline | null {
+  assertWritablePath(cwd, BASELINE_FILE);
   const path = join(cwd, BASELINE_FILE);
   if (!existsSync(path)) return null;
   const baseline = parseBaseline(readFileSync(path, 'utf8'));
@@ -60,6 +63,7 @@ function renamedBaseline(baseline: Baseline | null, renames: TargetChange['renam
  * Returns the baseline's change lines and the files it wrote, or would.
  */
 export async function writeTargetChange(cwd: string, change: TargetChange, opts: { dryRun: boolean; command: string }): Promise<{ changes: string[]; files: string[] }> {
+  assertWritablePath(cwd, CONFIG_FILE);
   validateConfigObject(change.config, join(cwd, CONFIG_FILE), cwd);
   const baseline = renamedBaseline(readBaseline(cwd, opts.command), change.renames);
   if (!opts.dryRun) {

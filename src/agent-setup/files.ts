@@ -7,12 +7,13 @@
  * result without writing anything.
  */
 
-import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
+import { writeFileAtomic } from '../atomic.js';
+import { assertWritablePath } from '../contain.js';
 import { errorMessage } from '../errors.js';
-import { inStyleOf } from '../json.js';
-import { readTextAsync } from '../read.js';
+import { inStyleOf, isRecord } from '../json.js';
 
 /**
  * One file a hook writer produced, and whether this run actually changed it.
@@ -20,6 +21,17 @@ import { readTextAsync } from '../read.js';
  * was written from one that was taken away — both are changes.
  */
 export type HookFile = { path: string; changed: boolean; removed?: boolean };
+
+/** Read a file setup may replace. An unreadable file must never look absent to a writer. */
+export async function readSetupFile(cwd: string, rel: string): Promise<string | null> {
+  assertWritablePath(cwd, rel);
+  try {
+    return await readFile(join(cwd, rel), 'utf8');
+  } catch (error) {
+    if (isRecord(error) && error['code'] === 'ENOENT') return null;
+    throw error;
+  }
+}
 
 /** Write `content` to `cwd/rel` (creating directories) unless it already matches. */
 export async function putFile(
@@ -29,12 +41,12 @@ export async function putFile(
   opts: { dryRun: boolean; executable?: boolean },
 ): Promise<HookFile> {
   const path = join(cwd, rel);
-  const raw = await readTextAsync(path);
+  const raw = await readSetupFile(cwd, rel);
   const changed = raw !== content;
   if (changed && !opts.dryRun) {
+    assertWritablePath(cwd, rel);
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, content);
-    if (opts.executable) await chmod(path, 0o755);
+    await writeFileAtomic(path, content, opts.executable ? 0o755 : undefined);
   }
   return { path: rel, changed };
 }
@@ -49,22 +61,27 @@ export async function dropFile(
   opts: { dryRun: boolean },
 ): Promise<HookFile> {
   const path = join(cwd, rel);
-  const changed = (await readTextAsync(path)) !== null;
-  if (changed && !opts.dryRun) await rm(path, { force: true });
+  const changed = (await readSetupFile(cwd, rel)) !== null;
+  if (changed && !opts.dryRun) {
+    assertWritablePath(cwd, rel);
+    await rm(path, { force: true });
+  }
   return { path: rel, changed, removed: true };
 }
 
+type Settings<T> = { current: T | undefined; raw: string | null };
+
 /**
- * The parsed JSON config at `cwd/rel`, or `undefined` when there is none. A
+ * The JSON config at `cwd/rel` and its original text. A
  * file that is not JSON is named in the error, so a consumer sees `invalid
  * .claude/settings.json: <reason>` instead of a bare `SyntaxError` stack
  * (mirrors `invalidConfig` in `config.ts`).
  */
-export async function readJson<T>(cwd: string, rel: string): Promise<T | undefined> {
-  const raw = await readTextAsync(join(cwd, rel));
-  if (raw === null) return undefined;
+export async function readJson<T>(cwd: string, rel: string): Promise<Settings<T>> {
+  const raw = await readSetupFile(cwd, rel);
+  if (raw === null) return { current: undefined, raw };
   try {
-    return JSON.parse(raw);
+    return { current: JSON.parse(raw), raw };
   } catch (err) {
     throw new Error(`invalid ${rel}: ${errorMessage(err)}`, { cause: err });
   }
@@ -91,16 +108,16 @@ export async function putJson<T>(
   opts: { dryRun: boolean; skipIfMissing?: boolean },
 ): Promise<HookFile> {
   const path = join(cwd, rel);
-  const raw = await readTextAsync(path);
+  const { current, raw } = await readJson<T>(cwd, rel);
   if (raw === null && opts.skipIfMissing === true) return { path: rel, changed: false };
-  const current = await readJson<T>(cwd, rel);
   // Taken first, since a merge may write into the value it's handed.
   const before = JSON.stringify(current);
   const next = merge(current);
   const changed = JSON.stringify(next) !== before;
   if (changed && !opts.dryRun) {
+    assertWritablePath(cwd, rel);
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, inStyleOf(raw ?? '\n', next));
+    await writeFileAtomic(path, inStyleOf(raw ?? '\n', next));
   }
   return { path: rel, changed };
 }

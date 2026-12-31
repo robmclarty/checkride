@@ -9,6 +9,9 @@
  * plus a merge function, and nothing else.
  */
 
+import { relative } from 'node:path';
+
+import { assertWritablePath, realPath } from '../contain.js';
 import { gatePreflight, type HarnessName } from '../gate.js';
 import type { EntryCommand, EntryLike } from '../launch/index.js';
 import { entryText, nearestPackageManager, resolveEntry } from '../launch/index.js';
@@ -177,29 +180,24 @@ export async function writeHarnessHooks<T extends object>(
   const entry = resolveEntry(cwd, nearestPackageManager(cwd, top), { top });
   const dryRun = opts.dryRun ?? false;
   const gone = opts.remove ?? [];
-  const { entries, scripts, after } = plannedHooks(spec.installed(await readJson<T>(cwd, spec.configFile)), opts);
+  const { current } = await readJson<T>(cwd, spec.configFile);
+  const { entries, scripts, after } = plannedHooks(spec.installed(current), opts);
   // Read on every write, which is what makes the preflight the one seam that
   // survives a refresh: `hooks add` rewrites the script and re-points the
   // harness config, and re-derives this from the repo's own config each time.
-  const preflight = gatePreflight(cwd);
+  const preflight = scripts.includes('gate') ? gatePreflight(top) : null;
 
   const bodies: Record<HookName, () => string> = {
     gate: () =>
       gateScript(entry, {
         harness: spec.name,
         dirtyGuard: after.includes('dirty'),
-        ...(preflight === null ? {} : { preflight }),
+        ...(preflight === null ? {} : { preflight, preflightRoot: relative(realPath(cwd), realPath(top)) }),
       }),
     dirty: dirtyScript,
     protect: protectScript,
   };
 
-  const config = await putJson<T>(
-    cwd,
-    spec.configFile,
-    (c) => spec.apply(spec.remove(c, gone), entries, entry),
-    { dryRun, skipIfMissing: entries.length === 0 },
-  );
   // A hook this harness expresses as config has no script to write, and may have
   // a retired one to clear away. `touched` is both directions at once, because a
   // dead file is worth deleting whether the hook is arriving or leaving.
@@ -209,23 +207,25 @@ export async function writeHarnessHooks<T extends object>(
   const scriptOf = (name: HookName): string | undefined => (inConfig.includes(name) ? undefined : spec.scripts[name]);
   /** The scripts `name` has no use for here: a retired one, and the one another entry command would run. */
   const unused = (name: HookName): (string | undefined)[] => [spec.retired?.[name], inConfig.includes(name) ? spec.scripts[name] : undefined];
+  // Validate the scripts before registering them. A refusal leaves the old hooks intact.
+  const pending = scripts.flatMap((name) => {
+    const path = scriptOf(name);
+    return path === undefined ? [] : [{ path, content: bodies[name]() }];
+  });
+  const drop = HOOK_NAMES.filter((name) => gone.includes(name)).map(scriptOf).filter((path) => path !== undefined);
+  const sweep = touched.flatMap(unused).filter((path) => path !== undefined);
+  if (preflight !== null) assertWritablePath(top, preflight);
+  for (const path of [...pending.map((file) => file.path), ...drop, ...sweep]) assertWritablePath(cwd, path);
+  const config = await putJson<T>(
+    cwd,
+    spec.configFile,
+    (c) => spec.apply(spec.remove(c, gone), entries, entry),
+    { dryRun, skipIfMissing: entries.length === 0 },
+  );
   const [written, removed, swept] = await Promise.all([
-    Promise.all(
-      scripts.filter((name) => scriptOf(name) !== undefined).map((name) =>
-        putFile(cwd, scriptOf(name) ?? '', bodies[name](), { dryRun, executable: true }),
-      ),
-    ),
-    Promise.all(
-      HOOK_NAMES.filter((name) => gone.includes(name) && scriptOf(name) !== undefined).map((name) =>
-        dropFile(cwd, scriptOf(name) ?? '', { dryRun }),
-      ),
-    ),
-    Promise.all(
-      touched
-        .flatMap(unused)
-        .filter((path): path is string => path !== undefined)
-        .map((path) => dropFile(cwd, path, { dryRun })),
-    ),
+    Promise.all(pending.map(({ path, content }) => putFile(cwd, path, content, { dryRun, executable: true }))),
+    Promise.all(drop.map((path) => dropFile(cwd, path, { dryRun }))),
+    Promise.all(sweep.map((path) => dropFile(cwd, path, { dryRun }))),
   ]);
   // Only report a retired or unused script that was actually there. Every repo
   // set up after these became configuration has none, and listing files that

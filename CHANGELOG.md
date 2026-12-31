@@ -12,14 +12,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   checks now resolve repo inputs inside their work tree. An unreadable
   config can no longer clear a check for `--static-only`. Run both review
   passes inside a sandbox.
-- Scratch files and reports refuse redirected writes.
+- Setup, generated hooks, scratch files and reports refuse redirected writes.
   A shared `--out` directory can hold other files without letting a check
   clear them by name. Atomic writes use a new, unpredictable temporary file
   and preserve existing file permissions subject to the process umask.
 
 ### Fixed
 
-- A wrapper that exits successfully can no longer hide a fresh red
+- A local target's hook runs the owning config's preflight from the owning
+  root. A wrapper that exits successfully can no longer hide a fresh red
   summary or one that ran no checks.
 - An unexplained audit failure, invalid severity or malformed count leaves
   the dependency check unverified. An interrupted fallow process cannot
@@ -34,7 +35,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Unsafe input and output paths now stop a command with exit 2. Keep package
   presets inside the work tree. Use a fresh output directory when a previous
-  version left reports there without an inventory.
+  version left reports there without an inventory. Rerun `hooks add` or
+  `agent-setup` to refresh existing hooks.
 - The gate blocks on a fresh failed or empty run even when the script exits
   0. A script with no fresh summary still supplies its own exit status.
 

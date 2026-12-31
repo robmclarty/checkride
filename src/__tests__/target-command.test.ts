@@ -7,7 +7,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -49,6 +49,23 @@ describe('runTargetAdd', () => {
   const read = (path: string): Promise<string> => readFile(join(dir, path), 'utf8');
   const add = (opts: Partial<Parameters<typeof runTargetAdd>[0]> = {}, out = sink()) =>
     runTargetAdd({ cwd: dir, name: 'scripts', lang: 'bash', root: 'scripts', stdout: out.out, ...opts });
+
+  test.each(['checkride.config.json', 'checkride.baseline.json', 'py/ruff.toml'])('refuses a linked %s before declaring the new target', async (path) => {
+    await put('py/setup.py');
+    await symlink(join(dir, 'missing'), join(dir, path));
+    await expect(add({ name: 'py', lang: 'python', root: 'py', add: ['lint'] })).rejects.toThrow(/symlink/);
+    expect(existsSync(join(dir, 'missing'))).toBe(false);
+    expect(existsSync(join(dir, 'checkride.config.json'))).toBe(false);
+  });
+
+  test('a target root may not escape the repo or redirect a scaffold through a symlink', async () => {
+    await put('py/setup.py');
+    await symlink('py', join(dir, 'alias'));
+    await expect(add({ root: '../scripts' })).rejects.toThrow(/inside the repo/);
+    await expect(add({ name: 'py', lang: 'python', root: 'alias', add: ['lint'] })).rejects.toThrow(/symlink/);
+    expect(existsSync(join(dir, 'py/ruff.toml'))).toBe(false);
+    expect(existsSync(join(dir, 'checkride.config.json'))).toBe(false);
+  });
 
   test('converting a repo with a baseline keeps every grandfathered finding masked on the next full run (F22)', async () => {
     await put('package.json', '{"name":"x"}');

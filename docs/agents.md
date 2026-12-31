@@ -79,6 +79,10 @@ the full `init` — use:
 pnpm exec checkride agent-setup   # "check" alias + AGENTS.md stanza + protect, nothing else
 ```
 
+Setup refuses to write through a symlink, including one in a parent directory
+or a dangling link. This also applies to `--force` and `--dry-run`. In an existing
+repo, setup leaves a linked `CLAUDE.md` alone, so it can still point to `AGENTS.md`.
+
 Both commands are idempotent (re-running is a no-op), take `--hook <a,b>` to
 choose which hooks to write (`--hook gate,dirty,protect` opts in to the gate),
 and opt out entirely with `--no-hook`. Without `--hook` they write `protect`,
@@ -252,10 +256,14 @@ by the next `hooks add`. `gate.preflight` is the seam that survives both:
 }
 ```
 
-The path is repo-relative, and the script runs from the repo root **before**
-checkride is started — which is what lets it answer for a repo where checkride
-*cannot* start, such as one whose dependencies were never installed. Its exit
-code is read in the gate's own vocabulary, so there is one meaning per code:
+Use a repo-relative path to a regular file. Absolute paths, `..` segments and
+symlinks are refused. A hook in a local target inherits the owning repo's
+preflight, runs it from that repo's root, then returns to the target directory
+for the gate. The hook checks for links again on each run.
+
+The preflight runs **before** checkride starts, so it can explain why checkride
+cannot start in a repo whose dependencies were never installed. Its exit code
+determines what the hook does next.
 
 | Exit | What happens |
 | --- | --- |

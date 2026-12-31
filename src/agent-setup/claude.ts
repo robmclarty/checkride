@@ -148,7 +148,7 @@ const run = (interpreter: string, file: string): string => `${interpreter} "\${C
 const EDIT_TOOLS = 'Edit|Write|NotebookEdit';
 
 /**
- * The `dirty` hook, inline. It is three shell words — make the directory, touch
+ * The `dirty` hook, inline. Check for links, make the directory, touch
  * the marker — with nothing in it a repo would want to customize, so a generated
  * file to hold it was a file for its own sake. It was inline before it became a
  * script, and {@link LEGACY_DIRTY_SENTINEL} recognizes both spellings.
@@ -158,7 +158,9 @@ const EDIT_TOOLS = 'Edit|Write|NotebookEdit';
  * costs one skipped gate; failing an edit costs the edit.
  */
 const DIRTY_COMMAND =
+  `[ ! -L "\${CLAUDE_PROJECT_DIR:-.}/${posix.dirname(DIRTY_MARKER)}" ] && ` +
   `mkdir -p "\${CLAUDE_PROJECT_DIR:-.}/${posix.dirname(DIRTY_MARKER)}" && ` +
+  `[ ! -L "\${CLAUDE_PROJECT_DIR:-.}/${DIRTY_MARKER}" ] && ` +
   `touch "\${CLAUDE_PROJECT_DIR:-.}/${DIRTY_MARKER}" || true`;
 
 /**
