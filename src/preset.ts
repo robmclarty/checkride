@@ -131,6 +131,7 @@ export function presetFile(from: string, spec: string, file: boolean, top: strin
 /** What is asked of Yarn's map: the package a path is part of, the folder of one it depends on, and where a virtual path really is. */
 type YarnMap = {
   findPackageLocator: (path: string) => unknown;
+  getPackageInformation?: (locator: unknown) => { linkType?: string } | null;
   resolveToUnqualified: (name: string, issuer: string, options: { considerBuiltins: boolean }) => string | null;
   resolveVirtual?: (path: string) => string | null;
 };
@@ -163,6 +164,20 @@ function loadedMaps(): YarnMap[] {
  */
 export type YarnPackage = { key: string; dir: string; archive: string | null; issuer: string };
 
+/**
+ * Only Yarn's own packages can open an archive outside the work tree. A
+ * portal or link can name a folder ending in `.zip`, and an unplugged
+ * package, though Yarn's own, lives in an ordinary folder. Ask about
+ * ownership before touching anything at the path.
+ */
+function yarnArchive(map: YarnMap, issuer: string, dir: string): string | null {
+  const archive = /^(.+\.zip)[\\/]node_modules[\\/]/.exec(dir)?.[1];
+  if (archive === undefined) return null;
+  const locator = map.findPackageLocator(issuer);
+  if (locator === null || map.getPackageInformation?.(locator)?.linkType !== 'HARD') return null;
+  return lstatSync(archive, { throwIfNoEntry: false })?.isFile() ? archive : null;
+}
+
 /** Where Yarn's Plug'n'Play puts the package `spec` names for the file `issuer`, or null where no loaded map covers that file. */
 export function yarnPackage(issuer: string, spec: string): YarnPackage | null {
   const pkg = packageName(spec);
@@ -171,6 +186,6 @@ export function yarnPackage(issuer: string, spec: string): YarnPackage | null {
   const at = map.resolveToUnqualified(pkg.name, issuer, { considerBuiltins: false });
   if (at === null) return null;
   const dir = map.resolveVirtual?.(at) ?? at;
-  const archive = /^(.+\.zip)[\\/]node_modules[\\/]/.exec(dir)?.[1] ?? null;
-  return { key: pkg.key, dir, archive, issuer: join(at, 'package.json') };
+  const issuerFile = join(at, 'package.json');
+  return { key: pkg.key, dir, archive: yarnArchive(map, issuerFile, dir), issuer: issuerFile };
 }

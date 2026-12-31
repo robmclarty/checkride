@@ -149,19 +149,9 @@ describe('a preset package under yarn Plug’n’Play', () => {
   beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-e2e-preset-')); });
   afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
-  test('loads from yarn’s global cache in a process yarn starts, and any other says how to start one', async () => {
+  async function install(files: Record<string, unknown>): Promise<{ env: NodeJS.ProcessEnv; repo: string }> {
     const env = await modernYarn(dir);
     const repo = join(dir, 'repo');
-    const files: Record<string, unknown> = {
-      'repo/package.json': { name: 'app', private: true, devDependencies: { checkride: 'file:../checkride', preset: 'file:../preset' } },
-      'repo/checkride.config.json': { extends: 'preset' },
-      // It has a peer, so yarn gives it a virtual path, and a dependency only its own files can name.
-      'preset/package.json': { name: 'preset', version: '1.0.0', main: 'base.json', dependencies: { rules: 'file:../rules' }, peerDependencies: { checkride: '*' } },
-      'preset/base.json': { extends: ['./more.json', 'rules'], checks: { spell: false } },
-      'preset/more.json': { checks: { hello: { command: 'node', args: ['-e', '0'] } } },
-      'rules/package.json': { name: 'rules', version: '1.0.0', main: 'index.json' },
-      'rules/index.json': { checks: { bye: { command: 'node', args: ['-e', '0'] } } },
-    };
     await localCheckride(dir);
     for (const [file, content] of Object.entries(files)) {
       // oxlint-disable-next-line no-await-in-loop -- a handful of small files.
@@ -171,6 +161,20 @@ describe('a preset package under yarn Plug’n’Play', () => {
     }
     await writeFile(join(repo, '.yarnrc.yml'), `nodeLinker: pnp\nenableGlobalCache: true\nglobalFolder: ${JSON.stringify(join(dir, 'yarn'))}\nenableTelemetry: false\n`);
     await execFileP('yarn', ['install'], { cwd: repo, ...BIG, env });
+    return { env, repo };
+  }
+
+  test('loads from yarn’s global cache in a process yarn starts, and any other says how to start one', async () => {
+    const { env, repo } = await install({
+      'repo/package.json': { name: 'app', private: true, devDependencies: { checkride: 'file:../checkride', preset: 'file:../preset' } },
+      'repo/checkride.config.json': { extends: 'preset' },
+      // It has a peer, so yarn gives it a virtual path, and a dependency only its own files can name.
+      'preset/package.json': { name: 'preset', version: '1.0.0', main: 'base.json', dependencies: { rules: 'file:../rules' }, peerDependencies: { checkride: '*' } },
+      'preset/base.json': { extends: ['./more.json', 'rules'], checks: { spell: false } },
+      'preset/more.json': { checks: { hello: { command: 'node', args: ['-e', '0'] } } },
+      'rules/package.json': { name: 'rules', version: '1.0.0', main: 'index.json' },
+      'rules/index.json': { checks: { bye: { command: 'node', args: ['-e', '0'] } } },
+    });
 
     await execFileP('yarn', ['checkride', '--only', 'hello,bye'], { cwd: repo, ...BIG, env });
     const summary = JSON.parse(await readFile(join(repo, '.check', 'summary.json'), 'utf8')) as { checks: { name: string; exit_code: number | null }[] };
@@ -179,5 +183,29 @@ describe('a preset package under yarn Plug’n’Play', () => {
     const alone = spawnSync(process.execPath, [CLI, '--only', 'hello'], { cwd: repo, env, encoding: 'utf8' });
     expect(alone.status).toBe(2);
     expect(alone.stderr).toContain('run it as `yarn checkride`');
+  });
+
+  test('a workspace can extend a root file with its own dependencies, but a portal to an outside folder named like an archive is refused', async () => {
+    const { env, repo } = await install({
+      'repo/package.json': {
+        name: 'app', private: true, workspaces: ['packages/*'],
+        devDependencies: { checkride: 'file:../checkride', preset: 'workspace:*', rules: 'workspace:*', outside: 'portal:../outside.zip/node_modules/outside' },
+      },
+      'repo/checkride.config.json': { extends: 'preset/base.json' },
+      'repo/packages/preset/package.json': { name: 'preset', dependencies: { rules: 'portal:../../different' } },
+      'repo/packages/preset/base.json': { extends: '../../shared.json' },
+      'repo/shared.json': { extends: 'rules/checks.json' },
+      'repo/packages/rules/package.json': { name: 'rules' },
+      'repo/packages/rules/checks.json': { checks: { picked: { command: 'node', args: ['-e', '0'] } } },
+      'repo/different/package.json': { name: 'rules' },
+      'repo/different/checks.json': { checks: { picked: { command: 'node', args: ['-e', 'process.exit(1)'] } } },
+      'outside.zip/node_modules/outside/package.json': { name: 'outside' },
+      'outside.zip/node_modules/outside/base.json': { checks: { docs: false } },
+    });
+    await execFileP('yarn', ['checkride', '--strict', '--only', 'picked'], { cwd: repo, ...BIG, env });
+    await writeFile(join(repo, 'checkride.config.json'), JSON.stringify({ extends: 'outside/base.json' }));
+    const outside = spawnSync('yarn', ['checkride', '--static-only'], { cwd: repo, env, encoding: 'utf8' });
+    expect(outside.status).toBe(2);
+    expect(outside.stderr).toContain('resolves outside the repository');
   });
 });

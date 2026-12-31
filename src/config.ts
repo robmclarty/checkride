@@ -36,7 +36,7 @@ import { isRecord, isStringArray, keysOf, parseRecord, withoutMark } from './jso
 import { schemaRulesProblem } from './schema/index.js';
 import type { Suite } from './suite.js';
 import { declaresItsChecks, DEFAULT_SUITE } from './suite.js';
-import { chainCanRun, dirsUpTo, execTool, isPnPInstall, jsLockfileMajor, pinChain, pinDeclaration } from './launch/index.js';
+import { chainCanRun, dirsUpTo, execTool, isPnPInstall, jsLockfileMajor, nearestPackageManager, pinChain, pinDeclaration } from './launch/index.js';
 import type { Pack } from './packs/index.js';
 import { packNamed, PACKS } from './packs/index.js';
 import { namesPackage, packagePreset, presetFile, type YarnPackage, yarnPackage } from './preset.js';
@@ -738,7 +738,7 @@ type Chain = {
   warn?: ConfigWarning;
   repo?: RepoShape;
   local?: string;
-  yarn?: { issuer: string; archive: Root | null };
+  yarn?: { dir: string; issuer: string; archive: Root | null };
 };
 
 /**
@@ -975,8 +975,22 @@ function containedPreset(abs: string, spec: string, chain: Chain): string | null
 }
 
 /** `chain` for the files of `pkg`, which Yarn placed. */
-function inYarnPackage(chain: Chain, { issuer, archive }: YarnPackage): Chain {
-  return { ...chain, yarn: { issuer, archive: archive === null ? null : repoRoot(archive) } };
+function inYarnPackage(chain: Chain, { dir, issuer, archive }: YarnPackage): Chain {
+  return { ...chain, yarn: { dir: resolve(dir), issuer, archive: archive === null ? null : repoRoot(archive) } };
+}
+
+/**
+ * Keep a virtual package's identity for its own files, so its peers still
+ * resolve. A relative path can cross into a different workspace. There, as
+ * for any ordinary folder, Yarn should look up the file's own dependencies.
+ * The right to read an archive stays with the files in its package too.
+ */
+function chainForPreset(chain: Chain, path: string): Chain {
+  const { yarn, ...plain } = chain;
+  if (yarn === undefined) return chain;
+  // A cache can be reached by two names, e.g. /var and /private/var on macOS.
+  if (yarn.archive !== null) return underRoot(yarn.archive, path) ? chain : plain;
+  return dirname(yarn.issuer) !== yarn.dir && path.startsWith(yarn.dir + sep) ? chain : plain;
 }
 
 /** Why a package can't be found in a repo whose install is Yarn's Plug'n'Play, from a process with no map of it. */
@@ -986,6 +1000,13 @@ const NOT_THROUGH_YARN = "Yarn's Plug'n'Play keeps this repo's packages, and onl
 function placedByYarn(from: string, spec: string, chain: Chain): YarnPackage | null {
   if (isFilePath(spec)) return null;
   return yarnPackage(chain.yarn?.issuer ?? join(realPath(dirname(from)), basename(from)), spec);
+}
+
+/** A missing package warrants Yarn's hint only where the repo itself shows a Plug'n'Play install. */
+function needsYarn(from: string, root: Root): boolean {
+  const cwd = realPath(dirname(from));
+  const present = (file: string): boolean => typeof locatedSync(root, file) === 'object';
+  return isPnPInstall(cwd, present) && nearestPackageManager(cwd, root.real) === 'yarn';
 }
 
 /**
@@ -999,8 +1020,8 @@ function findPreset(from: string, spec: string, chain: Chain): { path: string; c
   const within = pkg === null ? chain : inYarnPackage(chain, pkg);
   const locate = (abs: string): string | null => containedPreset(abs, spec, within);
   const path = pkg === null ? presetFile(from, spec, isFilePath(spec), chain.contain.real, locate) : packagePreset(pkg.dir, pkg.key, locate);
-  if (path !== null) return { path, chain: within };
-  const unmapped = pkg === null && namesPackage(spec) && isPnPInstall(dirname(from));
+  if (path !== null) return { path, chain: chainForPreset(within, path) };
+  const unmapped = pkg === null && namesPackage(spec) && needsYarn(from, chain.contain);
   throw new Error(unmapped ? NOT_THROUGH_YARN : 'file not found');
 }
 
