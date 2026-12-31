@@ -13,9 +13,8 @@
  *
  * **Two of the three hooks are configuration here, not code.** `protect` is
  * three `permissions.deny` rules, and one more where the baseline is a
- * symlink, and `dirty` is an inline one-liner, so neither puts a file in the
- * consumer's repo. Only the gate keeps a script, and only because it has a
- * branch config cannot express — see {@link GATE_SCRIPT_FILE}.
+ * symlink, and `dirty` is an inline one-liner. Only the gate keeps a script,
+ * and only because it has a branch config cannot express — see {@link GATE_SCRIPT_FILE}.
  */
 
 import { lstatSync } from 'node:fs';
@@ -24,11 +23,12 @@ import { basename, relative, sep } from 'node:path';
 import { locatedSync, repoRoot } from '../contain.js';
 import type { HarnessName } from '../gate.js';
 import { DIRTY_MARKER } from '../gate.js';
+import { isStringArray, parseRecord } from '../json.js';
 import type { EntryLike } from '../launch/index.js';
 import { DEFAULT_SUITE, listSuites, suiteNamed } from '../suite.js';
 import type { HarnessFiles, HarnessSpec, HookName, WriteOptions } from './harness.js';
 import { gateStatusMessage, GATE_TIMEOUT_SECONDS, HOOK_NAMES, writeHarnessHooks } from './harness.js';
-import type { HookFile } from './files.js';
+import { dropFile, type HookFile, putJson, readJson, readSetupFile } from './files.js';
 import { MARK_EDIT } from './scripts.js';
 
 /** Project-shared Claude Code settings (committed), relative to the repo root. */
@@ -56,6 +56,9 @@ const HARNESS: HarnessName = 'claude';
 
 /** The `protect` hook's name, which is now a settings region rather than a hook. */
 const PROTECT = 'protect';
+
+/** A rule for a linked baseline can also be one the repo wrote. Record only the ones we added. */
+const PROTECT_RECORD = '.claude/checkride-protect.json';
 
 /**
  * What `protect` denies, as Claude Code permission rules.
@@ -415,15 +418,43 @@ export const CLAUDE_FILES: HarnessFiles = {
   retired: { dirty: DIRTY_SCRIPT_FILE, protect: PROTECT_SCRIPT_FILE },
 };
 
-/** Write or refresh the selected Claude Code hooks in `cwd`. */
-export function writeClaudeHooks(cwd: string, opts: WriteOptions): Promise<HookFile[]> {
+/** The linked rules to install, the ones we may remove, and how to keep that distinction across runs. */
+async function planLinkedRules(cwd: string, opts: WriteOptions) {
+  const remove = opts.remove?.includes(PROTECT) === true;
+  if (!remove && opts.hooks && !opts.hooks.includes(PROTECT)) return { linked: [], owned: [] };
   const linked = linkedRules(cwd);
+  const raw = await readSetupFile(cwd, PROTECT_RECORD);
+  const record = parseRecord(raw);
+  const prior = record && Object.keys(record).length === 1 ? record['checkrideLinkedRules'] : undefined;
+  const known = isStringArray(prior);
+  const owned = known ? linked.filter((rule) => prior.includes(rule)) : [];
+  let next: string[] = [];
+  if (!remove && linked.length > 0) {
+    const { current } = await readJson<ClaudeSettings>(cwd, CLAUDE_SETTINGS_FILE);
+    const present = denyRules(current ?? {});
+    next = linked.filter((rule) => owned.includes(rule) || !present.includes(rule));
+  }
+  const dryRun = opts.dryRun ?? false;
+  if (next.length === 0) {
+    const save = known ? () => dropFile(cwd, PROTECT_RECORD, { dryRun }) : undefined;
+    return { linked, owned, save };
+  }
+  if (raw !== null && !known) throw new Error(`refusing to replace ${PROTECT_RECORD}: move the unrelated file before setting up protect.`);
+  const save = () => putJson(cwd, PROTECT_RECORD, () => ({ checkrideLinkedRules: next }), { dryRun });
+  return { linked, owned, save };
+}
+
+/** Write or refresh the selected Claude Code hooks in `cwd`. */
+export async function writeClaudeHooks(cwd: string, opts: WriteOptions): Promise<HookFile[]> {
+  const { linked, owned, save } = await planLinkedRules(cwd, opts);
   const spec: HarnessSpec<ClaudeSettings> = {
     name: HARNESS,
     ...CLAUDE_FILES,
     apply: (settings, names, entry) => applyHooks(settings, names, entry, linked),
-    remove: (settings, names) => removeHooks(settings, names, linked),
+    remove: (settings, names) => removeHooks(settings, names, owned),
     installed: installedHooks,
   };
-  return writeHarnessHooks(cwd, spec, opts);
+  const files = await writeHarnessHooks(cwd, spec, opts);
+  if (save) files.push(await save());
+  return files;
 }

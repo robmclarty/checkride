@@ -126,17 +126,19 @@ Each lands on the nearest thing its harness offers:
 
 ### What lands in your repo
 
-Under Claude Code, one generated file:
+Setup writes these files for Claude Code. The gate script appears only when
+you opt in, and the last file only when setup adds a rule for a linked baseline.
 
 ```text
-.claude/settings.json          the hook entries and the deny rules
+.claude/settings.json             the hook entries and the deny rules
 .claude/hooks/checkride-gate.sh
+.claude/checkride-protect.json    the linked baseline rules checkride added
 ```
 
 In a repo without a `package.json`, that script runs `mise exec --
 checkride` through the `mise.toml` that pins checkride, which
 `init --lang go` or `--lang rust` writes, so mise has to be on the `PATH`
-your harness gives its hooks; nothing else lands. `protect` is three
+your harness gives its hooks. `protect` starts with three
 `permissions.deny` rules and `dirty` is an inline command, so neither needs a
 script. That is not only tidier — Claude Code
 evaluates a deny rule regardless of what a `PreToolUse` hook returns, so
@@ -164,6 +166,11 @@ baseline's name, which that file doesn't have. Setup reads the link when it
 runs, so run `checkride hooks add protect` after you make the link or point it
 at another file. The rule for the old file stays until you delete it. A file
 outside the folder that holds `.claude/` gets no rule.
+
+Commit `.claude/checkride-protect.json` alongside the settings when setup
+creates it. It records which extra rules checkride added. `hooks remove protect`
+leaves an existing rule alone, even if it names the same file. If the record
+is missing, the extra rules stay for you to review.
 
 Three details worth knowing if you write rules by hand. They must be `Edit(...)`:
 Claude Code checks file paths against `Edit` and `Read` rules only, and a

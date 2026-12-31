@@ -484,6 +484,17 @@ describe('protect as configuration', () => {
     await runHooks({ cwd: dir, action: 'remove', hooks: ['protect'], harnesses: ['claude'] });
     expect((await settings()).permissions?.deny).toEqual([mine]);
   });
+
+  test('a linked baseline does not give checkride ownership of an existing deny rule', async () => {
+    const mine = 'Edit(/quality.json)';
+    await mkdir(join(dir, '.claude'));
+    await writeFile(join(dir, CLAUDE_SETTINGS_FILE), JSON.stringify({ permissions: { deny: [mine] } }));
+    await writeFile(join(dir, 'quality.json'), '{}');
+    await symlink('quality.json', join(dir, 'checkride.baseline.json'));
+    await runHooks({ cwd: dir, action: 'add', hooks: ['protect'], harnesses: ['claude'] });
+    await runHooks({ cwd: dir, action: 'remove', hooks: ['protect'], harnesses: ['claude'] });
+    expect((await settings()).permissions?.deny).toEqual([mine]);
+  });
 });
 
 /** The user-visible line out of a Claude-protocol hook body. */

@@ -69,8 +69,10 @@ had to. If you skipped that version, read its notes too.
   baseline or `.check` through a symlink, and one to the file a baseline at the
   project's root leads to.
 - Setup writes a `permissions.deny` rule for Claude Code that names the file a
-  baseline at the project's root leads to, where that is a symlink, and
-  `hooks remove protect` takes it out.
+  baseline at the project's root leads to, where that is a symlink. It lists
+  the extra rules it added in `.claude/checkride-protect.json`. Commit that
+  file with the settings. `hooks remove protect` removes the record and the
+  rules it lists for current links, leaving rules the project already had.
 
 ### Internal
 

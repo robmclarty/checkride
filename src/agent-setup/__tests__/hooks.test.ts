@@ -12,7 +12,7 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -1065,6 +1065,38 @@ describe('writeHooks', () => {
       expect(await readlink(join(dir, '.check'))).toBe('build');
     });
 
+    test('does not touch a tracked file under a linked .check, even when it has a local edit', async () => {
+      execFileSync('git', ['init', '-q'], { cwd: dir });
+      const marker = join(dir, 'shared [a]/.dirty');
+      await mkdir(join(dir, 'shared [a]'));
+      await symlink('shared [a]', join(dir, '.check'));
+      await writeFile(marker, 'tracked');
+      execFileSync('git', ['add', '-f', '--', 'shared [a]/.dirty'], { cwd: dir });
+      await writeFile(marker, 'local edit');
+      await utimes(marker, 1, 1);
+      mark();
+      expect((await stat(marker)).mtimeMs).toBe(1000);
+      await rm(marker);
+      mark();
+      expect(existsSync(marker)).toBe(false);
+    });
+
+    test('still marks edits when git confirms that the file is untracked', async () => {
+      execFileSync('git', ['init', '-q'], { cwd: dir });
+      await mkdir(join(dir, 'shared'));
+      await symlink('shared', join(dir, '.check'));
+      mark();
+      expect(await readdir(join(dir, 'shared'))).toEqual(['.dirty']);
+    });
+
+    test.each(['.git', '.GiT/objects', 'submodule/build'])('leaves a link into %s alone', async (out) => {
+      await mkdir(join(dir, out), { recursive: true });
+      if (out === 'submodule/build') await mkdir(join(dir, 'submodule/.git'));
+      await symlink(out, join(dir, '.check'));
+      mark();
+      expect(await readdir(join(dir, out))).toEqual([]);
+    });
+
     test.each(['directory', 'link to nothing'])('is made in a package whose `.check` links to the top of the repo, where `.git` is a %s', async (git) => {
       await (git === 'directory' ? mkdir(join(dir, '.git')) : symlink('gone', join(dir, '.git')));
       const web = join(dir, 'packages/web');
@@ -1524,6 +1556,7 @@ describe('writeHooks — a linked baseline under Claude Code', () => {
   afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
   const NAMED = ['Edit(**/checkride.baseline.json)', 'Edit(**/.check/**)', 'Edit(**/checkride.*.baseline.json)'];
+  const record = '.claude/checkride-protect.json';
 
   /** Write each of `files` in the repo, making the folders on the way. */
   async function put(...files: readonly string[]): Promise<void> {
@@ -1543,8 +1576,13 @@ describe('writeHooks — a linked baseline under Claude Code', () => {
   test('one more rule names the file it leads to, from the top of the repo, and a second run adds nothing', async () => {
     await put('config/quality.json');
     await symlink('config/quality.json', join(dir, 'checkride.baseline.json'));
+    const dry = await writeHooks(dir, { harnesses: ['claude'], dryRun: true });
+    expect(dry.files).toContainEqual({ path: record, changed: true });
+    expect(existsSync(join(dir, record))).toBe(false);
     expect(await deny()).toEqual([...NAMED, 'Edit(/config/quality.json)']);
-    expect((await writeHooks(dir, { harnesses: ['claude'] })).files).toEqual([{ path: CLAUDE_SETTINGS_FILE, changed: false }]);
+    expect((await writeHooks(dir, { harnesses: ['claude'] })).files).toEqual([
+      { path: CLAUDE_SETTINGS_FILE, changed: false }, { path: record, changed: false },
+    ]);
   });
 
   test('the rule names where the file really is, past every link on the way', async () => {
@@ -1592,6 +1630,28 @@ describe('writeHooks — a linked baseline under Claude Code', () => {
     await writeFile(join(dir, CLAUDE_SETTINGS_FILE), JSON.stringify({ permissions: { deny: [mine] } }));
     expect(await deny()).toEqual([mine, ...NAMED, 'Edit(/config/quality.json)']);
     expect(await deny({ remove: ['protect'] })).toEqual([mine]);
+    expect(existsSync(join(dir, record))).toBe(false);
+  });
+
+  test('a rule already there stays through installation, refresh and removal', async () => {
+    const mine = 'Edit(/config/quality.json)';
+    await put('config/quality.json', 'checkride.evals.config.json', 'config/evals.json');
+    await symlink('config/quality.json', join(dir, 'checkride.baseline.json'));
+    await symlink('config/evals.json', join(dir, 'checkride.evals.baseline.json'));
+    await mkdir(join(dir, '.claude'));
+    await writeFile(join(dir, CLAUDE_SETTINGS_FILE), JSON.stringify({ permissions: { deny: [mine] } }));
+    expect(await deny({ remove: ['protect'] })).toEqual([mine]);
+    expect(await deny()).toEqual([mine, ...NAMED, 'Edit(/config/evals.json)']);
+    expect(await deny()).toEqual([mine, ...NAMED, 'Edit(/config/evals.json)']);
+    expect(await deny({ remove: ['protect'] })).toEqual([mine]);
+  });
+
+  test('refuses to overwrite an unrelated file where the record would go', async () => {
+    await put('config/quality.json', record);
+    await symlink('config/quality.json', join(dir, 'checkride.baseline.json'));
+    await expect(deny()).rejects.toThrow(record);
+    expect(await readFile(join(dir, record), 'utf8')).toBe('{}');
+    expect(existsSync(join(dir, CLAUDE_SETTINGS_FILE))).toBe(false);
   });
 
   test('a link pointed at another file gains a rule for that one, and the old rule stays, like any the repo wrote', async () => {

@@ -2000,7 +2000,7 @@ exit code and output. A hook invokes it; it isn't a command a person runs.
 names are promised; whether one lands as a config entry, a permission rule, or a
 generated script is checkride's to choose per harness, and may change. Under
 Claude Code, `protect` is `permissions.deny` rules and `dirty` is an inline
-command, so the gate script is the only file generated there. Under Cursor,
+command, so only the gate needs a script. Under Cursor,
 `protect` is the generated script in a repo whose entry command is a
 package-manager script, and a hook that calls `checkride protect`, with no
 script, where the entry is `mise exec -- checkride` or `checkride` from
@@ -2016,9 +2016,11 @@ about the deny rules is the part a consumer builds on: checkride **appends** its
 own and removes only those, so rules you add beside them survive every refresh.
 Where a baseline at the project's root is a symlink to a file inside the
 project whose name isn't a baseline's, one more rule names that file from the
-root, as `Edit(/config/quality.json)`. checkride knows that rule by where the
-link leads as it runs, so one for a file the link no longer names is yours to
-delete.
+root, as `Edit(/config/quality.json)`. Setup records the extra rules it adds
+in `.claude/checkride-protect.json`. `hooks remove protect` removes the record
+and only the extra rules it lists for files the links still name. A rule
+already present before setup, one without a record and one for a file the
+link no longer names are yours to delete.
 
 **checkride owns the AGENTS.md stanza, and only the stanza.** Everything outside
 the `checkride:begin`/`checkride:end` markers is yours and is never rewritten;
