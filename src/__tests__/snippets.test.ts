@@ -1,6 +1,6 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -193,7 +193,7 @@ describe('vacuousOptInError (D11 — zero tagged snippets is a hard error)', () 
 describe('generateSnippetTsconfig', () => {
   test('extends the repo config, relaxes the style flags plus the composite-build fields, and embeds the given paths', () => {
     const paths = { pkg: ['../../src/index.ts'] };
-    expect(generateSnippetTsconfig({ extendsPath: '../../tsconfig.json', paths, up: '../..' })).toEqual({
+    expect(generateSnippetTsconfig({ extendsPath: '../../tsconfig.json', paths, up: '../..', files: ['a.ts'] })).toEqual({
       extends: '../../tsconfig.json',
       compilerOptions: {
         paths,
@@ -207,18 +207,18 @@ describe('generateSnippetTsconfig', () => {
         declarationMap: false,
         incremental: false,
       },
-      include: ['./*.ts'],
+      include: ['./a.ts'],
       exclude: [],
     });
   });
 
   test('without paths it names none, so the ones the repo wrote are inherited', () => {
-    expect(generateSnippetTsconfig({ extendsPath: '../../tsconfig.json', up: '../..' }).compilerOptions).not.toHaveProperty('paths');
+    expect(generateSnippetTsconfig({ extendsPath: '../../tsconfig.json', up: '../..', files: ['a.ts'] }).compilerOptions).not.toHaveProperty('paths');
   });
 
-  test('clears the parent exclude so emitted snippet files are seen (include ./*.ts, exclude [])', () => {
-    const cfg = generateSnippetTsconfig({ extendsPath: '../../tsconfig.json', paths: {}, up: '../..' });
-    expect(cfg.include).toEqual(['./*.ts']);
+  test('clears the parent exclude and includes only this run’s snippets', () => {
+    const cfg = generateSnippetTsconfig({ extendsPath: '../../tsconfig.json', paths: {}, up: '../..', files: ['a.ts', 'b.ts'] });
+    expect(cfg.include).toEqual(['./a.ts', './b.ts']);
     expect(cfg.exclude).toEqual([]);
   });
 });
@@ -258,6 +258,8 @@ describe('deriveSrcPaths (Q1 — src-mode path mapping)', () => {
     expect(deriveSrcPaths({ manifestName: 'checkride', ownPaths: {}, srcIndex: null })).toBeNull();
   });
 });
+
+const passingSpawn: SnippetSpawn = () => Promise.resolve({ ok: true, exit_code: 0, stdout: '', stderr: '' });
 
 /** A real spawner, mirroring the orchestrator's `spawnCheck` capture. */
 const realSpawn: SnippetSpawn = (command, args, cwd) =>
@@ -403,11 +405,35 @@ describe('checkSnippets (fixture repo, real subprocess)', () => {
     }
   });
 
-  /**
-   * Each run clears its `doc-snippets/` before writing, so two suites sharing
-   * one directory would clear each other's. A named suite's scratch sits two
-   * directories deeper, and every path the generated tsconfig holds follows.
-   */
+  test.each(['doc-snippets', 'doc-snippets/README_md__1.ts', 'doc-snippets/tsconfig.json'])('a symlink at %s fails before the compiler runs', async (linked) => {
+    await writeFile(join(dir, 'README.md'), tagged('const x = 1;'));
+    const kept = join(dir, 'kept');
+    await mkdir(kept);
+    await writeFile(join(kept, 'file'), 'kept');
+    const path = join(dir, '.check', linked);
+    await mkdir(join(path, '..'), { recursive: true });
+    await symlink(linked === 'doc-snippets' ? kept : join(kept, 'file'), path);
+    const spawn: SnippetSpawn = () => { throw new Error(`unexpected tsc at ${linked}`); };
+    const result = await checkSnippets({ cwd: dir, mode: 'dist', pm: 'pnpm', spawn, scratch: '.check' });
+    expect(result).toMatchObject({ ok: false, stderr: expect.stringContaining('symlink') });
+    expect(await readFile(join(kept, 'file'), 'utf8')).toBe('kept');
+    expect(existsSync(join(kept, 'tsconfig.json'))).toBe(false);
+  });
+
+  test('only stale generated snippets are removed, including after a document loses its second example', async () => {
+    const out = join(dir, '.check', 'doc-snippets');
+    const first = tagged('const x = 1;');
+    await writeFile(join(dir, 'README.md'), first + tagged('const y = 2;'));
+    const options = { cwd: dir, mode: 'dist', pm: 'pnpm', spawn: passingSpawn, scratch: '.check' } as const;
+    expect((await checkSnippets(options)).ok).toBe(true);
+    expect(existsSync(join(out, 'README_md__2.ts'))).toBe(true);
+    await writeFile(join(out, 'docs_older_md__1.ts'), 'mine');
+    await writeFile(join(dir, 'README.md'), first);
+    expect((await checkSnippets(options)).ok).toBe(true);
+    expect(existsSync(join(out, 'README_md__2.ts'))).toBe(false);
+    expect(await readFile(join(out, 'docs_older_md__1.ts'), 'utf8')).toBe('mine');
+  });
+
   test('a named suite’s scratch is its own: the snippets compile from there, and the default suite’s files stay', async () => {
     await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'fixture-pkg', version: '1.0.0' }));
     await writeFile(join(dir, 'tsconfig.json'), JSON.stringify(TSCONFIG));
@@ -417,9 +443,9 @@ describe('checkSnippets (fixture repo, real subprocess)', () => {
       join(dir, 'README.md'),
       ['<!-- snippet: check -->', '```ts', "import { answer } from 'fixture-pkg';", 'const x: number = answer;', 'console.log(x);', '```', ''].join('\n'),
     );
-    // What a default-suite run left behind.
+    // An unrelated file must survive and never enter the compilation.
     await mkdir(join(dir, '.check', 'doc-snippets'), { recursive: true });
-    await writeFile(join(dir, '.check', 'doc-snippets', 'theirs.ts'), 'export {};\n');
+    await writeFile(join(dir, '.check', 'doc-snippets', 'theirs.ts'), 'const bad: number = false;\n');
 
     const spawned: string[][] = [];
     const spy: SnippetSpawn = (command, args, ...rest) => { spawned.push(args); return realSpawn(command, args, ...rest); };
@@ -435,10 +461,10 @@ describe('checkSnippets (fixture repo, real subprocess)', () => {
     expect(tsconfig.compilerOptions.paths).toEqual({ 'fixture-pkg': [join(dir, 'src', 'index.ts')] });
     expect(existsSync(join(dir, '.check', 'doc-snippets', 'theirs.ts'))).toBe(true);
 
-    // And the other way round: a default run clears only its own.
+    // And the other way round: a default run touches only its own files.
     const whole = await checkSnippets({ cwd: dir, mode: 'src', pm: 'pnpm', spawn: realSpawn, scratch: '.check' });
     expect(whole.ok).toBe(true);
-    expect(existsSync(join(dir, '.check', 'doc-snippets', 'theirs.ts'))).toBe(false);
+    expect(await readFile(join(dir, '.check', 'doc-snippets', 'theirs.ts'), 'utf8')).toBe('const bad: number = false;\n');
     expect(existsSync(join(own, 'tsconfig.json'))).toBe(true);
     const theirs = JSON.parse(await readFile(join(dir, '.check', 'doc-snippets', 'tsconfig.json'), 'utf8')) as { extends: string };
     expect(theirs.extends).toBe('../../tsconfig.json');
@@ -467,7 +493,7 @@ describe('checkSnippets (fixture repo, real subprocess)', () => {
   ])('src mode reads the paths of a tsconfig that holds %s', async (_, tsconfig) => {
     await writeFile(join(dir, 'tsconfig.json'), tsconfig);
     await writeFile(join(dir, 'README.md'), ['<!-- snippet: check -->', '```ts', 'const x = 1;', '```', ''].join('\n'));
-    const outcome = await checkSnippets({ cwd: dir, mode: 'src', pm: 'pnpm', spawn: () => Promise.resolve({ ok: true, exit_code: 0, stdout: '', stderr: '' }), scratch: '.check' });
+    const outcome = await checkSnippets({ cwd: dir, mode: 'src', pm: 'pnpm', spawn: passingSpawn, scratch: '.check' });
     // With no package name and no src/index.ts, a tsconfig whose paths went unread would fail here.
     expect(outcome.ok).toBe(true);
   });

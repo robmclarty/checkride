@@ -235,6 +235,24 @@ describe('multi-target runs', () => {
     expect(existsSync(join(dir, '.check', 'doc-snippets'))).toBe(false);
   });
 
+  test("a separate --out doesn't permit a target to write through a linked .check", async () => {
+    const repo = join(dir, 'repo');
+    const config = { targets: { web: { lang: 'ts', root: 'web', checks: { snippets: 'snippets' } } }, checks: { links: false } };
+    await lay({
+      'repo/checkride.config.json': JSON.stringify(config),
+      'repo/web/package.json': '{"name":"web"}',
+      'repo/web/tsconfig.json': '{}',
+      'repo/web/src/index.ts': 'export const x = 1;\n',
+      'repo/web/README.md': '<!-- snippet: check -->\n```ts\nconst y = 1;\n```\n',
+      'kept/mine.txt': 'mine',
+    });
+    await symlink(join(dir, 'kept'), join(repo, 'web', '.check'));
+    const code = await runCli(['--out', outFolder(), '--only', 'web:snippets'], { cwd: repo, stdout: buffer().out, stderr: buffer().out, env: {} });
+    expect(code).toBe(1);
+    expect(await readFile(join(outFolder(), 'web', 'snippets.stderr.txt'), 'utf8')).toContain('symlink');
+    expect(await readdir(join(dir, 'kept'))).toEqual(['mine.txt']);
+  });
+
   describe('deleting the directories of dropped targets (R9)', () => {
     const withOld = {
       targets: {

@@ -33,12 +33,14 @@
  */
 
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { prepareScratch, scratchDir } from './artifacts/index.js';
+import { writeFileAtomic } from './atomic.js';
+import { assertWritablePath } from './contain.js';
 import { errorMessage } from './errors.js';
 import { isRecord, withoutMark } from './json.js';
 import type { CheckOutcome } from './links.js';
@@ -477,10 +479,15 @@ export async function checkSmoke(opts: {
 
   // The probe imports the package by its own name, so it has to sit inside
   // the repo whatever `--out` says; a read-only checkout skips the check.
-  const unwritable = await prepareScratch(cwd, scratch);
-  if (unwritable !== null) return { ok: true, exit_code: 0, stdout: '', stderr: '', skip: unwritable };
   const probePath = join(scratchDir(cwd, scratch), 'smoke-probe.mjs');
-  await writeFile(probePath, `const TARGETS = ${JSON.stringify(plan)};\n${PROBE_BODY}`);
+  try {
+    const unwritable = await prepareScratch(cwd, scratch);
+    if (unwritable !== null) return { ok: true, exit_code: 0, stdout: '', stderr: '', skip: unwritable };
+    assertWritablePath(cwd, join(scratch, 'smoke-probe.mjs'));
+    await writeFileAtomic(probePath, `const TARGETS = ${JSON.stringify(plan)};\n${PROBE_BODY}`);
+  } catch (error) {
+    return builtInError('smoke', errorMessage(error));
+  }
 
   const outcome = await spawn('node', [probePath], cwd, timeoutSec);
   if (outcome.exit_code === -1) return outcome;
