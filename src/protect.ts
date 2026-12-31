@@ -31,7 +31,7 @@
  */
 
 import { readdirSync, readlinkSync } from 'node:fs';
-import { basename, dirname, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import { PROTECT_ALL_ARGS_VERBS, PROTECT_DEST_ONLY_VERBS, PROTECT_PATH_KEYS } from './agent-setup/index.js';
 import { errorMessage } from './errors.js';
@@ -78,6 +78,11 @@ const SHELL = /(?:^|[\s;|&(/])(?:ba|da|k|z)?sh(?=[\s;|&)]|$)/;
 /** As many symlinks as Linux follows on one path before it calls them a loop. */
 const MAX_LINKS = 40;
 
+/** Keep `..` until the directory before it is known. A symlink there changes which parent it means. */
+function fromDirectory(base: string, path: string): string {
+  return isAbsolute(path) ? path : [base, path].join(sep);
+}
+
 /**
  * `path` with the first symlink on it followed, or `undefined` when there is
  * none. The path need not exist, since the hook runs before the write.
@@ -88,7 +93,7 @@ function followed(path: string): string | undefined {
   for (let end = 2; end <= parts.length; end += 1) {
     const here = parts.slice(0, end).join(sep);
     try {
-      return resolve(dirname(here), readlinkSync(here), parts.slice(end).join(sep));
+      return [fromDirectory(dirname(here), readlinkSync(here)), ...parts.slice(end)].join(sep);
     } catch (error) {
       // Nothing is below what isn't there. Any other error is a folder or a file that is no link.
       if (isRecord(error) && error['code'] === 'ENOENT') return undefined;
@@ -103,12 +108,12 @@ function followed(path: string): string | undefined {
  */
 function namesOf(path: string, links = MAX_LINKS): [string, ...string[]] {
   const next = links > 0 ? followed(path) : undefined;
-  return next === undefined ? [path] : [...namesOf(next, links - 1), path];
+  return next === undefined ? [resolve(path)] : [...namesOf(next, links - 1), path];
 }
 
 /** `path` with its symlinks resolved, so a symlinked prefix can't make an in-repo path look external. */
 function canon(path: string): string {
-  return namesOf(resolve(path))[0];
+  return namesOf(fromDirectory(process.cwd(), path))[0];
 }
 
 /** `command` with each heredoc kept to the line that opens it, since its body is text a command is fed. A body fed to a shell is commands, and stays. */
@@ -272,7 +277,7 @@ function baselineFiles(root: string): string[] {
  * since the repo may keep files of its own there.
  */
 function accounting(target: string, root: string, base: string, baselines: readonly string[]): string | undefined {
-  const names = namesOf(resolve(base, target));
+  const names = namesOf(fromDirectory(base, target));
   const [real] = names;
   const named = names.map((name) => byName(root, name)).find((below) => below !== undefined);
   return named ?? (baselines.includes(real.toLowerCase()) ? fromRoot(root, real) : undefined);

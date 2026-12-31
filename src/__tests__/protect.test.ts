@@ -232,6 +232,8 @@ const CASES: readonly Case[] = [
 const LINKS: readonly (readonly [string, string])[] = [
   ['checkride.baseline.json', 'config/quality.json'],
   ['checkride.evals.baseline.json', 'config/evals.json'],
+  ['checkride.nightly.baseline.json', 'nested-folder/../debt.json'],
+  ['nested-folder', 'config/nested'],
   ['checkride.shared.baseline.json', '../shared.json'],
   ['web/checkride.baseline.json', '../config/web.json'],
   ['.check', 'build/check'],
@@ -267,6 +269,9 @@ const LINKED_CASES: readonly Case[] = [
   { name: 'the file a baseline leads to, absolute', payload: callIn('file_path', 'config', 'quality.json'), denies: 'config/quality.json' },
   { name: 'the file a baseline leads to, in another case', payload: call({ file_path: 'Config/Quality.json' }), denies: 'Config/Quality.json' },
   { name: 'the file a named suite’s baseline leads to', payload: call({ file_path: 'config/evals.json' }), denies: 'config/evals.json' },
+  { name: 'the parent of a symlink in a baseline link', payload: call({ file_path: 'config/debt.json' }), denies: 'config/debt.json' },
+  { name: 'the parent of a symlink in the path given', payload: call({ file_path: 'nested-folder/../quality.json' }), denies: 'config/quality.json' },
+  { name: 'the file a lexical parent would have named', payload: call({ file_path: 'debt.json' }), denies: null },
   { name: 'the file a baseline leads to outside the project', payload: call({ file_path: '../shared.json' }), denies: '../shared.json' },
   // The shell goes by the same names.
   { name: 'a redirect onto a linked baseline', payload: shell('echo "{}" > checkride.baseline.json'), denies: 'checkride.baseline.json' },
@@ -293,8 +298,8 @@ function denial(rel: string): string {
 
 /** Lay {@link LINKS} in `dir`, with a file at the end of each one that leads to a file, and a config. */
 async function layLinks(dir: string): Promise<void> {
-  for (const folder of ['config', 'web', 'src', 'build/check']) await mkdir(join(dir, folder), { recursive: true });
-  for (const file of ['config/quality.json', 'config/evals.json', 'config/web.json', '../shared.json', 'build/check/summary.json', 'checkride.config.json']) await writeFile(join(dir, file), '{}');
+  for (const folder of ['config/nested', 'web', 'src', 'build/check']) await mkdir(join(dir, folder), { recursive: true });
+  for (const file of ['config/quality.json', 'config/evals.json', 'config/debt.json', 'config/web.json', '../shared.json', 'build/check/summary.json', 'checkride.config.json']) await writeFile(join(dir, file), '{}');
   for (const [link, to] of LINKS) await symlink(to, join(dir, link));
 }
 
