@@ -214,6 +214,8 @@ includes the package's manifest and any entry in its `main` or `exports`.
 Install a shared preset in the work tree's `node_modules` or keep a JSON
 copy in the repo. If you pass `--config` or `--defaults` outside the repo,
 keep that file's presets in its own work tree or, outside git, beside it.
+In a repo that installs with Yarn's Plug'n'Play, run `yarn checkride`, since
+[only Yarn knows where a preset package is](./tools.md#yarn-plugnplay).
 
 Use `"extends"` to inherit a shared preset — a file path (`"./base.json"`) or an
 installed package (`"@acme/checkride-preset"`), or an array of them to layer

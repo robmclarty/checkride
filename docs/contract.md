@@ -1058,6 +1058,16 @@ still refer to the checkout. A `detect` marker must be relative and resolve
 inside the checkout. A path that leads out is exit 2 whether or not its
 destination exists.
 
+A preset package under Yarn's Plug'n'Play is the exception. Yarn writes no
+`node_modules` there and keeps each package in an archive, by default in the
+user's home folder, and checkride reads the preset from its archive. Only the
+map that Yarn loads into a process it starts says where an archive is, and
+checkride never loads one itself: started any other way it exits 2 and says to
+run `yarn checkride`. A preset in an archive can name the other files of its
+own package and the packages that package depends on, and no other file outside
+the work tree. A package that `link:` or `portal:` takes to a folder outside
+is refused.
+
 **`--defaults <path>` and `CHECKRIDE_DEFAULTS` layer a config below
 detection.** Run and `doctor` read the named file as a defaults layer, which
 fills only what the repo leaves empty. A slot that no entry of the repo's

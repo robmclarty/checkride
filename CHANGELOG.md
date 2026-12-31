@@ -23,6 +23,12 @@ to. If you skipped that version, read its notes too.
   stopped a green run with exit 2 when it had entries to prune there. Earlier
   releases put a copy in the link's place and left the file it named out of
   date.
+- **A preset package loads again under Yarn's Plug'n'Play.** 0.28.2 looked for
+  one only in `node_modules`, which Yarn doesn't write there, so a config with
+  `"extends": "@acme/preset"` stopped every run with exit 2. The preset is now
+  read from the archive Yarn keeps it in, by default in your home folder. Only
+  a process Yarn starts can find it, so run `yarn checkride`. Started another
+  way, checkride exits 2 and says to run it like that.
 
 ### Contract
 
@@ -34,6 +40,8 @@ to. If you skipped that version, read its notes too.
   nothing; one that makes two of the files being written the same file; any
   below the output directory; and any on the way to an output directory outside
   the work tree.
+- Under Yarn's Plug'n'Play a preset package is read from the archive Yarn keeps
+  it in, inside the work tree or not. Every other preset stays inside it.
 
 ## [0.28.2] - 2026-12-31
 

@@ -36,10 +36,10 @@ import { isRecord, isStringArray, keysOf, parseRecord, withoutMark } from './jso
 import { schemaRulesProblem } from './schema/index.js';
 import type { Suite } from './suite.js';
 import { declaresItsChecks, DEFAULT_SUITE } from './suite.js';
-import { chainCanRun, dirsUpTo, execTool, jsLockfileMajor, pinChain, pinDeclaration } from './launch/index.js';
+import { chainCanRun, dirsUpTo, execTool, isPnPInstall, jsLockfileMajor, pinChain, pinDeclaration } from './launch/index.js';
 import type { Pack } from './packs/index.js';
 import { packNamed, PACKS } from './packs/index.js';
-import { presetFile } from './preset.js';
+import { namesPackage, packagePreset, presetFile, type YarnPackage, yarnPackage } from './preset.js';
 import { readInside } from './read.js';
 import type { DeclaringFile, Target, TsTarget } from './targets/index.js';
 import {
@@ -726,9 +726,20 @@ function applyOptIn(check: ResolvedCheck, entry: SlotConfig | undefined, context
  * `invalid <file>:` prefix names. `warn`, when given, hears about each
  * top-level key a file in the chain holds that nothing reads. `local` marks
  * the chain of a local target's file, whose presets hand over only what such
- * a file may hold.
+ * a file may hold. `yarn` is the package this file came from, where Yarn's
+ * Plug'n'Play placed it: the `issuer` its own packages are looked up from, and
+ * the `archive` its own files are read in, where it's in one.
  */
-type Chain = { stack: readonly string[]; label: string; root: string; contain: Root; warn?: ConfigWarning; repo?: RepoShape; local?: string };
+type Chain = {
+  stack: readonly string[];
+  label: string;
+  root: string;
+  contain: Root;
+  warn?: ConfigWarning;
+  repo?: RepoShape;
+  local?: string;
+  yarn?: { issuer: string; archive: Root | null };
+};
 
 /**
  * The repo a config chain configures, as its presets' tool picks need it
@@ -927,8 +938,8 @@ function resolveExtends(specs: readonly unknown[], absPath: string, chain: Chain
   let merged = unmoved({});
   for (const spec of specs) {
     assertExtendsEntry(spec, chain);
-    const baseAbs = presetPath(absPath, spec, chain);
-    const base = resolveConfigFile(baseAbs, { ...chain, stack: [...chain.stack, absPath], label: relative(process.cwd(), baseAbs) });
+    const { path: baseAbs, chain: within } = presetPath(absPath, spec, chain);
+    const base = resolveConfigFile(baseAbs, { ...within, stack: [...chain.stack, absPath], label: relative(process.cwd(), baseAbs) });
     const problem = presetProblem(base.keys, spec, label) ?? presetIncludeProblem(base.keys, spec, chain);
     if (problem !== null) invalidConfig(problem, undefined, root);
     merged = laidOver(merged, chain.local === undefined ? base : unmoved(heldByLocal(base.keys, REPO_SLOTS)));
@@ -948,10 +959,13 @@ function presetIncludeProblem(base: Record<string, unknown>, spec: string, chain
 
 /**
  * Refuse a preset outside the tree before asking whether it exists. A
- * missing file inside can still be a shorthand for a .json file.
+ * missing file inside can still be a shorthand for a .json file. A package's
+ * archive in Yarn's cache is outside, and a preset from it may name its other files.
  */
 function containedPreset(abs: string, spec: string, chain: Chain): string | null {
-  const where = locatedSync(chain.contain, abs);
+  const archive = chain.yarn?.archive ?? null;
+  const inTree = locatedSync(chain.contain, abs);
+  const where = inTree === 'outside' && archive !== null ? locatedSync(archive, abs) : inTree;
   if (where === 'outside') {
     const who = chain.local === undefined ? 'checkride reads no config' : "a local target's file reads nothing";
     invalidConfig(`extends "${spec}" (in ${chain.label}) resolves outside the repository, where ${who}`, undefined, chain.root);
@@ -959,18 +973,44 @@ function containedPreset(abs: string, spec: string, chain: Chain): string | null
   return where === 'missing' ? null : where.inside;
 }
 
-/** Resolve a file or an installed preset without probing outside the chain's tree. */
-function presetPath(from: string, spec: string, chain: Chain): string {
-  const problem = `cannot resolve extends "${spec}" (in ${chain.label})`;
-  let path: string | null;
+/** `chain` for the files of `pkg`, which Yarn placed. */
+function inYarnPackage(chain: Chain, { issuer, archive }: YarnPackage): Chain {
+  return { ...chain, yarn: { issuer, archive: archive === null ? null : repoRoot(archive) } };
+}
+
+/** Why a package can't be found in a repo whose install is Yarn's Plug'n'Play, from a process with no map of it. */
+const NOT_THROUGH_YARN = "Yarn's Plug'n'Play keeps this repo's packages, and only a process Yarn starts can look one up: run it as `yarn checkride`";
+
+/** The package `spec` names for the file at `from`, where a map Yarn loaded places it. */
+function placedByYarn(from: string, spec: string, chain: Chain): YarnPackage | null {
+  if (isFilePath(spec)) return null;
+  return yarnPackage(chain.yarn?.issuer ?? from, spec);
+}
+
+/**
+ * Find a file or an installed preset without probing outside the chain's
+ * tree: its path, and the chain its own presets resolve by. The one path
+ * outside is a package in an archive of Yarn's, which only Yarn's own map
+ * leads to: a config can name the package, and never the archive.
+ */
+function findPreset(from: string, spec: string, chain: Chain): { path: string; chain: Chain } {
+  const pkg = placedByYarn(from, spec, chain);
+  const within = pkg === null ? chain : inYarnPackage(chain, pkg);
+  const locate = (abs: string): string | null => containedPreset(abs, spec, within);
+  const path = pkg === null ? presetFile(from, spec, isFilePath(spec), chain.contain.real, locate) : packagePreset(pkg.dir, pkg.key, locate);
+  if (path !== null) return { path, chain: within };
+  const unmapped = pkg === null && namesPackage(spec) && isPnPInstall(dirname(from));
+  throw new Error(unmapped ? NOT_THROUGH_YARN : 'file not found');
+}
+
+/** The preset `spec` names, as {@link findPreset} finds it, or a config error saying why there is none. */
+function presetPath(from: string, spec: string, chain: Chain): { path: string; chain: Chain } {
   try {
-    path = presetFile(from, spec, isFilePath(spec), chain.contain.real, (abs) => containedPreset(abs, spec, chain));
+    return findPreset(from, spec, chain);
   } catch (err) {
     if (isRecord(err) && 'configReason' in err) throw err;
-    invalidConfig(`${problem}: ${errorMessage(err)}`, err, chain.root);
+    return invalidConfig(`cannot resolve extends "${spec}" (in ${chain.label}): ${errorMessage(err)}`, err, chain.root);
   }
-  if (path === null) invalidConfig(`${problem}: file not found`, undefined, chain.root);
-  return path;
 }
 
 /**

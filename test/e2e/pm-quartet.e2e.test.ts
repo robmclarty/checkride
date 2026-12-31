@@ -139,3 +139,45 @@ describe('package-manager quartet', () => {
     });
   }
 });
+
+/**
+ * Yarn's default since yarn 4 is one cache for every project, in the user's
+ * home folder, so a preset package is a file outside the repo that extends it.
+ */
+describe('a preset package under yarn Plug’n’Play', () => {
+  let dir: string;
+  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'checkride-e2e-preset-')); });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  test('loads from yarn’s global cache in a process yarn starts, and any other says how to start one', async () => {
+    const env = await modernYarn(dir);
+    const repo = join(dir, 'repo');
+    const files: Record<string, unknown> = {
+      'repo/package.json': { name: 'app', private: true, devDependencies: { checkride: 'file:../checkride', preset: 'file:../preset' } },
+      'repo/checkride.config.json': { extends: 'preset' },
+      // It has a peer, so yarn gives it a virtual path, and a dependency only its own files can name.
+      'preset/package.json': { name: 'preset', version: '1.0.0', main: 'base.json', dependencies: { rules: 'file:../rules' }, peerDependencies: { checkride: '*' } },
+      'preset/base.json': { extends: ['./more.json', 'rules'], checks: { spell: false } },
+      'preset/more.json': { checks: { hello: { command: 'node', args: ['-e', '0'] } } },
+      'rules/package.json': { name: 'rules', version: '1.0.0', main: 'index.json' },
+      'rules/index.json': { checks: { bye: { command: 'node', args: ['-e', '0'] } } },
+    };
+    await localCheckride(dir);
+    for (const [file, content] of Object.entries(files)) {
+      // oxlint-disable-next-line no-await-in-loop -- a handful of small files.
+      await mkdir(dirname(join(dir, file)), { recursive: true });
+      // oxlint-disable-next-line no-await-in-loop -- as above.
+      await writeFile(join(dir, file), JSON.stringify(content));
+    }
+    await writeFile(join(repo, '.yarnrc.yml'), `nodeLinker: pnp\nenableGlobalCache: true\nglobalFolder: ${JSON.stringify(join(dir, 'yarn'))}\nenableTelemetry: false\n`);
+    await execFileP('yarn', ['install'], { cwd: repo, ...BIG, env });
+
+    await execFileP('yarn', ['checkride', '--only', 'hello,bye'], { cwd: repo, ...BIG, env });
+    const summary = JSON.parse(await readFile(join(repo, '.check', 'summary.json'), 'utf8')) as { checks: { name: string; exit_code: number | null }[] };
+    expect(summary.checks.filter((c) => c.exit_code === 0).map((c) => c.name).toSorted()).toEqual(['bye', 'hello']);
+
+    const alone = spawnSync(process.execPath, [CLI, '--only', 'hello'], { cwd: repo, env, encoding: 'utf8' });
+    expect(alone.status).toBe(2);
+    expect(alone.stderr).toContain('run it as `yarn checkride`');
+  });
+});

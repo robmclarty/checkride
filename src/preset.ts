@@ -3,11 +3,19 @@
  * host. Even resolving a package name can open a package.json above the
  * checkout, or through a link in node_modules, before it returns a path.
  * Every candidate here goes through the config chain's containment check.
+ *
+ * Yarn's Plug'n'Play writes no node_modules. It keeps each package in an
+ * archive, by default in a cache in the user's home folder, and a map of them
+ * at the project's root. There the package's name is looked up in the map
+ * ({@link yarnPackage}), and its files are read from the archive as from any
+ * other folder, since Yarn teaches Node's `fs` to look inside one.
  */
 
 import { lstatSync } from 'node:fs';
+import Module from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 
+import { realPath } from './contain.js';
 import { isRecord, parseRecord } from './json.js';
 import { dirsUpTo } from './launch/index.js';
 import { readText } from './read.js';
@@ -22,6 +30,11 @@ function packageName(spec: string): { name: string; key: string } | null {
   const count = spec.startsWith('@') ? 2 : 1;
   if (parts.length < count) return null;
   return { name: parts.slice(0, count).join('/'), key: parts.length === count ? '.' : `./${parts.slice(count).join('/')}` };
+}
+
+/** Does `spec` name a package, or a file of one? */
+export function namesPackage(spec: string): boolean {
+  return packageName(spec) !== null;
 }
 
 /** The first applicable target of a require-style conditional export, including a fallback list. */
@@ -93,20 +106,71 @@ function mainFile(dir: string, locate: Locate): string | null {
   return typeof entry === 'string' && entry !== '' ? pathPreset(resolve(dir, entry), locate, false) : null;
 }
 
-/** Resolve the nearest installed copy inside the tree. An exports map limits which files it offers. */
+/** The file `key` names in the package at `root`. An exports map limits which files it offers. */
+export function packagePreset(root: string, key: string, locate: Locate): string | null {
+  const map = manifest(root, locate)['exports'];
+  if (map === undefined || map === null) return pathPreset(join(root, key), locate);
+  const path = exported(map, key);
+  if (!path?.startsWith('./') || path.split('/').includes('..')) return null;
+  const target = locate(join(root, path));
+  return regular(target) ? target : null;
+}
+
+/** Resolve a file, or the nearest installed copy of a package inside the tree. */
 export function presetFile(from: string, spec: string, file: boolean, top: string, locate: Locate): string | null {
   if (file) return pathPreset(resolve(dirname(from), spec), locate);
   const pkg = packageName(spec);
   if (pkg === null) return null;
   for (const dir of dirsUpTo(dirname(from), top)) {
     const root = locate(join(dir, 'node_modules', pkg.name));
-    if (root === null) continue;
-    const map = manifest(root, locate)['exports'];
-    if (map === undefined || map === null) return pathPreset(join(root, pkg.key), locate);
-    const path = exported(map, pkg.key);
-    if (!path?.startsWith('./') || path.split('/').includes('..')) return null;
-    const target = locate(join(root, path));
-    return regular(target) ? target : null;
+    if (root !== null) return packagePreset(root, pkg.key, locate);
   }
   return null;
+}
+
+/** What is asked of Yarn's map: the package a path is part of, the folder of one it depends on, and where a virtual path really is. */
+type YarnMap = {
+  findPackageLocator: (path: string) => unknown;
+  resolveToUnqualified: (name: string, issuer: string, options: { considerBuiltins: boolean }) => string | null;
+  resolveVirtual?: (path: string) => string | null;
+};
+
+function isYarnMap(value: unknown): value is YarnMap {
+  return isRecord(value) && typeof value['findPackageLocator'] === 'function' && typeof value['resolveToUnqualified'] === 'function';
+}
+
+/** A map Yarn told this process to load before anything else. It quotes a path that holds a space, as JSON does. */
+const PRELOADED = /--require\s+(?:("(?:[^"\\]|\\.)*\.pnp\.c?js")|(\S*\.pnp\.c?js))/g;
+
+/**
+ * The maps Yarn loaded into this process as it started it. A map is a script
+ * of the repo's, and `findPnpApi` runs the nearest one it hasn't, so it is
+ * asked only for those that ran before checkride did.
+ */
+function loadedMaps(): YarnMap[] {
+  const find: unknown = Reflect.get(Module, 'findPnpApi');
+  if (typeof find !== 'function') return [];
+  const files = [...(process.env['NODE_OPTIONS'] ?? '').matchAll(PRELOADED)].map(([, quoted, plain]) => String(quoted === undefined ? plain : JSON.parse(quoted)));
+  return files.map((file): unknown => find(realPath(file))).filter(isYarnMap);
+}
+
+/**
+ * A package as Yarn's map places it: `key`, what its name leaves of the
+ * `extends` entry; `dir`, the folder its files are in; `archive`, the one of
+ * Yarn's that holds it and nothing else, or null for a folder on disk; and
+ * `issuer`, the path to look its own dependencies up from, a virtual one where
+ * it has peers.
+ */
+export type YarnPackage = { key: string; dir: string; archive: string | null; issuer: string };
+
+/** Where Yarn's Plug'n'Play puts the package `spec` names for the file `issuer`, or null where no loaded map covers that file. */
+export function yarnPackage(issuer: string, spec: string): YarnPackage | null {
+  const pkg = packageName(spec);
+  const map = loadedMaps().find((each) => each.findPackageLocator(issuer) !== null);
+  if (pkg === null || map === undefined) return null;
+  const at = map.resolveToUnqualified(pkg.name, issuer, { considerBuiltins: false });
+  if (at === null) return null;
+  const dir = map.resolveVirtual?.(at) ?? at;
+  const archive = /^(.+\.zip)[\\/]node_modules[\\/]/.exec(dir)?.[1] ?? null;
+  return { key: pkg.key, dir, archive, issuer: join(at, 'package.json') };
 }

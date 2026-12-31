@@ -239,6 +239,13 @@ Detection is gated on yarn, so a `.pnp.cjs` left behind by a migration *off*
 Yarn will not reroute an npm or pnpm repo. `nodeLinker: pnpm` writes a
 `node_modules/` with no `.bin` in it, so `doctor` asks `yarn bin` there too.
 
+A preset package that `extends` names stays in Yarn's cache, which is in your
+home folder unless `.yarnrc.yml` says otherwise. Yarn tells only the processes
+it starts where each package is, so run `yarn checkride`, or a `package.json`
+script that does. A checkride started another way, by `npx` or from a global
+install, exits 2 and says to run it through Yarn. A preset kept in the repo as
+a JSON file loads either way.
+
 One slot can't run from a PnP install. The
 [`schema` slot](#the-schema-slot-data-files-against-json-schemas) reads its
 three libraries from `node_modules`, which PnP doesn't write, so there the
