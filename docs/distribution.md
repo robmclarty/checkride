@@ -259,7 +259,7 @@ you chose. These commands use `jq` and the GitHub CLI.
 file="checkride-$version-$target.tar.gz"
 hash=$(shasum -a 256 "$file")   # Linux: hash=$(sha256sum "$file")
 grep -Fx -- "${hash:?}" SHA256SUMS
-commit=$(gh api "repos/robmclarty/checkride/commits/tags/v$version" --jq .sha)
+commit=$(gh api "repos/robmclarty/checkride/commits/refs/tags/v$version" --jq .sha)
 gh attestation verify "$file" --repo robmclarty/checkride \
   --signer-workflow robmclarty/checkride/.github/workflows/release.yaml \
   --source-ref "refs/tags/v$version" --source-digest "${commit:?}" --format json |

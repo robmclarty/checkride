@@ -29,7 +29,7 @@ const HASH = createHash('sha256').update('signed').digest('hex');
 const gh = `#!/bin/sh
 set -eu
 case "$*" in
-  "api repos/o/r/commits/tags/v1.2.3 --jq .sha") echo "$LIVE_COMMIT" ;;
+  "api repos/o/r/commits/refs/tags/v1.2.3 --jq .sha") echo "$LIVE_COMMIT" ;;
   "release view v1.2.3 --json assets")
     printf '{"assets":['
     sep=

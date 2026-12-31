@@ -67,7 +67,7 @@ jobs:
       contents: write # create the release; no id-token, no npm token
     steps:
       # Recheck the live tag on retries, even when the release already exists.
-      # The commits endpoint resolves both lightweight and annotated tags.
+      # Name the full ref. For an annotated tag, commits/tags/<tag> is a 422.
       - name: Verify the release tag still points to this commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -82,7 +82,7 @@ jobs:
             echo "::error::select the same tag as the workflow ref and tag input"
             exit 1
           fi
-          commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$GITHUB_REF_NAME" --jq .sha)"
+          commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)"
           if [ "$commit" != "$GITHUB_SHA" ]; then
             echo "::error::release tag no longer points to $GITHUB_SHA"
             exit 1
@@ -362,7 +362,7 @@ jobs:
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
           # A retry of this job alone reuses the earlier release verdict.
-          commit="$(gh api "repos/$GH_REPO/commits/tags/$tag" --jq .sha)"
+          commit="$(gh api "repos/$GH_REPO/commits/refs/tags/$tag" --jq .sha)"
           if [ "$commit" != "$GITHUB_SHA" ]; then
             echo "::error::release tag no longer points to $GITHUB_SHA"
             exit 1
